@@ -550,8 +550,8 @@ func (s *server) downloadRequestFile(w http.ResponseWriter, r *http.Request, id 
 		return
 	}
 	request.mu.Lock()
-	defer request.mu.Unlock()
 	if !request.expiresAt.After(time.Now()) {
+		request.mu.Unlock()
 		s.removeRequest(id)
 		http.NotFound(w, r)
 		return
@@ -565,12 +565,15 @@ func (s *server) downloadRequestFile(w http.ResponseWriter, r *http.Request, id 
 		}
 	}
 	if !found || !validFilename(name) {
+		request.mu.Unlock()
 		http.NotFound(w, r)
 		return
 	}
+	dir := request.dir
+	request.mu.Unlock()
 	rel := name
-	if request.dir != "" {
-		rel = path.Join(request.dir, name)
+	if dir != "" {
+		rel = path.Join(dir, name)
 	}
 	full, err := s.safePath(rel)
 	if err != nil {

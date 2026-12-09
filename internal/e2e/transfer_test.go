@@ -154,6 +154,109 @@ func TestTransferE2E(t *testing.T) {
 			t.Fatalf("ZIP 条目 %q 内容错误：存在=%v，内容=%q", name, exists, got)
 		}
 	}
+
+	// Drive request management through the real CLI, then upload anonymously via its visitor link.
+	serviceURL, token := base.String(), base.Query().Get("token")
+	runCLI := func(args ...string) string {
+		t.Helper()
+		cli := exec.Command(binary, args...)
+		for _, item := range os.Environ() {
+			if !strings.HasPrefix(item, "LANPARCEL_URL=") && !strings.HasPrefix(item, "LANPARCEL_TOKEN=") {
+				cli.Env = append(cli.Env, item)
+			}
+		}
+		cli.Env = append(cli.Env, "LANPARCEL_URL="+serviceURL, "LANPARCEL_TOKEN="+token)
+		result, err := cli.CombinedOutput()
+		if err != nil {
+			t.Fatalf("执行 lanparcel %s 失败：%v\n%s", strings.Join(args, " "), err, result)
+		}
+		return string(result)
+	}
+	created := runCLI("request", "create", "--expires", "1h", "--dir", "收件箱")
+	requestID := strings.TrimPrefix(strings.SplitN(created, "\n", 2)[0], "已创建上传请求：")
+	if requestID == "" || requestID == created {
+		t.Fatalf("CLI 创建请求没有返回编号：%s", created)
+	}
+	var visitorURL *url.URL
+	for _, line := range strings.Split(created, "\n") {
+		if strings.HasPrefix(line, "访客链接：") {
+			visitorURL, err = url.Parse(strings.TrimPrefix(line, "访客链接："))
+			if err != nil {
+				t.Fatalf("解析 CLI 访客链接失败：%v", err)
+			}
+		}
+	}
+	if visitorURL == nil {
+		t.Fatalf("CLI 创建请求没有返回访客链接：%s", created)
+	}
+	if listed := runCLI("request", "list"); !strings.Contains(listed, requestID) {
+		t.Fatalf("CLI 请求列表没有新建请求 %s：%s", requestID, listed)
+	}
+	var requestBody bytes.Buffer
+	requestWriter := multipart.NewWriter(&requestBody)
+	wantRequestFiles := map[string][]byte{"访客文件.txt": []byte("来自访客的文件"), "另一份.bin": {0, 1, 2, 255}}
+	for name, contents := range wantRequestFiles {
+		part, partErr := requestWriter.CreateFormFile("files", name)
+		if partErr != nil {
+			t.Fatal(partErr)
+		}
+		if _, partErr = part.Write(contents); partErr != nil {
+			t.Fatal(partErr)
+		}
+	}
+	if err = requestWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	uploadRequest, err := http.NewRequest(http.MethodPost, apiURL(visitorURL, "/api/request-upload/"+requestID, nil), &requestBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploadRequest.Header.Set("Content-Type", requestWriter.FormDataContentType())
+	uploadResponse, err := client.Do(uploadRequest)
+	if err != nil {
+		t.Fatalf("访客批量上传失败：%v", err)
+	}
+	uploadResponse.Body.Close()
+	if uploadResponse.StatusCode != http.StatusCreated {
+		t.Fatalf("访客批量上传返回 %s", uploadResponse.Status)
+	}
+	for name, want := range wantRequestFiles {
+		if got, readErr := os.ReadFile(filepath.Join(share, "收件箱", name)); readErr != nil || !bytes.Equal(got, want) {
+			t.Fatalf("访客上传文件未正确落盘 %q：err=%v，内容=%v", name, readErr, got)
+		}
+	}
+	shown := runCLI("request", "show", requestID)
+	if !strings.Contains(shown, "访客文件.txt") || !strings.Contains(shown, "另一份.bin") {
+		t.Fatalf("CLI 请求详情没有列出上传文件：%s", shown)
+	}
+	var ownerDownloadURL string
+	for _, line := range strings.Split(shown, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "下载：") {
+			candidate := strings.TrimPrefix(line, "下载：")
+			parsed, parseErr := url.Parse(candidate)
+			if parseErr == nil && parsed.Query().Get("name") == "访客文件.txt" {
+				ownerDownloadURL = candidate
+				break
+			}
+		}
+	}
+	if ownerDownloadURL == "" {
+		t.Fatalf("CLI 请求详情没有访客文件下载链接：%s", shown)
+	}
+	downloaded, err := client.Get(ownerDownloadURL)
+	if err != nil {
+		t.Fatalf("发起者下载访客文件失败：%v", err)
+	}
+	downloadedBytes, readErr := io.ReadAll(downloaded.Body)
+	downloaded.Body.Close()
+	if readErr != nil || downloaded.StatusCode != http.StatusOK || !bytes.Equal(downloadedBytes, wantRequestFiles["访客文件.txt"]) {
+		t.Fatalf("发起者下载内容不匹配：HTTP %s，err=%v，内容=%v", downloaded.Status, readErr, downloadedBytes)
+	}
+	closed := runCLI("request", "close", requestID)
+	if !strings.Contains(closed, requestID) || !strings.Contains(runCLI("request", "list"), "已关闭") {
+		t.Fatalf("CLI 关闭请求没有生效：%s", closed)
+	}
 }
 
 type entry struct {

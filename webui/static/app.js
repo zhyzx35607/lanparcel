@@ -4,6 +4,7 @@
   let currentPath = '';
   let entries = [];
   let searchTimer;
+  let requestsLoading = false;
   const selected = new Set();
   const uploadJobs = new Map();
 
@@ -181,6 +182,8 @@
   }
 
   async function loadRequests() {
+    if (requestsLoading) return;
+    requestsLoading = true;
     const error = $('#request-error');
     error.hidden = true;
     try {
@@ -190,6 +193,8 @@
     } catch (failure) {
       error.textContent = `无法读取上传请求：${failure.message}`;
       error.hidden = false;
+    } finally {
+      requestsLoading = false;
     }
   }
 
@@ -543,6 +548,12 @@
       $('#request-error').hidden = false;
       close.disabled = false;
     }
+  });
+  window.setInterval(() => {
+    if (!document.hidden) loadRequests();
+  }, 10000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) loadRequests();
   });
   loadFiles();
   loadRequests();
