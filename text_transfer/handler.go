@@ -58,8 +58,18 @@ func New(dir string) (http.Handler, error) {
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return nil, errors.New("文字便签目录无效")
 	}
+	if err := os.Chmod(stateDir, 0700); err != nil {
+		return nil, fmt.Errorf("设置文字便签目录权限失败：%w", err)
+	}
 
 	store := &handler{path: filepath.Join(stateDir, storeFilename), notes: []Note{}}
+	storeInfo, err := os.Lstat(store.path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("检查文字便签文件失败：%w", err)
+	}
+	if err == nil && !storeInfo.Mode().IsRegular() {
+		return nil, errors.New("文字便签文件必须是普通文件")
+	}
 	contents, err := os.ReadFile(store.path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("读取文字便签失败：%w", err)

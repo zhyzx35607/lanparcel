@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -56,5 +57,43 @@ func TestNotesSurviveRestartAndCanBeDeleted(t *testing.T) {
 	body, _ := io.ReadAll(response.Body)
 	if response.Code != http.StatusOK || string(body) != "{\"notes\":[]}\n" {
 		t.Fatalf("删除后列表不为空：%s", body)
+	}
+}
+
+func TestNewRejectsSymlinkedStore(t *testing.T) {
+	storage := filepath.Join(t.TempDir(), "share")
+	stateDir := filepath.Join(storage, storeDirectory)
+	if err := os.MkdirAll(stateDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	externalFile := filepath.Join(t.TempDir(), "notes.json")
+	if err := os.WriteFile(externalFile, []byte("[]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(stateDir, storeFilename)
+	if err := os.Symlink(externalFile, storePath); err != nil {
+		t.Skipf("当前平台无法创建符号链接：%v", err)
+	}
+
+	if _, err := New(storage); err == nil {
+		t.Fatal("符号链接便签文件未被拒绝")
+	}
+}
+
+func TestNewRestrictsExistingStoreDirectoryPermissions(t *testing.T) {
+	storage := filepath.Join(t.TempDir(), "share")
+	stateDir := filepath.Join(storage, storeDirectory)
+	if err := os.MkdirAll(stateDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(storage); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0700 {
+		t.Fatalf("文字便签目录权限为 %04o，期望 0700", got)
 	}
 }
