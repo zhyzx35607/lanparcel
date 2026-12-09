@@ -53,6 +53,165 @@
     return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(date);
   }
 
+  function requestVisitorURL(item) {
+    const supplied = item.visitorURL || item.visitorUrl || item.visitor_url;
+    if (supplied) return new URL(supplied, location.origin).href;
+    return new URL(`/request/${encodeURIComponent(item.id || item.ID)}`, location.origin).href;
+  }
+
+  function requestFileURL(requestID, file, inline = false) {
+    const name = file.name || file.Name || '';
+    return apiURL(`/api/request-file/${encodeURIComponent(requestID)}`, { name, ...(inline ? { inline: '1' } : {}) });
+  }
+
+  function requestIsOpen(item) {
+    if (item.closed || item.isClosed || item.is_closed || item.status === 'closed') return false;
+    const expiresAt = item.expiresAt || item.expires_at;
+    return !expiresAt || new Date(expiresAt).getTime() > Date.now();
+  }
+
+  function renderRequestFiles(request, container) {
+    const files = request.files || [];
+    if (!files.length) {
+      const empty = document.createElement('p');
+      empty.className = 'request-files-empty';
+      empty.textContent = '还没有收到文件';
+      container.append(empty);
+      return;
+    }
+    const list = document.createElement('div');
+    list.className = 'request-file-list';
+    files.forEach((file) => {
+      const name = file.name || file.Name || '';
+      const row = document.createElement('div');
+      row.className = 'request-file-row';
+      const info = document.createElement('div');
+      info.className = 'request-file-info';
+      const label = document.createElement('strong');
+      label.textContent = name;
+      label.title = name;
+      const meta = document.createElement('span');
+      meta.textContent = `${formatSize(Number(file.size ?? file.Size ?? 0))} · ${formatDate(file.uploadedAt || file.uploaded_at || file.uploadTime || file.upload_time || file.createdAt || file.created_at)}`;
+      info.append(label, meta);
+      const actions = document.createElement('div');
+      actions.className = 'request-file-actions';
+      const open = document.createElement('a');
+      open.href = requestFileURL(request.id || request.ID, file, true);
+      open.target = '_blank';
+      open.rel = 'noreferrer';
+      open.textContent = '打开';
+      const download = document.createElement('a');
+      download.href = requestFileURL(request.id || request.ID, file);
+      download.download = name;
+      download.textContent = '下载';
+      actions.append(open, download);
+      row.append(info, actions);
+      list.append(row);
+    });
+    container.append(list);
+  }
+
+  function renderRequests(items) {
+    const list = $('#request-list');
+    list.replaceChildren();
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'requests-empty';
+      empty.textContent = '还没有上传请求。设置有效期和接收目录后即可创建。';
+      list.append(empty);
+      return;
+    }
+    items.forEach((request) => {
+      const id = request.id || request.ID || '';
+      request.id = id;
+      const card = document.createElement('article');
+      card.className = 'request-card';
+      const heading = document.createElement('div');
+      heading.className = 'request-card-heading';
+      const title = document.createElement('div');
+      const name = document.createElement('h3');
+      name.textContent = `上传请求 ${id}`;
+      const state = document.createElement('span');
+      const open = requestIsOpen(request);
+      state.className = `request-state${open ? '' : ' closed'}`;
+      state.textContent = open ? `有效至 ${formatDate(request.expiresAt || request.expires_at)}` : '已关闭或已过期';
+      title.append(name, state);
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'text-button request-close';
+      close.dataset.requestId = id;
+      close.textContent = '关闭请求';
+      close.disabled = !open;
+      heading.append(title, close);
+
+      const share = document.createElement('div');
+      share.className = 'request-share';
+      const link = document.createElement('a');
+      link.href = requestVisitorURL(request);
+      link.textContent = link.href;
+      link.target = '_blank';
+      link.rel = 'noreferrer';
+      link.className = 'request-link';
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'button button-dark request-copy';
+      copy.dataset.url = link.href;
+      copy.textContent = '复制链接';
+      share.append(link, copy);
+
+      const meta = document.createElement('p');
+      meta.className = 'request-meta';
+      meta.textContent = `接收目录：${request.dir || request.directory || '分享目录根目录'} · ${request.files?.length || 0} 个文件`;
+      const files = document.createElement('div');
+      files.className = 'request-files';
+      renderRequestFiles(request, files);
+      const refresh = document.createElement('button');
+      refresh.type = 'button';
+      refresh.className = 'text-button request-refresh-files';
+      refresh.dataset.requestId = id;
+      refresh.textContent = '刷新文件';
+      const filesHead = document.createElement('div');
+      filesHead.className = 'request-files-heading';
+      const filesTitle = document.createElement('strong');
+      filesTitle.textContent = '收到的文件';
+      filesHead.append(filesTitle, refresh);
+      card.append(heading, share, meta, filesHead, files);
+      list.append(card);
+    });
+  }
+
+  async function loadRequests() {
+    const error = $('#request-error');
+    error.hidden = true;
+    try {
+      const data = await requestJSON(apiURL('/api/requests'));
+      const items = Array.isArray(data) ? data : (data.requests || data.items || []);
+      renderRequests(items);
+    } catch (failure) {
+      error.textContent = `无法读取上传请求：${failure.message}`;
+      error.hidden = false;
+    }
+  }
+
+  async function refreshRequestFiles(id, button) {
+    button.disabled = true;
+    try {
+      const item = await requestJSON(apiURL(`/api/requests/${encodeURIComponent(id)}`));
+      const request = item.request || item;
+      request.id = request.id || request.ID || id;
+      const files = button.closest('.request-card').querySelector('.request-files');
+      files.replaceChildren();
+      renderRequestFiles(request, files);
+      const count = button.closest('.request-card').querySelector('.request-meta');
+      count.textContent = `接收目录：${request.dir || request.directory || '分享目录根目录'} · ${request.files?.length || 0} 个文件`;
+    } catch (failure) {
+      $('#request-error').textContent = `无法读取请求文件：${failure.message}`;
+      $('#request-error').hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function cleanPath(path) {
     return path.split('/').filter(Boolean).join('/');
   }
@@ -314,5 +473,77 @@
       button.textContent = '打包下载';
     }, 2500);
   });
+  $('#request-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const submit = event.currentTarget.querySelector('[type="submit"]');
+    const error = $('#request-error');
+    submit.disabled = true;
+    error.hidden = true;
+    try {
+      await requestJSON(apiURL('/api/requests'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expiresIn: $('#request-expiry').value,
+          dir: $('#request-dir').value.trim(),
+        }),
+      });
+      $('#request-dir').value = '';
+      await loadRequests();
+    } catch (failure) {
+      error.textContent = `创建上传请求失败：${failure.message}`;
+      error.hidden = false;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  $('#refresh-requests').addEventListener('click', loadRequests);
+  $('#request-list').addEventListener('click', async (event) => {
+    const copy = event.target.closest('.request-copy');
+    if (copy) {
+      const url = copy.dataset.url;
+      try {
+        if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(url);
+        else {
+          const input = document.createElement('textarea');
+          input.value = url;
+          input.style.position = 'fixed';
+          input.style.opacity = '0';
+          document.body.append(input);
+          input.select();
+          document.execCommand('copy');
+          input.remove();
+        }
+        copy.textContent = '已复制';
+        window.setTimeout(() => { copy.textContent = '复制链接'; }, 1600);
+      } catch (_) {
+        $('#request-error').textContent = '复制失败，请手动选择链接复制。';
+        $('#request-error').hidden = false;
+      }
+      return;
+    }
+    const refresh = event.target.closest('.request-refresh-files');
+    if (refresh) {
+      await refreshRequestFiles(refresh.dataset.requestId, refresh);
+      return;
+    }
+    const close = event.target.closest('.request-close');
+    if (!close) return;
+    close.disabled = true;
+    $('#request-error').hidden = true;
+    try {
+      const response = await fetch(apiURL(`/api/requests/${encodeURIComponent(close.dataset.requestId)}`), {
+        method: 'DELETE',
+        credentials: 'same-origin',
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      await loadRequests();
+    } catch (failure) {
+      $('#request-error').textContent = `关闭上传请求失败：${failure.message}`;
+      $('#request-error').hidden = false;
+      close.disabled = false;
+    }
+  });
   loadFiles();
+  loadRequests();
 })();

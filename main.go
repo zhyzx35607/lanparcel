@@ -1,16 +1,21 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -34,10 +39,14 @@ func run(args []string) error {
 		printUsage()
 		return nil
 	}
-	if args[0] != "serve" {
+	switch args[0] {
+	case "serve":
+		return serve(args[1:])
+	case "request":
+		return requestCommand(args[1:])
+	default:
 		return fmt.Errorf("未知命令 %q；运行 lanparcel --help 查看用法", args[0])
 	}
-	return serve(args[1:])
 }
 
 func printUsage() {
@@ -45,12 +54,275 @@ func printUsage() {
 
 用法：
   lanparcel serve --dir ./share [选项]
+  lanparcel request <create|list|show|close> [选项]
 
 命令：
   serve                 启动文件传输工作台
+  request               管理限时上传请求
 
-运行 "lanparcel serve --help" 查看启动选项。
+运行 "lanparcel serve --help" 或 "lanparcel request --help" 查看选项。
 `)
+}
+
+type uploadRequest struct {
+	ID         string `json:"id"`
+	ExpiresAt  string `json:"expiresAt"`
+	VisitorURL string `json:"visitorURL"`
+	Dir        string `json:"dir"`
+	Closed     bool   `json:"closed"`
+	Files      []struct {
+		Name       string `json:"name"`
+		Size       int64  `json:"size"`
+		UploadedAt string `json:"uploadedAt"`
+	} `json:"files"`
+}
+
+func requestCommand(args []string) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		fmt.Print(`用法：lanparcel request <create|list|show|close> [选项]
+
+命令：
+  create              创建限时上传请求（--expires 24h --dir PATH）
+  list                查看尚未过期的上传请求
+  show ID             查看请求详情和文件下载链接
+  close ID            关闭上传请求
+
+连接运行中的服务时，设置 LANPARCEL_URL（可粘贴带 ?token=... 的访问地址）和/或 LANPARCEL_TOKEN。
+`)
+		return nil
+	}
+	switch args[0] {
+	case "create":
+		return createUploadRequest(args[1:])
+	case "list":
+		return listUploadRequests(args[1:])
+	case "show":
+		return showUploadRequest(args[1:])
+	case "close":
+		return closeUploadRequest(args[1:])
+	default:
+		return fmt.Errorf("未知 request 子命令 %q；运行 lanparcel request --help 查看用法", args[0])
+	}
+}
+
+func createUploadRequest(args []string) error {
+	flags := flag.NewFlagSet("request create", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	expires := flags.String("expires", "24h", "有效期，例如 30m、24h")
+	dir := flags.String("dir", "", "接收目录，相对于 serve 的 --dir；默认使用根目录")
+	flags.Usage = func() {
+		fmt.Fprintln(flags.Output(), "用法：lanparcel request create [--expires 24h] [--dir PATH]")
+		flags.PrintDefaults()
+	}
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("多余参数：%s", strings.Join(flags.Args(), " "))
+	}
+	duration, err := time.ParseDuration(*expires)
+	if err != nil || duration <= 0 {
+		return fmt.Errorf("有效期格式无效，请使用正时长，例如 30m 或 24h")
+	}
+	cleanDir := path.Clean(strings.ReplaceAll(*dir, "\\", "/"))
+	if cleanDir == "." {
+		cleanDir = ""
+	}
+	if strings.HasPrefix(cleanDir, "/") || cleanDir == ".." || strings.HasPrefix(cleanDir, "../") {
+		return fmt.Errorf("接收目录必须是分享目录下的相对路径")
+	}
+	var result uploadRequest
+	body, _ := json.Marshal(map[string]string{"expiresIn": *expires, "dir": cleanDir})
+	if err := requestAPI(http.MethodPost, "/api/requests", bytes.NewReader(body), &result); err != nil {
+		return err
+	}
+	setVisitorURL(&result)
+	fmt.Printf("已创建上传请求：%s\n有效期至：%s\n接收目录：%s\n访客链接：%s\n", result.ID, result.ExpiresAt, displayDir(result.Dir), result.VisitorURL)
+	return nil
+}
+
+func listUploadRequests(args []string) error {
+	if len(args) != 0 {
+		return fmt.Errorf("list 不接受参数")
+	}
+	var raw json.RawMessage
+	if err := requestAPI(http.MethodGet, "/api/requests", nil, &raw); err != nil {
+		return err
+	}
+	var requests []uploadRequest
+	if len(raw) > 0 && raw[0] == '[' {
+		if err := json.Unmarshal(raw, &requests); err != nil {
+			return fmt.Errorf("解析请求列表失败：%w", err)
+		}
+	} else {
+		var wrapped struct {
+			Requests []uploadRequest `json:"requests"`
+		}
+		if err := json.Unmarshal(raw, &wrapped); err != nil {
+			return fmt.Errorf("解析请求列表失败：%w", err)
+		}
+		requests = wrapped.Requests
+	}
+	if len(requests) == 0 {
+		fmt.Println("当前没有有效的上传请求。")
+		return nil
+	}
+	for _, item := range requests {
+		fmt.Printf("%s  %s  目录：%s  文件：%d  %s\n", item.ID, requestStatus(item.Closed), displayDir(item.Dir), len(item.Files), item.ExpiresAt)
+	}
+	return nil
+}
+
+func showUploadRequest(args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("用法：lanparcel request show ID")
+	}
+	var item uploadRequest
+	if err := requestAPI(http.MethodGet, "/api/requests/"+url.PathEscape(args[0]), nil, &item); err != nil {
+		return err
+	}
+	setVisitorURL(&item)
+	fmt.Printf("请求编号：%s\n状态：%s\n有效期至：%s\n接收目录：%s\n访客链接：%s\n", item.ID, requestStatus(item.Closed), item.ExpiresAt, displayDir(item.Dir), item.VisitorURL)
+	if len(item.Files) == 0 {
+		fmt.Println("尚未收到文件。")
+		return nil
+	}
+	base, token, err := requestService()
+	if err != nil {
+		return err
+	}
+	fmt.Println("收到的文件：")
+	for _, file := range item.Files {
+		download, _ := url.Parse(strings.TrimRight(base, "/") + "/api/request-file/" + url.PathEscape(item.ID))
+		query := download.Query()
+		query.Set("name", file.Name)
+		query.Set("token", token)
+		download.RawQuery = query.Encode()
+		fmt.Printf("  %s  %s  %s\n    下载：%s\n", file.Name, humanSize(file.Size), file.UploadedAt, download.String())
+	}
+	return nil
+}
+
+func closeUploadRequest(args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("用法：lanparcel request close ID")
+	}
+	var item uploadRequest
+	if err := requestAPI(http.MethodDelete, "/api/requests/"+url.PathEscape(args[0]), nil, &item); err != nil {
+		return err
+	}
+	fmt.Printf("已关闭上传请求：%s\n", item.ID)
+	return nil
+}
+
+func requestStatus(closed bool) string {
+	if closed {
+		return "已关闭"
+	}
+	return "开放"
+}
+func displayDir(dir string) string {
+	if dir == "" {
+		return "."
+	}
+	return dir
+}
+func humanSize(size int64) string {
+	if size < 1024 {
+		return fmt.Sprintf("%d B", size)
+	}
+	value := float64(size)
+	units := []string{"KB", "MB", "GB", "TB"}
+	index := -1
+	for value >= 1024 && index < len(units)-1 {
+		value /= 1024
+		index++
+	}
+	return fmt.Sprintf("%.1f %s", value, units[index])
+}
+
+func requestService() (string, string, error) {
+	serviceURL := os.Getenv("LANPARCEL_URL")
+	if serviceURL == "" {
+		serviceURL = "http://127.0.0.1:8080"
+	}
+	u, err := url.Parse(serviceURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", "", fmt.Errorf("LANPARCEL_URL 必须是有效的 http/https 服务地址")
+	}
+	token := os.Getenv("LANPARCEL_TOKEN")
+	if token == "" {
+		token = u.Query().Get("token")
+	}
+	if token == "" {
+		return "", "", fmt.Errorf("缺少访问口令；请设置 LANPARCEL_TOKEN，或在 LANPARCEL_URL 中包含 ?token=...")
+	}
+	u.RawQuery = ""
+	u.Fragment = ""
+	u.Path = strings.TrimRight(u.Path, "/")
+	return strings.TrimRight(u.String(), "/"), token, nil
+}
+
+func setVisitorURL(item *uploadRequest) {
+	if item.ID == "" {
+		return
+	}
+	base, _, err := requestService()
+	if err != nil {
+		return
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() || strings.EqualFold(host, "localhost") {
+		if ip, err := selectLANIP("", ""); err == nil {
+			if port := u.Port(); port != "" {
+				u.Host = net.JoinHostPort(ip.String(), port)
+			} else {
+				u.Host = ip.String()
+			}
+		}
+	}
+	u.Path = "/request/" + item.ID
+	u.RawQuery = ""
+	u.Fragment = ""
+	item.VisitorURL = u.String()
+}
+
+func requestAPI(method, endpoint string, body io.Reader, output any) error {
+	base, token, err := requestService()
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(method, base+endpoint, body)
+	if err != nil {
+		return fmt.Errorf("构造管理请求失败：%w", err)
+	}
+	req.Header.Set("X-Lanparcel-Token", token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("连接 Lanparcel 服务失败：%w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		message, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("服务返回 HTTP %s：%s", resp.Status, strings.TrimSpace(string(message)))
+	}
+	if output != nil {
+		if err := json.NewDecoder(resp.Body).Decode(output); err != nil {
+			return fmt.Errorf("解析服务响应失败：%w", err)
+		}
+	}
+	return nil
 }
 
 func serve(args []string) error {

@@ -3,7 +3,9 @@ package server
 
 import (
 	"archive/zip"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,20 +13,24 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
 const tokenCookie = "lanparcel_token"
 
 type server struct {
-	root  string
-	token string
-	files http.Handler
+	root      string
+	token     string
+	files     http.Handler
+	requestMu sync.Mutex
+	requests  map[string]*uploadRequestState
 }
 
 // New creates a file-transfer handler rooted at dir. assets must contain the
@@ -44,7 +50,7 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &server{root: root, token: token}
+	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState)}
 	if assets != nil {
 		s.files = http.FileServer(http.FS(assets))
 	}
@@ -52,7 +58,52 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/request/") {
+		id := strings.TrimPrefix(r.URL.Path, "/api/request/")
+		if !validRequestID(id) {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w)
+			return
+		}
+		s.requestStatus(w, r, id)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/request-upload/") {
+		id := strings.TrimPrefix(r.URL.Path, "/api/request-upload/")
+		if !validRequestID(id) {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w)
+			return
+		}
+		s.requestUpload(w, r, id)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/request/") {
+		id := strings.TrimPrefix(r.URL.Path, "/request/")
+		if !validRequestID(id) {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			methodNotAllowed(w)
+			return
+		}
+		s.visitorPage(w, r)
+		return
+	}
 	if !s.authorize(w, r) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			if r.URL.Path == "/app.js" || r.URL.Path == "/request.js" || r.URL.Path == "/style.css" {
+				s.serveStatic(w, r, r.URL.Path)
+				return
+			}
+		}
 		http.Error(w, "访问口令无效或已失效", http.StatusUnauthorized)
 		return
 	}
@@ -81,6 +132,45 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.files.ServeHTTP(w, r)
 }
 
+func (s *server) visitorPage(w http.ResponseWriter, r *http.Request) {
+	if s.files == nil {
+		http.Error(w, "网页资源不可用", http.StatusInternalServerError)
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, "/request/")
+	request := s.getRequest(id)
+	if request == nil {
+		http.NotFound(w, r)
+		return
+	}
+	request.mu.Lock()
+	closed, expired := request.closed, !request.expiresAt.After(time.Now())
+	request.mu.Unlock()
+	if expired {
+		s.removeRequest(id)
+		http.Error(w, "上传请求已过期", http.StatusGone)
+		return
+	}
+	if closed {
+		http.Error(w, "上传请求已关闭", http.StatusGone)
+		return
+	}
+	s.serveStatic(w, r, "/request.html")
+}
+
+func (s *server) serveStatic(w http.ResponseWriter, r *http.Request, staticPath string) {
+	if s.files == nil {
+		http.NotFound(w, r)
+		return
+	}
+	clone := r.Clone(r.Context())
+	urlCopy := *r.URL
+	urlCopy.Path = staticPath
+	urlCopy.RawPath = ""
+	clone.URL = &urlCopy
+	s.files.ServeHTTP(w, clone)
+}
+
 func (s *server) authorize(w http.ResponseWriter, r *http.Request) bool {
 	valid := func(value string) bool {
 		return value != "" && subtle.ConstantTimeCompare([]byte(value), []byte(s.token)) == 1
@@ -95,6 +185,15 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) bool {
 
 func (s *server) api(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
+	case "/api/requests":
+		switch r.Method {
+		case http.MethodGet:
+			s.listRequests(w, r)
+		case http.MethodPost:
+			s.createRequest(w, r)
+		default:
+			methodNotAllowed(w)
+		}
 	case "/api/list":
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w)
@@ -120,8 +219,383 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		}
 		s.zipFiles(w, r)
 	default:
+		if strings.HasPrefix(r.URL.Path, "/api/requests/") {
+			id := strings.TrimPrefix(r.URL.Path, "/api/requests/")
+			if !validRequestID(id) {
+				http.NotFound(w, r)
+				return
+			}
+			s.manageRequest(w, r, id)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/request-file/") {
+			id := strings.TrimPrefix(r.URL.Path, "/api/request-file/")
+			if !validRequestID(id) {
+				http.NotFound(w, r)
+				return
+			}
+			if r.Method != http.MethodGet {
+				methodNotAllowed(w)
+				return
+			}
+			s.downloadRequestFile(w, r, id)
+			return
+		}
 		http.NotFound(w, r)
 	}
+}
+
+type uploadRequestState struct {
+	mu        sync.Mutex
+	id        string
+	expiresAt time.Time
+	dir       string
+	files     []requestFile
+	closed    bool
+}
+
+type requestFile struct {
+	Name       string    `json:"name"`
+	Size       int64     `json:"size"`
+	UploadedAt time.Time `json:"uploadedAt"`
+}
+
+type uploadRequestResponse struct {
+	ID         string        `json:"id"`
+	ExpiresAt  time.Time     `json:"expiresAt"`
+	VisitorURL string        `json:"visitorURL"`
+	Dir        string        `json:"dir"`
+	Files      []requestFile `json:"files"`
+	Closed     bool          `json:"closed"`
+}
+
+type createRequestInput struct {
+	ExpiresIn string `json:"expiresIn"`
+	Dir       string `json:"dir"`
+}
+
+func validRequestID(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	for _, c := range id {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func newRequestID() (string, error) {
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+func (s *server) createRequest(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var input createRequestInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "上传请求格式无效", http.StatusBadRequest)
+		return
+	}
+	duration, err := time.ParseDuration(input.ExpiresIn)
+	if err != nil || duration <= 0 {
+		http.Error(w, "有效期格式无效，请使用 1h、24h 等写法", http.StatusBadRequest)
+		return
+	}
+	rel, err := cleanRel(input.Dir)
+	if err != nil {
+		http.Error(w, "接收目录路径无效", http.StatusBadRequest)
+		return
+	}
+	dir, err := s.safePath(rel)
+	if err != nil {
+		http.Error(w, "无法访问接收目录", http.StatusBadRequest)
+		return
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		http.Error(w, "创建接收目录失败", http.StatusInternalServerError)
+		return
+	}
+	dir, err = s.safePath(rel)
+	if err != nil {
+		http.Error(w, "无法访问接收目录", http.StatusBadRequest)
+		return
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		http.Error(w, "接收目录无效", http.StatusBadRequest)
+		return
+	}
+	id, err := newRequestID()
+	if err != nil {
+		http.Error(w, "生成上传链接失败", http.StatusInternalServerError)
+		return
+	}
+	state := &uploadRequestState{id: id, expiresAt: time.Now().Add(duration), dir: rel, files: []requestFile{}}
+	s.requestMu.Lock()
+	s.requests[id] = state
+	s.requestMu.Unlock()
+	writeJSON(w, http.StatusCreated, s.requestResponse(r, state))
+}
+
+func (s *server) listRequests(w http.ResponseWriter, r *http.Request) {
+	s.requestMu.Lock()
+	now := time.Now()
+	for id, request := range s.requests {
+		if !request.expiresAt.After(now) {
+			delete(s.requests, id)
+		}
+	}
+	requests := make([]*uploadRequestState, 0, len(s.requests))
+	for _, request := range s.requests {
+		requests = append(requests, request)
+	}
+	s.requestMu.Unlock()
+
+	response := make([]uploadRequestResponse, 0, len(requests))
+	for _, request := range requests {
+		if request.expiresAt.After(time.Now()) {
+			response = append(response, s.requestResponse(r, request))
+		}
+	}
+	sort.Slice(response, func(i, j int) bool { return response[i].ExpiresAt.Before(response[j].ExpiresAt) })
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *server) manageRequest(w http.ResponseWriter, r *http.Request, id string) {
+	request := s.getRequest(id)
+	if request == nil || !request.expiresAt.After(time.Now()) {
+		s.removeRequest(id)
+		http.NotFound(w, r)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, s.requestResponse(r, request))
+	case http.MethodDelete:
+		request.mu.Lock()
+		request.closed = true
+		request.mu.Unlock()
+		writeJSON(w, http.StatusOK, s.requestResponse(r, request))
+	default:
+		methodNotAllowed(w)
+	}
+}
+
+func (s *server) requestResponse(r *http.Request, request *uploadRequestState) uploadRequestResponse {
+	request.mu.Lock()
+	response := uploadRequestResponse{
+		ID: request.id, ExpiresAt: request.expiresAt, Dir: request.dir,
+		Files: append([]requestFile{}, request.files...), Closed: request.closed,
+	}
+	request.mu.Unlock()
+	if r != nil {
+		scheme := "http"
+		if r.TLS != nil {
+			scheme = "https"
+		}
+		response.VisitorURL = (&url.URL{Scheme: scheme, Host: r.Host, Path: "/request/" + request.id}).String()
+	}
+	return response
+}
+
+func (s *server) getRequest(id string) *uploadRequestState {
+	s.requestMu.Lock()
+	request := s.requests[id]
+	s.requestMu.Unlock()
+	return request
+}
+
+func (s *server) requestStatus(w http.ResponseWriter, r *http.Request, id string) {
+	request := s.getRequest(id)
+	if request == nil {
+		http.NotFound(w, r)
+		return
+	}
+	request.mu.Lock()
+	status := "active"
+	if request.closed {
+		status = "closed"
+	} else if !request.expiresAt.After(time.Now()) {
+		status = "expired"
+	}
+	expiresAt := request.expiresAt
+	request.mu.Unlock()
+	if status == "expired" {
+		s.removeRequest(id)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		ID        string    `json:"id"`
+		Status    string    `json:"status"`
+		ExpiresAt time.Time `json:"expiresAt"`
+	}{ID: id, Status: status, ExpiresAt: expiresAt})
+}
+
+func (s *server) removeRequest(id string) {
+	s.requestMu.Lock()
+	delete(s.requests, id)
+	s.requestMu.Unlock()
+}
+
+func (s *server) requestUpload(w http.ResponseWriter, r *http.Request, id string) {
+	request := s.getRequest(id)
+	if request == nil {
+		http.NotFound(w, r)
+		return
+	}
+	request.mu.Lock()
+	expired := !request.expiresAt.After(time.Now())
+	closed := request.closed
+	rel := request.dir
+	request.mu.Unlock()
+	if expired {
+		s.removeRequest(id)
+		http.Error(w, "上传请求已过期", http.StatusGone)
+		return
+	}
+	if closed {
+		http.Error(w, "上传请求已关闭", http.StatusGone)
+		return
+	}
+	dir, err := s.safePath(rel)
+	if err != nil {
+		http.Error(w, "无法访问接收目录", http.StatusBadRequest)
+		return
+	}
+	mr, err := r.MultipartReader()
+	if err != nil {
+		http.Error(w, "请使用 multipart/form-data 上传文件", http.StatusBadRequest)
+		return
+	}
+	var uploaded []requestFile
+	var created []string
+	cleanup := func() {
+		for _, filename := range created {
+			_ = os.Remove(filename)
+		}
+	}
+	for {
+		part, nextErr := mr.NextPart()
+		if errors.Is(nextErr, io.EOF) {
+			break
+		}
+		if nextErr != nil {
+			cleanup()
+			http.Error(w, "读取上传内容失败", http.StatusBadRequest)
+			return
+		}
+		if part.FormName() != "files" {
+			_ = part.Close()
+			continue
+		}
+		name := part.FileName()
+		if !validFilename(name) {
+			_ = part.Close()
+			cleanup()
+			http.Error(w, "文件名无效", http.StatusBadRequest)
+			return
+		}
+		file, fullName, createErr := createUniqueFile(dir, name)
+		if createErr != nil {
+			_ = part.Close()
+			cleanup()
+			http.Error(w, "无法创建上传文件", http.StatusInternalServerError)
+			return
+		}
+		created = append(created, fullName)
+		written, copyErr := io.Copy(file, part)
+		closeErr := file.Close()
+		partErr := part.Close()
+		if copyErr != nil || closeErr != nil || partErr != nil {
+			cleanup()
+			http.Error(w, "写入上传文件失败", http.StatusInternalServerError)
+			return
+		}
+		uploaded = append(uploaded, requestFile{Name: filepath.Base(fullName), Size: written, UploadedAt: time.Now()})
+	}
+	if len(uploaded) == 0 {
+		http.Error(w, "没有收到文件", http.StatusBadRequest)
+		return
+	}
+	request.mu.Lock()
+	expired = !request.expiresAt.After(time.Now())
+	closed = request.closed
+	if expired || closed {
+		request.mu.Unlock()
+		cleanup()
+		if expired {
+			s.removeRequest(id)
+			http.Error(w, "上传请求已过期", http.StatusGone)
+		} else {
+			http.Error(w, "上传请求已关闭", http.StatusGone)
+		}
+		return
+	}
+	request.files = append(request.files, uploaded...)
+	sort.Slice(request.files, func(i, j int) bool { return request.files[i].UploadedAt.After(request.files[j].UploadedAt) })
+	request.mu.Unlock()
+	writeJSON(w, http.StatusCreated, struct {
+		Files []requestFile `json:"files"`
+	}{Files: uploaded})
+}
+
+func (s *server) downloadRequestFile(w http.ResponseWriter, r *http.Request, id string) {
+	request := s.getRequest(id)
+	if request == nil {
+		http.NotFound(w, r)
+		return
+	}
+	request.mu.Lock()
+	defer request.mu.Unlock()
+	if !request.expiresAt.After(time.Now()) {
+		s.removeRequest(id)
+		http.NotFound(w, r)
+		return
+	}
+	name := r.URL.Query().Get("name")
+	var found bool
+	for _, file := range request.files {
+		if file.Name == name {
+			found = true
+			break
+		}
+	}
+	if !found || !validFilename(name) {
+		http.NotFound(w, r)
+		return
+	}
+	rel := name
+	if request.dir != "" {
+		rel = path.Join(request.dir, name)
+	}
+	full, err := s.safePath(rel)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	disposition := "attachment"
+	if r.URL.Query().Get("inline") == "1" {
+		disposition = "inline"
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'self' data: blob:")
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": info.Name()}))
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 }
 
 func (s *server) list(w http.ResponseWriter, r *http.Request) {

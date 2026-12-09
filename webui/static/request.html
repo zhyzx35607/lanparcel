@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f7f5">
+  <title>发送文件 · Lanparcel</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="shell visitor-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Lanparcel 首页">
+        <span class="brand-mark" aria-hidden="true">↗</span>
+        <span><strong>lanparcel</strong><small>局域网文件传输</small></span>
+      </a>
+      <span class="visitor-label"><span class="live-dot"></span>限时上传</span>
+    </header>
+
+    <section class="visitor-intro">
+      <p class="eyebrow">发送到 Lanparcel</p>
+      <h1 id="request-title">上传文件</h1>
+      <p class="subline">选择一个或多个文件，上传后发起者即可查看。</p>
+    </section>
+
+    <div id="visitor-error" class="notice notice-error visitor-notice" role="alert" hidden></div>
+    <section id="visitor-uploader" class="visitor-uploader">
+      <div id="visitor-dropzone" class="visitor-dropzone">
+        <div class="upload-symbol" aria-hidden="true">↑</div>
+        <strong>把文件拖到这里</strong>
+        <span>或从设备中选择，可一次发送多个文件</span>
+        <label class="button button-primary visitor-choose">
+          选择文件
+          <input id="visitor-files" type="file" multiple>
+        </label>
+      </div>
+      <div id="visitor-selected" class="visitor-selected" hidden>
+        <div class="visitor-selected-heading"><strong>待上传文件</strong><button id="visitor-clear" class="text-button" type="button">清空</button></div>
+        <div id="visitor-file-list" class="visitor-file-list"></div>
+        <button id="visitor-upload" class="button button-primary visitor-upload-button" type="button">上传文件</button>
+      </div>
+      <div id="visitor-progress" class="visitor-progress" aria-live="polite" hidden>
+        <div class="progress-track"><div id="visitor-progress-bar" class="progress-bar"></div></div>
+        <span id="visitor-progress-label">准备上传…</span>
+      </div>
+      <div id="visitor-success" class="visitor-success" role="status" hidden></div>
+    </section>
+    <footer class="footer">此链接仅用于向发起者发送文件。</footer>
+  </main>
+  <script src="/request.js" defer></script>
+</body>
+</html>
