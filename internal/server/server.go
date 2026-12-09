@@ -21,16 +21,19 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zhyzx35607/lanparcel/text_transfer"
 )
 
 const tokenCookie = "lanparcel_token"
 
 type server struct {
-	root      string
-	token     string
-	files     http.Handler
-	requestMu sync.Mutex
-	requests  map[string]*uploadRequestState
+	root         string
+	token        string
+	files        http.Handler
+	textTransfer http.Handler
+	requestMu    sync.Mutex
+	requests     map[string]*uploadRequestState
 }
 
 // New creates a file-transfer handler rooted at dir. assets must contain the
@@ -50,7 +53,11 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState)}
+	textTransferHandler, err := text_transfer.New(root)
+	if err != nil {
+		return nil, fmt.Errorf("初始化文字便签: %w", err)
+	}
+	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), textTransfer: textTransferHandler}
 	if assets != nil {
 		s.files = http.FileServer(http.FS(assets))
 	}
@@ -184,6 +191,10 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (s *server) api(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api/text-transfer" || strings.HasPrefix(r.URL.Path, "/api/text-transfer/") {
+		s.textTransfer.ServeHTTP(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/api/requests":
 		switch r.Method {
@@ -625,6 +636,9 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	entries := make([]entry, 0, len(items))
 	for _, item := range items {
+		if isPrivateStoreComponent(item.Name()) {
+			continue
+		}
 		if query != "" && !strings.Contains(strings.ToLower(item.Name()), query) {
 			continue
 		}
@@ -907,6 +921,12 @@ func (s *server) collectDir(full, rel string, files *[]zipInput) error {
 		if walkErr != nil {
 			return walkErr
 		}
+		if isPrivateStoreComponent(d.Name()) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if d.Type()&os.ModeSymlink != 0 {
 			if d.IsDir() {
 				return filepath.SkipDir
@@ -949,6 +969,11 @@ func cleanRel(raw string) (string, error) {
 
 // safePath checks every existing component without following symlinks.
 func (s *server) safePath(rel string) (string, error) {
+	for _, component := range strings.Split(filepath.FromSlash(rel), string(filepath.Separator)) {
+		if isPrivateStoreComponent(component) {
+			return "", errors.New("private service data is not accessible")
+		}
+	}
 	full := s.root
 	if rel != "" {
 		full = filepath.Join(s.root, filepath.FromSlash(rel))
@@ -975,6 +1000,10 @@ func (s *server) safePath(rel string) (string, error) {
 		}
 	}
 	return full, nil
+}
+
+func isPrivateStoreComponent(component string) bool {
+	return strings.EqualFold(component, ".lanparcel")
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
