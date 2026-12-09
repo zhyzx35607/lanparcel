@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f7f5">
+  <title>Lanparcel · 局域网文件传输</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Lanparcel 首页">
+        <span class="brand-mark" aria-hidden="true">↗</span>
+        <span><strong>lanparcel</strong><small>局域网文件传输</small></span>
+      </a>
+      <div class="connection"><span class="live-dot"></span>仅在当前局域网内可用</div>
+    </header>
+
+    <section class="intro">
+      <div>
+        <p class="eyebrow">电脑与手机之间，轻松传文件</p>
+        <h1>文件传输工作台</h1>
+        <p class="subline">浏览、下载分享目录中的文件，或把手机里的文件发送到电脑。</p>
+      </div>
+      <button id="refresh" class="icon-button" type="button" title="刷新文件列表" aria-label="刷新文件列表">⟳</button>
+    </section>
+
+    <section class="upload-panel" id="dropzone" aria-label="上传文件">
+      <div class="upload-symbol" aria-hidden="true">↑</div>
+      <div class="upload-copy">
+        <strong>把文件拖到这里</strong>
+        <span>也可以从设备中选择，可一次发送多个文件</span>
+      </div>
+      <label class="button button-primary choose-button">
+        选择文件
+        <input id="file-input" type="file" multiple>
+      </label>
+      <div class="drop-hint" aria-hidden="true">释放即可上传</div>
+    </section>
+
+    <section id="uploads" class="uploads" aria-live="polite" hidden>
+      <div class="section-heading"><h2>传输任务</h2><button id="clear-uploads" class="text-button" type="button">清除已完成</button></div>
+      <div id="upload-list" class="upload-list"></div>
+    </section>
+
+    <section class="files-panel">
+      <div class="file-toolbar">
+        <div class="location">
+          <div class="section-heading"><div><p class="eyebrow">分享目录</p><h2>文件</h2></div></div>
+          <nav id="breadcrumbs" class="breadcrumbs" aria-label="目录路径"></nav>
+        </div>
+        <label class="search-wrap"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="搜索当前目录" autocomplete="off"><kbd>⌘ K</kbd></label>
+      </div>
+
+      <div id="selection-bar" class="selection-bar" hidden>
+        <span><strong id="selected-count">0</strong> 项已选择</span>
+        <div class="selection-actions"><span id="zip-hint" class="zip-hint" hidden>请选择至少两个文件</span><button id="clear-selection" class="text-button" type="button">取消选择</button><button id="download-zip" class="button button-dark" type="button">打包下载</button></div>
+      </div>
+
+      <div id="load-error" class="notice notice-error" role="alert" hidden></div>
+      <div id="empty" class="empty-state" hidden><div class="empty-icon">▱</div><strong id="empty-title">这里还没有文件</strong><span id="empty-description">上传一些文件，它们就会显示在这里。</span></div>
+      <div class="table-scroll">
+        <table id="file-table">
+          <thead><tr><th class="check-cell"><span class="sr-only">选择</span></th><th>名称</th><th class="size-col">大小</th><th class="date-col">修改时间</th><th class="action-col"><span class="sr-only">操作</span></th></tr></thead>
+          <tbody id="file-rows"></tbody>
+        </table>
+      </div>
+      <div class="list-footer"><span id="file-count">正在读取文件…</span><span class="safe-note"><span aria-hidden="true">⌑</span> 文件仅在此设备的分享目录中</span></div>
+    </section>
+    <footer class="footer">由 <a href="https://github.com/zhyzx35607/lanparcel" target="_blank" rel="noreferrer">lanparcel</a> 提供 · 文件只在你的局域网中传输</footer>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>
