@@ -30,14 +30,43 @@
       <div class="upload-symbol" aria-hidden="true">↑</div>
       <div class="upload-copy">
         <strong>把文件拖到这里</strong>
-        <span>也可以从设备中选择，可一次发送多个文件</span>
+        <span id="upload-help">也可以从设备中选择，可一次发送多个文件</span>
       </div>
       <label class="button button-primary choose-button">
         选择文件
         <input id="file-input" type="file" multiple>
       </label>
+      <label id="folder-choose" class="button button-secondary folder-choose-button">
+        选择文件夹
+        <input id="folder-input" type="file" multiple webkitdirectory directory>
+      </label>
       <div class="drop-hint" aria-hidden="true">释放即可上传</div>
     </section>
+
+    <section id="folder-selection" class="folder-selection" aria-live="polite" hidden>
+      <div class="folder-selection-heading">
+        <div>
+          <h2>文件夹上传</h2>
+          <p id="folder-summary" class="folder-summary"></p>
+        </div>
+        <button id="clear-folder" class="text-button" type="button">清除选择</button>
+      </div>
+      <p id="folder-destination" class="folder-destination"></p>
+      <p class="folder-empty-note">浏览器不会提供空目录，空目录不会上传或保留。</p>
+      <div id="folder-tree" class="folder-tree" aria-label="待上传目录树"></div>
+      <fieldset id="folder-conflict" class="folder-conflict">
+        <legend>遇到目标中的同名文件时</legend>
+        <label><input type="radio" name="folder-conflict" value="skip"> 跳过该文件</label>
+        <label><input type="radio" name="folder-conflict" value="rename"> 另存副本</label>
+      </fieldset>
+      <button id="folder-upload" class="button button-primary folder-upload-button" type="button" disabled>上传文件夹</button>
+      <div id="folder-progress" class="folder-progress" hidden>
+        <div class="progress-track"><div id="folder-progress-bar" class="progress-bar"></div></div>
+        <span id="folder-progress-label"></span>
+      </div>
+      <div id="folder-results" class="folder-results" hidden></div>
+    </section>
+    <div id="folder-error" class="notice notice-error" role="alert" hidden></div>
 
     <section id="uploads" class="uploads" aria-live="polite" hidden>
       <div class="section-heading"><h2>传输任务</h2><button id="clear-uploads" class="text-button" type="button">清除已完成</button></div>
