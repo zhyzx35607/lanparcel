@@ -274,6 +274,56 @@ func TestUnlimitedShareRemainsAvailable(t *testing.T) {
 	}
 }
 
+func TestTextShareCreateReadRecentAndExpiration(t *testing.T) {
+	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := "fmt.Println(\"局域网分享\")"
+	created := callJSON[struct {
+		ID        string `json:"id"`
+		URL       string `json:"url"`
+		QRURL     string `json:"qrURL"`
+		Type      string `json:"type"`
+		Content   string `json:"content"`
+		ExpiresAt string `json:"expiresAt"`
+	}](t, handler, http.MethodPost, "/api/text-shares", `{"kind":"code","text":"fmt.Println(\"局域网分享\")"}`, true)
+	if created.ID == "" || created.URL == "" || created.QRURL == "" || created.Type != "code" || created.Content != content || created.ExpiresAt == "" {
+		t.Fatalf("文字分享响应缺少内容、地址或默认有效期：%+v", created)
+	}
+
+	public := call(handler, http.MethodGet, "/api/public-share/"+created.ID, nil, "", false)
+	var publicShare publicShareResponse
+	if public.Code != http.StatusOK {
+		t.Fatalf("公开文字分享读取失败：HTTP %d，%s", public.Code, public.Body.String())
+	}
+	if err := json.Unmarshal(public.Body.Bytes(), &publicShare); err != nil {
+		t.Fatalf("公开文字分享响应无效：%v；内容=%s", err, public.Body.String())
+	}
+	if publicShare.ID != created.ID || publicShare.Type != "code" || publicShare.Content != content {
+		t.Fatalf("公开文字分享内容不匹配：%+v", publicShare)
+	}
+	qr := call(handler, http.MethodGet, routePath(t, created.QRURL), nil, "", false)
+	if qr.Code != http.StatusOK || !strings.HasPrefix(qr.Header().Get("Content-Type"), "image/png") {
+		t.Fatalf("文字分享二维码不可用：HTTP %d，Content-Type=%q", qr.Code, qr.Header().Get("Content-Type"))
+	}
+
+	recent := call(handler, http.MethodGet, "/api/text-shares", nil, "", true)
+	if recent.Code != http.StatusOK || !strings.Contains(recent.Body.String(), created.ID) || strings.Contains(recent.Body.String(), content) {
+		t.Fatalf("最近文字分享应提供元数据且不重复包含正文：HTTP %d，%s", recent.Code, recent.Body.String())
+	}
+
+	expiredAt := time.Now().Add(-time.Second)
+	expired, err := handler.(*server).shares.CreateText("已失效", "text", "不应公开", &expiredAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := call(handler, http.MethodGet, "/api/public-share/"+expired.ID, nil, "", false)
+	if response.Code != http.StatusGone {
+		t.Fatalf("到期文字分享 API 应返回 410：HTTP %d，%s", response.Code, response.Body.String())
+	}
+}
+
 func TestFolderUploadCreatesOneShareWithBatchDownload(t *testing.T) {
 	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
 	if err != nil {

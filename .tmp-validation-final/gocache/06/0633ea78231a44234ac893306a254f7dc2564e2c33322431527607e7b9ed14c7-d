@@ -1,0 +1,7 @@
+./server.go
+./folder_upload_test.go
+./private_store_test.go
+./recent_transfers_test.go
+./request_test.go
+./share_test.go
+./zip_queue_test.go

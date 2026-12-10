@@ -33,6 +33,8 @@ type Share struct {
 	Type       string     `json:"type,omitempty"`
 	Text       string     `json:"text,omitempty"`
 	Files      []File     `json:"files"`
+	Type       string     `json:"type,omitempty"`
+	Content    string     `json:"content,omitempty"`
 	OwnerToken string     `json:"ownerToken,omitempty"`
 	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
 	Closed     bool       `json:"closed,omitempty"`
@@ -53,7 +55,28 @@ func Open(root string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
+	dirInfo, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("分享存储目录不能是符号链接或普通文件")
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		return nil, err
+	}
 	s := &Store{path: filepath.Join(dir, "qr-shares.json"), entries: make(map[string]Share)}
+	fileInfo, err := os.Lstat(s.path)
+	if err == nil {
+		if !fileInfo.Mode().IsRegular() || fileInfo.Mode()&os.ModeSymlink != 0 {
+			return nil, errors.New("分享存储文件必须是普通文件")
+		}
+		if err := os.Chmod(s.path, 0600); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -120,6 +143,25 @@ func (s *Store) create(share Share, expiresAt *time.Time) (Share, error) {
 		return Share{}, err
 	}
 	return share, nil
+}
+
+// RecentText returns the newest available text shares without owner tokens.
+func (s *Store) RecentText(now time.Time, limit int) []Share {
+	s.mu.RLock()
+	shares := make([]Share, 0, len(s.entries))
+	for _, share := range s.entries {
+		if share.Type == "" || share.Closed || (share.ExpiresAt != nil && !share.ExpiresAt.After(now)) {
+			continue
+		}
+		share.OwnerToken = ""
+		shares = append(shares, share)
+	}
+	s.mu.RUnlock()
+	sort.Slice(shares, func(i, j int) bool { return shares[i].CreatedAt.After(shares[j].CreatedAt) })
+	if limit > 0 && len(shares) > limit {
+		shares = shares[:limit]
+	}
+	return shares
 }
 
 // Get returns a stored share by its public ID.

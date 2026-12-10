@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/zhyzx35607/lanparcel/file_expiration"
 	"github.com/zhyzx35607/lanparcel/qr_share"
+	"github.com/zhyzx35607/lanparcel/recent_transfers"
 	"github.com/zhyzx35607/lanparcel/text_transfer"
 )
 
@@ -39,6 +41,7 @@ type server struct {
 	texts        *text_transfer.Store
 	expiration   *file_expiration.Store
 	shares       *qr_share.Store
+	recent       *recent_transfers.Store
 	textTransfer http.Handler
 	requestMu    sync.Mutex
 	requests     map[string]*uploadRequestState
@@ -77,7 +80,11 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("初始化二维码分享: %w", err)
 	}
-	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), texts: texts, expiration: expiration, shares: shares, textTransfer: textTransfer}
+	recent, err := recent_transfers.Open(root)
+	if err != nil {
+		return nil, fmt.Errorf("初始化最近传输: %w", err)
+	}
+	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), texts: texts, expiration: expiration, shares: shares, recent: recent, textTransfer: textTransfer}
 	if assets != nil {
 		s.files = http.FileServer(http.FS(assets))
 	}
@@ -236,12 +243,16 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/api/recent-transfers":
+		s.recentTransfers(w, r)
 	case "/api/share-links":
 		if r.Method != http.MethodPost {
 			methodNotAllowed(w)
 			return
 		}
 		s.createShareLink(w, r)
+	case "/api/text-shares":
+		s.textShares(w, r)
 	case "/api/requests":
 		switch r.Method {
 		case http.MethodGet:
@@ -286,6 +297,10 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 	case "/api/text-notes":
 		s.textNotes(w, r)
 	default:
+		if strings.HasPrefix(r.URL.Path, "/api/recent-transfers/") {
+			s.manageRecentTransfer(w, r, strings.TrimPrefix(r.URL.Path, "/api/recent-transfers/"))
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/share-links/") {
 			id := strings.TrimPrefix(r.URL.Path, "/api/share-links/")
 			if !validRequestID(id) {
@@ -464,6 +479,10 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 		share, ok := s.shares.Get(parts[0])
 		if !ok {
 			http.NotFound(w, r)
+			return
+		}
+		if !s.shareAvailable(share, time.Now()) {
+			shareExpired(w)
 			return
 		}
 		writeJSON(w, http.StatusOK, s.shareResponse(r, share))
@@ -745,6 +764,84 @@ type shareLinksInput struct {
 	ShareExpiresAt string   `json:"shareExpiresAt"`
 }
 
+type textShareInput struct {
+	Text           string `json:"text"`
+	Kind           string `json:"kind"`
+	Name           string `json:"name"`
+	ShareExpiresIn string `json:"shareExpiresIn"`
+	ShareExpiresAt string `json:"shareExpiresAt"`
+}
+
+func (s *server) textShares(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		shares := s.shares.RecentText(time.Now(), 10)
+		results := make([]publicShareResponse, 0, len(shares))
+		for _, share := range shares {
+			response := s.shareResponse(r, share)
+			response.Content = ""
+			results = append(results, response)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"shares": results})
+	case http.MethodPost:
+		s.createTextShare(w, r)
+	default:
+		methodNotAllowed(w)
+	}
+}
+
+func (s *server) createTextShare(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	decoder := json.NewDecoder(r.Body)
+	var input textShareInput
+	if err := decoder.Decode(&input); err != nil {
+		http.Error(w, "文字分享内容格式无效", http.StatusBadRequest)
+		return
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		http.Error(w, "文字分享内容格式无效", http.StatusBadRequest)
+		return
+	}
+	if len(input.Text) == 0 || len(input.Text) > 1<<20 || !utf8.ValidString(input.Text) {
+		http.Error(w, "文字内容不能为空且不能超过 1 MiB", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(input.Text) == "" {
+		http.Error(w, "文字内容不能为空", http.StatusBadRequest)
+		return
+	}
+	if input.Kind == "" {
+		input.Kind = "text"
+	}
+	if input.Name == "" {
+		switch input.Kind {
+		case "link":
+			input.Name = "链接分享"
+		case "code":
+			input.Name = "代码片段"
+		default:
+			input.Name = "文字分享"
+		}
+	}
+	if input.ShareExpiresIn == "" && input.ShareExpiresAt == "" {
+		input.ShareExpiresIn = "24h"
+	}
+	expiresAt, _, err := parseShareExpiration(input.ShareExpiresIn, input.ShareExpiresAt, time.Now())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	share, err := s.shares.CreateText(input.Name, input.Kind, input.Text, expiresAt)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	response := s.shareResponse(r, share)
+	response.OwnerToken = share.OwnerToken
+	writeJSON(w, http.StatusCreated, response)
+}
+
 func (s *server) createShareLink(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	decoder := json.NewDecoder(r.Body)
@@ -804,6 +901,7 @@ func (s *server) createShareResponseWithExpiration(r *http.Request, paths []stri
 	if err != nil {
 		return publicShareResponse{}, fmt.Errorf("保存分享链接失败: %w", err)
 	}
+	s.recordRecentTransfers(paths, files, share.CreatedAt)
 	response := s.shareResponse(r, share)
 	response.OwnerToken = share.OwnerToken
 	return response, nil
@@ -1891,6 +1989,7 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		response.ShareID, response.ShareURL, response.ShortURL, response.QRURL, response.ZipURL, response.ShareExpiresAt = share.ID, share.URL, share.ShortURL, share.QRURL, share.ZipURL, share.ExpiresAt
 		response.OwnerToken = share.OwnerToken
+		s.recordRecentFolderUpload(destination, results, share.ID)
 		for i := range results {
 			if results[i].Status == "uploaded" {
 				setFolderFileShare(&results[i], share)
@@ -1899,6 +1998,65 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	completed = true
 	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *server) recordRecentFolderUpload(destination string, results []folderUploadFile, shareID string) {
+	destination, err := cleanRel(destination)
+	if err != nil {
+		return
+	}
+	var root string
+	for _, result := range results {
+		if result.Status != "uploaded" || result.expirationPath == "" {
+			continue
+		}
+		rel, err := cleanRel(result.expirationPath)
+		if err != nil || rel != result.expirationPath {
+			return
+		}
+		relative := rel
+		if destination != "" {
+			prefix := destination + "/"
+			if !strings.HasPrefix(rel, prefix) {
+				return
+			}
+			relative = strings.TrimPrefix(rel, prefix)
+		}
+		parts := strings.Split(relative, "/")
+		if len(parts) < 2 {
+			return
+		}
+		candidate := path.Join(destination, parts[0])
+		if root != "" && root != candidate {
+			return
+		}
+		root = candidate
+	}
+	if root == "" {
+		return
+	}
+	full, err := s.safePath(root)
+	if err != nil {
+		return
+	}
+	info, err := os.Stat(full)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	share, ok := s.shares.Get(shareID)
+	if !ok {
+		return
+	}
+	var size int64
+	prefix := root + "/"
+	for _, file := range share.Files {
+		if strings.HasPrefix(file.Path, prefix) {
+			size += file.Size
+		}
+	}
+	if _, err := s.recent.RecordItem(root, info.Name(), size, true, share.CreatedAt); err != nil {
+		log.Printf("记录最近文件夹传输失败（%s）: %v", root, err)
+	}
 }
 
 func (s *server) saveFolderFile(destination, relativePath, conflict string, part *multipart.Part) folderUploadFile {

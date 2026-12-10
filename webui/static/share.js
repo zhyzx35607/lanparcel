@@ -119,6 +119,48 @@
     }
   }
 
+  function getTextShare(share) {
+    if (!['text', 'link', 'code'].includes(share.type) || typeof share.content !== 'string') return null;
+    return {
+      content: share.content,
+      isCode: share.type === 'code',
+      kind: share.type === 'code' ? '代码片段' : share.type === 'link' ? '网址' : '文字',
+    };
+  }
+
+  async function copySharedText() {
+    const button = $('#copy-shared-text');
+    const status = $('#copy-shared-text-status');
+    const content = $('#public-share-text').textContent;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('当前浏览器不支持直接复制');
+      await navigator.clipboard.writeText(content);
+      status.textContent = '已复制到剪贴板';
+    } catch (_) {
+      const selection = document.createElement('textarea');
+      selection.value = content;
+      selection.setAttribute('readonly', '');
+      selection.className = 'clipboard-fallback';
+      document.body.append(selection);
+      selection.select();
+      let copied = false;
+      try { copied = document.execCommand('copy'); } catch (_) { copied = false; }
+      selection.remove();
+      if (copied) {
+        status.textContent = '已复制到剪贴板';
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents($('#public-share-text'));
+        const selectedText = window.getSelection();
+        selectedText.removeAllRanges();
+        selectedText.addRange(range);
+        status.textContent = '内容已选中，请使用设备的复制操作';
+      }
+    }
+    button.textContent = status.textContent === '已复制到剪贴板' ? '已复制' : '复制内容';
+    window.setTimeout(() => { button.textContent = '复制内容'; }, 1800);
+  }
+
   async function copyLink() {
     const input = $('#public-share-url');
     const button = $('#copy-public-share');
@@ -151,9 +193,10 @@
     const qrURL = absoluteURL(share.qrURL || share.qr_url, `/s/${encodeURIComponent(shareID)}/qr.png`);
     const zipURL = absoluteURL(share.zipURL || share.zip_url, `/s/${encodeURIComponent(shareID)}/zip`);
     const files = Array.isArray(share.files) ? share.files : [];
+    const textShare = getTextShare(share);
 
-    document.title = `${share.name || '文件分享'} · Lanparcel`;
-    $('#share-title').textContent = share.name || '文件分享';
+    document.title = `${share.name || (textShare ? '文字分享' : '文件分享')} · Lanparcel`;
+    $('#share-title').textContent = share.name || (textShare ? '文字分享' : '文件分享');
     const count = Number(share.itemCount ?? share.item_count ?? files.length);
     const isTextShare = share.type === 'text';
     $('#share-summary').textContent = isTextShare
@@ -213,6 +256,7 @@
   }
 
   $('#copy-public-share').addEventListener('click', copyLink);
+  $('#copy-shared-text').addEventListener('click', copySharedText);
   loadShare().catch((error) => {
     $('#share-title').textContent = '无法打开此分享';
     $('#share-summary').textContent = '';

@@ -8,8 +8,9 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/share.css">
   <link rel="stylesheet" href="/text-transfer.css">
+  <link rel="stylesheet" href="/text-share.css">
   <link rel="stylesheet" href="/file-expiration.css">
-  <link rel="stylesheet" href="/share.css">
+  <link rel="stylesheet" href="/recent-transfers.css">
 </head>
 <body>
   <main class="shell">
@@ -119,12 +120,65 @@
     </section>
     <div id="share-error" class="notice notice-error" role="alert" hidden></div>
 
+    <section id="recent-transfers" class="recent-transfers" aria-labelledby="recent-transfers-title">
+      <div class="section-heading recent-transfers-heading">
+        <h2 id="recent-transfers-title">最近分享过</h2>
+        <div class="recent-transfers-actions">
+          <button id="refresh-recent-transfers" class="text-button" type="button">刷新</button>
+          <button id="clear-recent-transfers" class="text-button" type="button">清空记录</button>
+        </div>
+      </div>
+      <div id="recent-transfer-list" class="recent-transfer-list" aria-live="polite"></div>
+      <p id="recent-transfers-empty" class="recent-transfers-empty" hidden>还没有分享记录，成功分享文件或文件夹后会显示在这里。</p>
+      <div id="recent-transfers-error" class="notice notice-error" role="alert" hidden></div>
+    </section>
+
     <section id="text-transfer" class="text-transfer-panel" aria-labelledby="text-transfer-title">
       <div class="text-transfer-heading">
         <div><p class="eyebrow">电脑与手机之间，快速传文字</p><h2 id="text-transfer-title">文字便签</h2></div>
         <button id="text-note-refresh" class="text-button" type="button">刷新便签</button>
       </div>
       <p class="text-transfer-intro">发送文字、代码片段或链接；另一台设备打开本页即可查看和复制。</p>
+      <section class="text-share-workspace" aria-labelledby="text-share-title">
+        <div class="text-share-heading">
+          <div><h3 id="text-share-title">创建临时文字分享</h3><p>生成可扫码打开的独立页面，接收方无需下载文件。</p></div>
+        </div>
+        <form id="text-share-form" class="text-share-form">
+          <label for="text-share-type">内容类型
+            <select id="text-share-type" name="kind">
+              <option value="text">普通文本</option>
+              <option value="link">网址链接</option>
+              <option value="code">代码片段</option>
+            </select>
+          </label>
+          <label class="text-share-content-field" for="text-share-content">分享内容
+            <textarea id="text-share-content" name="text" rows="5" placeholder="粘贴文字、网址或代码片段…" required></textarea>
+          </label>
+          <label for="text-share-expiry">有效期
+            <select id="text-share-expiry" name="shareExpiresIn">
+              <option value="1h">1 小时</option>
+              <option value="today">今天结束</option>
+              <option value="24h" selected>24 小时</option>
+              <option value="custom">自定义时间</option>
+              <option value="never">不限期</option>
+            </select>
+          </label>
+          <label id="text-share-expiry-at-wrap" for="text-share-expiry-at" hidden>失效时间
+            <input id="text-share-expiry-at" type="datetime-local">
+          </label>
+          <div class="text-share-form-footer"><span>文字保存在此服务上，有效期结束后无法打开。</span><button id="create-text-share" class="button button-primary" type="submit">创建文字分享</button></div>
+        </form>
+        <div id="text-share-status" class="text-share-status" role="status" aria-live="polite" hidden></div>
+        <article id="text-share-result" class="text-share-result" aria-live="polite" hidden>
+          <div class="text-share-result-copy"><strong>分享已创建</strong><span>扫码或复制链接，在另一台设备打开。</span>
+            <div class="text-share-link-row"><input id="text-share-url" type="url" readonly aria-label="文字分享地址"><button id="copy-text-share-url" class="button button-secondary" type="button">复制链接</button></div>
+            <small id="text-share-expires"></small>
+          </div>
+          <a id="text-share-qr-link" class="text-share-qr-link" target="_blank" rel="noreferrer"><img id="text-share-qr" alt="文字分享二维码"></a>
+        </article>
+        <div class="text-share-recent-heading"><h4>最近文字分享</h4><button id="refresh-text-shares" class="text-button" type="button">刷新</button></div>
+        <div id="recent-text-shares" class="recent-text-shares" aria-live="polite"></div>
+      </section>
       <form id="text-note-form" class="text-note-form">
         <label class="text-device-field" for="text-device">来源设备名称
           <input id="text-device" name="device" type="text" maxlength="80" autocomplete="off" placeholder="例如：办公室电脑">
@@ -217,6 +271,7 @@
     <footer class="footer">由 <a href="https://github.com/zhyzx35607/lanparcel" target="_blank" rel="noreferrer">lanparcel</a> 提供 · 文件只在你的局域网中传输</footer>
   </main>
   <script src="/app.js" defer></script>
+  <script src="/text-share.js" defer></script>
   <script src="/text-transfer.js" defer></script>
 </body>
 </html>
