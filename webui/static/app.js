@@ -53,13 +53,36 @@
   }
 
   function shareURL(value) {
-    const raw = value.shareURL || value.shareUrl || value.share_url || value.shortURL || value.shortUrl || value.short_url;
+    const raw = value.url || value.shareURL || value.shareUrl || value.share_url || value.shortURL || value.shortUrl || value.short_url;
     return raw ? new URL(raw, location.origin).href : '';
   }
 
   function shareQRCodeURL(value) {
     const raw = value.qrURL || value.qrUrl || value.qr_url;
     return raw ? new URL(raw, location.origin).href : '';
+  }
+
+  function readShareExpiry(prefix) {
+    const choice = $(`#${prefix}-share-expiry`).value;
+    if (choice === 'today') {
+      const date = new Date();
+      date.setHours(24, 0, 0, 0);
+      return { shareExpiresIn: 'custom', shareExpiresAt: date.toISOString() };
+    }
+    const expiry = { shareExpiresIn: choice };
+    if (choice !== 'custom') return expiry;
+
+    const value = $(`#${prefix}-share-expiry-at`).value;
+    const date = new Date(value);
+    if (!value || Number.isNaN(date.getTime()) || date.getTime() <= Date.now()) {
+      throw new Error('请选择未来的分享失效时间');
+    }
+    expiry.shareExpiresAt = date.toISOString();
+    return expiry;
+  }
+
+  function setShareExpiryVisibility(prefix) {
+    $(`#${prefix}-share-expiry-at-wrap`).hidden = $(`#${prefix}-share-expiry`).value !== 'custom';
   }
 
   function appendShareDetails(container, value, expiresAt = '') {
@@ -181,9 +204,17 @@
       name: share.name || fallbackName,
       url: url ? new URL(url, location.origin).href : '',
       qrURL: qrURL ? new URL(qrURL, location.origin).href : '',
-      expiresAt: share.expiresAt || share.expires_at || '',
+      expiresAt: share.shareExpiresAt || share.share_expires_at || share.expiresAt || share.expires_at || '',
+      closed: Boolean(share.closed || share.Closed),
+      ownerToken: share.ownerToken || share.owner_token || '',
       itemCount: Number(share.itemCount ?? share.item_count ?? share.files?.length ?? 1),
     };
+  }
+
+  function shareManagementStatus(share) {
+    if (share.closed) return '已提前结束，访问者无法再下载。';
+    if (share.expiresAt && new Date(share.expiresAt).getTime() <= Date.now()) return '分享链接已失效。';
+    return '分享链接可正常访问。';
   }
 
   function renderShareResults() {
@@ -250,7 +281,24 @@
       open.textContent = '打开分享页面';
       qrActions.append(qrLink, qrDownload, open);
 
+      const managementStatus = document.createElement('small');
+      managementStatus.className = 'share-management-status';
+      managementStatus.setAttribute('role', 'status');
+      managementStatus.textContent = shareManagementStatus(share);
+      const extend = document.createElement('button');
+      extend.type = 'button';
+      extend.className = 'text-button share-manage-extend';
+      extend.textContent = '延长 24 小时';
+      extend.disabled = !share.ownerToken || share.closed || !share.expiresAt || new Date(share.expiresAt).getTime() <= Date.now();
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'text-button share-manage-close';
+      close.textContent = '立即结束分享';
+      close.disabled = !share.ownerToken || share.closed;
+      qrActions.append(extend, close);
+
       card.append(details, linkRow, qrActions);
+      card.append(managementStatus);
       list.append(card);
     }
     section.hidden = list.childElementCount === 0;
@@ -264,11 +312,12 @@
     return share;
   }
 
-  async function createShare(paths, fallbackName, key = `manual-${Date.now()}-${Math.random().toString(36).slice(2)}`) {
+  async function createShare(paths, fallbackName, key = `manual-${Date.now()}-${Math.random().toString(36).slice(2)}`, shareExpiry) {
+    shareExpiry ??= readShareExpiry('manual');
     const response = await requestJSON(apiURL('/api/share-links'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths }),
+      body: JSON.stringify({ paths, ...shareExpiry }),
     });
     const share = addShareResult(key, response, fallbackName);
     if (!share.url) throw new Error('服务器未返回分享短链接');
@@ -297,6 +346,42 @@
     document.querySelectorAll('[data-expires-at]').forEach((element) => {
       element.textContent = expirationText(element.dataset.expiresAt);
     });
+    for (const card of document.querySelectorAll('.share-result-card[data-share-key]')) {
+      const share = shareResults.get(card.dataset.shareKey);
+      if (!share) continue;
+      card.querySelector('.share-management-status').textContent = shareManagementStatus(share);
+      const expired = share.expiresAt && new Date(share.expiresAt).getTime() <= Date.now();
+      card.querySelector('.share-manage-extend').disabled = !share.ownerToken || share.closed || !share.expiresAt || expired;
+      card.querySelector('.share-manage-close').disabled = !share.ownerToken || share.closed;
+    }
+  }
+
+  async function manageShare(button) {
+    const card = button.closest('.share-result-card');
+    const key = card?.dataset.shareKey;
+    const share = key ? shareResults.get(key) : null;
+    if (!share?.id || !share.ownerToken) return;
+
+    const extending = button.classList.contains('share-manage-extend');
+    const buttons = card.querySelectorAll('.share-manage-extend, .share-manage-close');
+    const status = card.querySelector('.share-management-status');
+    buttons.forEach((item) => { item.disabled = true; });
+    status.textContent = extending ? '正在延长分享有效期…' : '正在结束分享…';
+    try {
+      const response = await requestJSON(apiURL(`/api/share-links/${encodeURIComponent(share.id)}`), {
+        method: extending ? 'PATCH' : 'DELETE',
+        headers: {
+          Authorization: `Bearer ${share.ownerToken}`,
+          ...(extending ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(extending ? { body: JSON.stringify({ extendBy: '24h' }) } : {}),
+      });
+      shareResults.set(key, normalizeShare({ ...share, ...response, ownerToken: share.ownerToken }, share.name));
+      renderShareResults();
+    } catch (error) {
+      status.textContent = `操作失败：${error.message}`;
+      refreshExpirationLabels();
+    }
   }
 
   function renderTextNotes(notes) {
@@ -872,7 +957,7 @@
       bar.style.width = `${job.state === 'success' ? 100 : job.progress}%`;
       track.append(bar);
       item.append(name, status, track);
-      if (job.state === 'success' && job.share) appendShareDetails(item, job.share, job.expiresAt);
+      if (job.state === 'success' && job.share) appendShareDetails(item, job.share, job.shareExpiresAt);
       list.append(item);
     }
     $('#uploads').hidden = uploadJobs.size === 0;
@@ -885,7 +970,7 @@
     updateUploadView();
     const xhr = new XMLHttpRequest();
     job.xhr = xhr;
-    const params = { path: job.path };
+    const params = { path: job.path, ...job.shareExpiry };
     if (job.expiresIn !== 'never') params.expiresIn = job.expiresIn;
     xhr.open('POST', apiURL('/api/upload', params));
     xhr.withCredentials = true;
@@ -901,15 +986,17 @@
         try {
           response = JSON.parse(xhr.responseText);
           job.expiresAt = response.expiresAt || response.expires_at || response.files?.[0]?.expiresAt || response.files?.[0]?.expires_at || '';
+          job.shareExpiresAt = response.shareExpiresAt || response.share_expires_at || response.files?.[0]?.shareExpiresAt || response.files?.[0]?.share_expires_at || '';
           job.share = response.shareURL || response.shortURL || response.qrURL
-            ? response
-            : response.files?.[0];
+            ? { ...response, expiresAt: job.shareExpiresAt }
+            : { ...response.files?.[0], expiresAt: job.shareExpiresAt };
         } catch (_) {}
         job.state = 'success';
         job.progress = 100;
         job.shareStatus = 'creating';
         updateUploadView();
-        publishUploadShare(job, response).then(() => {
+        publishUploadShare(job, response).then((share) => {
+          job.share = share;
           job.shareStatus = 'ready';
           updateUploadView();
         }).catch((error) => {
@@ -934,20 +1021,30 @@
 
   async function publishUploadShare(job, response) {
     const uploaded = response.files?.[0] || {};
-    const direct = normalizeShare({ ...response, ...uploaded }, uploaded.name || job.file.name);
+    const direct = normalizeShare({ ...response, ...uploaded, expiresAt: job.shareExpiresAt }, uploaded.name || job.file.name);
     if (direct.url) {
-      addShareResult(`upload-${job.id}`, { ...response, ...uploaded }, uploaded.name || job.file.name);
+      addShareResult(`upload-${job.id}`, { ...response, ...uploaded, expiresAt: job.shareExpiresAt }, uploaded.name || job.file.name);
       return direct;
     }
     const name = uploaded.name || job.file.name;
     const path = cleanPath([job.path, name].filter(Boolean).join('/'));
-    return createShare([path], name, `upload-${job.id}`);
+    return createShare([path], name, `upload-${job.id}`, job.shareExpiry);
   }
 
   function enqueueFiles(fileList) {
+    if (!fileList.length) return;
+    let shareExpiry;
+    try {
+      shareExpiry = readShareExpiry('upload');
+    } catch (error) {
+      $('#share-error').textContent = error.message;
+      $('#share-error').hidden = false;
+      return;
+    }
+    $('#share-error').hidden = true;
     for (const file of fileList) {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const job = { id, file, path: currentPath, expiresIn: $('#file-expiry').value, state: 'queued', progress: 0, error: '' };
+      const job = { id, file, path: currentPath, expiresIn: $('#file-expiry').value, shareExpiry, state: 'queued', progress: 0, error: '' };
       uploadJobs.set(id, job);
       uploadFile(job);
     }
@@ -1096,6 +1193,16 @@
     const conflict = selectedConflictMode();
     if (!folderFiles.length || !conflict || folderUploading) return;
 
+    let shareExpiry;
+    try {
+      shareExpiry = readShareExpiry('folder');
+    } catch (error) {
+      $('#folder-error').textContent = error.message;
+      $('#folder-error').hidden = false;
+      return;
+    }
+    $('#folder-error').hidden = true;
+
     folderUploading = true;
     folderProgress = 0;
     folderResults = [];
@@ -1109,7 +1216,7 @@
     }
 
     const xhr = new XMLHttpRequest();
-    const params = { path: folderDestination, conflict };
+    const params = { path: folderDestination, conflict, ...shareExpiry };
     const expiresIn = $('#file-expiry').value;
     if (expiresIn !== 'never') params.expiresIn = expiresIn;
     xhr.open('POST', apiURL('/api/folder-upload', params));
@@ -1171,7 +1278,7 @@
             const pieces = relative.split('/');
             if (result.name) pieces[pieces.length - 1] = result.name;
             return cleanPath([folderDestination, pieces.filter(Boolean).join('/')].filter(Boolean).join('/'));
-          }), folderFiles[0]?.webkitRelativePath?.split('/')[0] || '文件夹分享');
+          }), folderFiles[0]?.webkitRelativePath?.split('/')[0] || '文件夹分享', undefined, shareExpiry);
         publish.then(() => {
           $('#folder-error').hidden = true;
           $('#share-error').hidden = true;
@@ -1226,6 +1333,10 @@
     updateFolderSelection();
   });
 
+  ['upload', 'manual', 'folder'].forEach((prefix) => {
+    $(`#${prefix}-share-expiry`).addEventListener('change', () => setShareExpiryVisibility(prefix));
+    setShareExpiryVisibility(prefix);
+  });
   $('#file-input').addEventListener('change', (event) => enqueueFiles(event.target.files));
   $('#refresh').addEventListener('click', () => { loadFiles(); loadTextNotes(); });
   $('#text-note-refresh').addEventListener('click', loadTextNotes);
@@ -1318,6 +1429,8 @@
   $('#share-result-list').addEventListener('click', async (event) => {
     const button = event.target.closest('.share-copy');
     if (button) await copyShareLink(button);
+    const manageButton = event.target.closest('.share-manage-extend, .share-manage-close');
+    if (manageButton) await manageShare(manageButton);
   });
   $('#create-share').addEventListener('click', async (event) => {
     const button = event.currentTarget;

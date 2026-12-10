@@ -285,6 +285,15 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 	case "/api/text-notes":
 		s.textNotes(w, r)
 	default:
+		if strings.HasPrefix(r.URL.Path, "/api/share-links/") {
+			id := strings.TrimPrefix(r.URL.Path, "/api/share-links/")
+			if !validRequestID(id) {
+				http.NotFound(w, r)
+				return
+			}
+			s.manageShareLink(w, r, id)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/text-notes/") {
 			id := strings.TrimPrefix(r.URL.Path, "/api/text-notes/")
 			if !validTextNoteID(id) {
@@ -339,17 +348,19 @@ type publicShareFile struct {
 }
 
 type publicShareResponse struct {
-	ID        string            `json:"id"`
-	ShareID   string            `json:"shareId"`
-	Name      string            `json:"name"`
-	URL       string            `json:"url"`
-	ShareURL  string            `json:"shareURL"`
-	ShortURL  string            `json:"shortURL"`
-	QRURL     string            `json:"qrURL"`
-	ZipURL    string            `json:"zipURL"`
-	ExpiresAt *time.Time        `json:"expiresAt,omitempty"`
-	ItemCount int               `json:"itemCount"`
-	Files     []publicShareFile `json:"files"`
+	ID         string            `json:"id"`
+	ShareID    string            `json:"shareId"`
+	OwnerToken string            `json:"ownerToken,omitempty"`
+	Name       string            `json:"name"`
+	URL        string            `json:"url"`
+	ShareURL   string            `json:"shareURL"`
+	ShortURL   string            `json:"shortURL"`
+	QRURL      string            `json:"qrURL"`
+	ZipURL     string            `json:"zipURL"`
+	ExpiresAt  *time.Time        `json:"expiresAt,omitempty"`
+	Closed     bool              `json:"closed,omitempty"`
+	ItemCount  int               `json:"itemCount"`
+	Files      []publicShareFile `json:"files"`
 }
 
 func (s *server) publicShareAlias(w http.ResponseWriter, r *http.Request) {
@@ -424,13 +435,9 @@ func (s *server) publicShortLink(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	share, ok := s.shares.Get(rest)
+	_, ok := s.shares.Get(rest)
 	if !ok {
 		http.NotFound(w, r)
-		return
-	}
-	if !s.shareAvailable(share, time.Now()) {
-		shareExpired(w)
 		return
 	}
 	if s.files == nil {
@@ -452,10 +459,6 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 		share, ok := s.shares.Get(parts[0])
 		if !ok {
 			http.NotFound(w, r)
-			return
-		}
-		if !s.shareAvailable(share, time.Now()) {
-			shareExpired(w)
 			return
 		}
 		writeJSON(w, http.StatusOK, s.shareResponse(r, share))
@@ -637,7 +640,7 @@ func (s *server) openShareFile(member qr_share.File) (*os.File, error) {
 }
 
 func (s *server) shareAvailable(share qr_share.Share, now time.Time) bool {
-	if share.ExpiresAt != nil && !share.ExpiresAt.After(now) {
+	if share.Closed || (share.ExpiresAt != nil && !share.ExpiresAt.After(now)) {
 		return false
 	}
 	for _, member := range share.Files {
@@ -653,7 +656,7 @@ func (s *server) shareResponse(r *http.Request, share qr_share.Share) publicShar
 	response := publicShareResponse{
 		ID: share.ID, ShareID: share.ID, Name: share.Name, URL: shareURL, ShareURL: shareURL, ShortURL: shareURL, QRURL: s.shareQRURL(r, share.ID),
 		ZipURL:    s.absoluteURL(r, "/s/"+share.ID+"/zip"),
-		ExpiresAt: share.ExpiresAt, ItemCount: len(share.Files), Files: make([]publicShareFile, 0, len(share.Files)),
+		ExpiresAt: share.ExpiresAt, Closed: share.Closed, ItemCount: len(share.Files), Files: make([]publicShareFile, 0, len(share.Files)),
 	}
 	for i, file := range share.Files {
 		response.Files = append(response.Files, publicShareFile{
@@ -687,7 +690,9 @@ func (s *server) absoluteURL(r *http.Request, route string) string {
 }
 
 type shareLinksInput struct {
-	Paths []string `json:"paths"`
+	Paths          []string `json:"paths"`
+	ShareExpiresIn string   `json:"shareExpiresIn"`
+	ShareExpiresAt string   `json:"shareExpiresAt"`
 }
 
 func (s *server) createShareLink(w http.ResponseWriter, r *http.Request) {
@@ -703,7 +708,7 @@ func (s *server) createShareLink(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "分享内容格式无效", http.StatusBadRequest)
 		return
 	}
-	response, err := s.createShareResponse(r, input.Paths)
+	response, err := s.createShareResponseWithExpiration(r, input.Paths, input.ShareExpiresIn, input.ShareExpiresAt)
 	if err != nil {
 		if errors.Is(err, errShareExpired) {
 			shareExpired(w)
@@ -716,15 +721,155 @@ func (s *server) createShareLink(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) createShareResponse(r *http.Request, paths []string) (publicShareResponse, error) {
+	choice, customAt, err := shareExpirationFromQuery(r)
+	if err != nil {
+		return publicShareResponse{}, err
+	}
+	return s.createShareResponseWithExpiration(r, paths, choice, customAt)
+}
+
+func (s *server) createShareResponseWithExpiration(r *http.Request, paths []string, choice, customAt string) (publicShareResponse, error) {
 	files, name, expiresAt, err := s.resolveSharePaths(paths)
 	if err != nil {
 		return publicShareResponse{}, err
+	}
+	requestedExpiry, specified, err := parseShareExpiration(choice, customAt, time.Now())
+	if err != nil {
+		return publicShareResponse{}, err
+	}
+	if specified && requestedExpiry != nil && (expiresAt == nil || requestedExpiry.Before(*expiresAt)) {
+		expiresAt = requestedExpiry
 	}
 	share, err := s.shares.Create(name, files, expiresAt)
 	if err != nil {
 		return publicShareResponse{}, fmt.Errorf("保存分享链接失败: %w", err)
 	}
-	return s.shareResponse(r, share), nil
+	response := s.shareResponse(r, share)
+	response.OwnerToken = share.OwnerToken
+	return response, nil
+}
+
+func (s *server) manageShareLink(w http.ResponseWriter, r *http.Request, id string) {
+	authorization := strings.Fields(r.Header.Get("Authorization"))
+	if len(authorization) != 2 || !strings.EqualFold(authorization[0], "Bearer") || !s.shares.VerifyOwner(id, authorization[1]) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		http.Error(w, "需要分享创建者凭据", http.StatusUnauthorized)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		share, ok := s.shares.Get(id)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, http.StatusOK, s.shareResponse(r, share))
+	case http.MethodPatch:
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
+		var input struct {
+			ExtendBy string `json:"extendBy"`
+		}
+		decoder := json.NewDecoder(r.Body)
+		if err := decoder.Decode(&input); err != nil {
+			http.Error(w, "延期请求格式无效", http.StatusBadRequest)
+			return
+		}
+		var extra any
+		if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) || input.ExtendBy != "24h" {
+			http.Error(w, "目前只支持延长 24 小时", http.StatusBadRequest)
+			return
+		}
+		share, ok := s.shares.Get(id)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		latest := s.shareFileExpiration(share.Files)
+		updated, err := s.shares.Extend(id, 24*time.Hour, latest, time.Now())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		writeJSON(w, http.StatusOK, s.shareResponse(r, updated))
+	case http.MethodDelete:
+		share, err := s.shares.Close(id)
+		if err != nil {
+			if err.Error() == "分享不存在" {
+				http.NotFound(w, r)
+			} else {
+				http.Error(w, "结束分享失败", http.StatusInternalServerError)
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, s.shareResponse(r, share))
+	default:
+		methodNotAllowed(w)
+	}
+}
+
+func (s *server) shareFileExpiration(files []qr_share.File) *time.Time {
+	var latest *time.Time
+	for _, file := range files {
+		if expiresAt, ok := s.expiration.Get(file.Path); ok && (latest == nil || expiresAt.Before(*latest)) {
+			copy := expiresAt
+			latest = &copy
+		}
+	}
+	return latest
+}
+
+func shareExpirationFromQuery(r *http.Request) (string, string, error) {
+	choices, hasChoice := r.URL.Query()["shareExpiresIn"]
+	times, hasTime := r.URL.Query()["shareExpiresAt"]
+	if len(choices) > 1 || len(times) > 1 {
+		return "", "", errors.New("分享有效期参数重复")
+	}
+	choice, customAt := "", ""
+	if hasChoice {
+		choice = choices[0]
+	}
+	if hasTime {
+		customAt = times[0]
+	}
+	return choice, customAt, nil
+}
+
+func parseShareExpiration(choice, customAt string, now time.Time) (*time.Time, bool, error) {
+	if choice == "" && customAt == "" {
+		return nil, false, nil
+	}
+	var expiresAt time.Time
+	switch choice {
+	case "1h":
+		expiresAt = now.Add(time.Hour)
+	case "today":
+		localNow := now.In(time.Local)
+		year, month, day := localNow.Date()
+		expiresAt = time.Date(year, month, day+1, 0, 0, 0, 0, time.Local)
+	case "24h":
+		expiresAt = now.Add(24 * time.Hour)
+	case "never":
+		if customAt != "" {
+			return nil, false, errors.New("不限期分享不能同时设置自定义到期时间")
+		}
+		return nil, true, nil
+	case "custom", "":
+		parsed, err := time.Parse(time.RFC3339, customAt)
+		if err != nil || !parsed.After(now) {
+			return nil, false, errors.New("自定义到期时间无效，请选择未来时间")
+		}
+		expiresAt = parsed
+	default:
+		return nil, false, errors.New("分享有效期选项无效")
+	}
+	if customAt != "" && choice != "custom" {
+		return nil, false, errors.New("自定义到期时间与有效期选项不匹配")
+	}
+	if !expiresAt.After(now) {
+		return nil, false, errors.New("分享有效期必须晚于当前时间")
+	}
+	expiresAt = expiresAt.UTC()
+	return &expiresAt, true, nil
 }
 
 func (s *server) resolveSharePaths(paths []string) ([]qr_share.File, string, *time.Time, error) {
@@ -1294,6 +1439,16 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "有效期格式无效，请使用 1h、24h 等写法", http.StatusBadRequest)
 		return
 	}
+	shareChoice, shareCustomAt, err := shareExpirationFromQuery(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	queryHasShareExpiration := r.URL.Query().Has("shareExpiresIn") || r.URL.Query().Has("shareExpiresAt")
+	if _, _, err := parseShareExpiration(shareChoice, shareCustomAt, time.Now()); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	queryHasExpiration := r.URL.Query().Has("expiresIn")
 	rel, err := cleanRel(r.URL.Query().Get("path"))
 	if err != nil {
@@ -1318,6 +1473,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 	var uploaded []uploadedFile
 	var uploadedPaths []string
 	var createdFiles []string
+	shareChoiceSeen, shareCustomAtSeen := false, false
 	completed := false
 	defer func() {
 		if !completed {
@@ -1353,6 +1509,28 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 					http.Error(w, "有效期格式无效，请使用 1h、24h 等写法", http.StatusBadRequest)
 					return
 				}
+			}
+			continue
+		}
+		if part.FormName() == "shareExpiresIn" || part.FormName() == "shareExpiresAt" {
+			fieldName := part.FormName()
+			if queryHasShareExpiration {
+				_ = part.Close()
+				continue
+			}
+			value, readErr := io.ReadAll(io.LimitReader(part, 65))
+			closeErr := part.Close()
+			duplicate := (fieldName == "shareExpiresIn" && shareChoiceSeen) || (fieldName == "shareExpiresAt" && shareCustomAtSeen)
+			if readErr != nil || closeErr != nil || len(value) > 64 || duplicate {
+				http.Error(w, "分享有效期格式无效", http.StatusBadRequest)
+				return
+			}
+			if fieldName == "shareExpiresIn" {
+				shareChoiceSeen = true
+				shareChoice = string(value)
+			} else {
+				shareCustomAtSeen = true
+				shareCustomAt = string(value)
 			}
 			continue
 		}
@@ -1412,7 +1590,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "清除文件有效期失败", http.StatusInternalServerError)
 			return
 		}
-		share, err := s.createShareResponse(r, uploadedPaths)
+		share, err := s.createShareResponseWithExpiration(r, uploadedPaths, shareChoice, shareCustomAt)
 		if err != nil {
 			_ = s.expiration.Clear(uploadedPaths)
 			http.Error(w, "生成分享链接失败", http.StatusInternalServerError)
@@ -1423,12 +1601,12 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		}
 		completed = true
 		writeJSON(w, http.StatusCreated, uploadResponse{
-			Files: uploaded, ExpiresAt: expiresAt, RemainingSeconds: remaining,
-			ShareID: share.ID, ShareURL: share.URL, ShortURL: share.ShortURL, QRURL: share.QRURL, ZipURL: share.ZipURL,
+			Files: uploaded, ExpiresAt: expiresAt, ShareExpiresAt: share.ExpiresAt, RemainingSeconds: remaining,
+			ShareID: share.ID, OwnerToken: share.OwnerToken, ShareURL: share.URL, ShortURL: share.ShortURL, QRURL: share.QRURL, ZipURL: share.ZipURL,
 		})
 		return
 	}
-	share, err := s.createShareResponse(r, uploadedPaths)
+	share, err := s.createShareResponseWithExpiration(r, uploadedPaths, shareChoice, shareCustomAt)
 	if err != nil {
 		http.Error(w, "生成分享链接失败", http.StatusInternalServerError)
 		return
@@ -1438,8 +1616,8 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	completed = true
 	writeJSON(w, http.StatusCreated, uploadResponse{
-		Files: uploaded, ExpiresAt: expiresAt, RemainingSeconds: remaining,
-		ShareID: share.ID, ShareURL: share.URL, ShortURL: share.ShortURL, QRURL: share.QRURL, ZipURL: share.ZipURL,
+		Files: uploaded, ExpiresAt: expiresAt, ShareExpiresAt: share.ExpiresAt, RemainingSeconds: remaining,
+		ShareID: share.ID, OwnerToken: share.OwnerToken, ShareURL: share.URL, ShortURL: share.ShortURL, QRURL: share.QRURL, ZipURL: share.ZipURL,
 	})
 }
 
@@ -1447,6 +1625,16 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 	expirationDuration, hasExpiration, err := requestedExpiration(r)
 	if err != nil {
 		http.Error(w, "有效期格式无效，请使用 1h、24h 等写法", http.StatusBadRequest)
+		return
+	}
+	shareChoice, shareCustomAt, err := shareExpirationFromQuery(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	queryHasShareExpiration := r.URL.Query().Has("shareExpiresIn") || r.URL.Query().Has("shareExpiresAt")
+	if _, _, err := parseShareExpiration(shareChoice, shareCustomAt, time.Now()); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	destination, err := cleanRel(r.URL.Query().Get("path"))
@@ -1485,6 +1673,7 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 	}()
 	var relativePath string
 	hasPath := false
+	shareChoiceSeen, shareCustomAtSeen := false, false
 	for {
 		part, nextErr := mr.NextPart()
 		if errors.Is(nextErr, io.EOF) {
@@ -1495,6 +1684,26 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch part.FormName() {
+		case "shareExpiresIn", "shareExpiresAt":
+			if queryHasShareExpiration {
+				_ = part.Close()
+				continue
+			}
+			fieldName := part.FormName()
+			value, readErr := io.ReadAll(io.LimitReader(part, 65))
+			closeErr := part.Close()
+			duplicate := (fieldName == "shareExpiresIn" && shareChoiceSeen) || (fieldName == "shareExpiresAt" && shareCustomAtSeen)
+			if readErr != nil || closeErr != nil || len(value) > 64 || duplicate {
+				http.Error(w, "分享有效期格式无效", http.StatusBadRequest)
+				return
+			}
+			if fieldName == "shareExpiresIn" {
+				shareChoiceSeen = true
+				shareChoice = string(value)
+			} else {
+				shareCustomAtSeen = true
+				shareCustomAt = string(value)
+			}
 		case "paths":
 			if hasPath {
 				_ = part.Close()
@@ -1595,13 +1804,14 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(sharePaths) > 0 {
-		share, err := s.createShareResponse(r, sharePaths)
+		share, err := s.createShareResponseWithExpiration(r, sharePaths, shareChoice, shareCustomAt)
 		if err != nil {
 			_ = s.expiration.Clear(sharePaths)
 			http.Error(w, "生成分享链接失败", http.StatusInternalServerError)
 			return
 		}
-		response.ShareID, response.ShareURL, response.ShortURL, response.QRURL, response.ZipURL = share.ID, share.URL, share.ShortURL, share.QRURL, share.ZipURL
+		response.ShareID, response.ShareURL, response.ShortURL, response.QRURL, response.ZipURL, response.ShareExpiresAt = share.ID, share.URL, share.ShortURL, share.QRURL, share.ZipURL, share.ExpiresAt
+		response.OwnerToken = share.OwnerToken
 		for i := range results {
 			if results[i].Status == "uploaded" {
 				setFolderFileShare(&results[i], share)
@@ -1714,6 +1924,7 @@ type folderUploadFile struct {
 	Name             string     `json:"name,omitempty"`
 	Error            string     `json:"error,omitempty"`
 	ExpiresAt        *time.Time `json:"expiresAt,omitempty"`
+	ShareExpiresAt   *time.Time `json:"shareExpiresAt,omitempty"`
 	RemainingSeconds *int64     `json:"remainingSeconds,omitempty"`
 	ShareID          string     `json:"shareId,omitempty"`
 	ShareURL         string     `json:"shareURL,omitempty"`
@@ -1725,7 +1936,9 @@ type folderUploadFile struct {
 
 type folderUploadResponse struct {
 	Files            []folderUploadFile `json:"files"`
+	OwnerToken       string             `json:"ownerToken,omitempty"`
 	ExpiresAt        *time.Time         `json:"expiresAt,omitempty"`
+	ShareExpiresAt   *time.Time         `json:"shareExpiresAt,omitempty"`
 	RemainingSeconds *int64             `json:"remainingSeconds,omitempty"`
 	ShareID          string             `json:"shareId,omitempty"`
 	ShareURL         string             `json:"shareURL,omitempty"`
@@ -1739,6 +1952,7 @@ type uploadedFile struct {
 	Path             string     `json:"path"`
 	Size             int64      `json:"size"`
 	ExpiresAt        *time.Time `json:"expiresAt,omitempty"`
+	ShareExpiresAt   *time.Time `json:"shareExpiresAt,omitempty"`
 	RemainingSeconds *int64     `json:"remainingSeconds,omitempty"`
 	ShareID          string     `json:"shareId"`
 	ShareURL         string     `json:"shareURL"`
@@ -1748,7 +1962,9 @@ type uploadedFile struct {
 
 type uploadResponse struct {
 	Files            []uploadedFile `json:"files"`
+	OwnerToken       string         `json:"ownerToken,omitempty"`
 	ExpiresAt        *time.Time     `json:"expiresAt,omitempty"`
+	ShareExpiresAt   *time.Time     `json:"shareExpiresAt,omitempty"`
 	RemainingSeconds *int64         `json:"remainingSeconds,omitempty"`
 	ShareID          string         `json:"shareId"`
 	ShareURL         string         `json:"shareURL"`
@@ -1759,10 +1975,12 @@ type uploadResponse struct {
 
 func setUploadedShare(file *uploadedFile, share publicShareResponse) {
 	file.ShareID, file.ShareURL, file.QRURL, file.ZipURL = share.ID, share.URL, share.QRURL, share.ZipURL
+	file.ShareExpiresAt = share.ExpiresAt
 }
 
 func setFolderFileShare(file *folderUploadFile, share publicShareResponse) {
 	file.ShareID, file.ShareURL, file.QRURL, file.ZipURL = share.ID, share.URL, share.QRURL, share.ZipURL
+	file.ShareExpiresAt = share.ExpiresAt
 }
 
 func requestedExpiration(r *http.Request) (time.Duration, bool, error) {

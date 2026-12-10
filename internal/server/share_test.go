@@ -80,8 +80,12 @@ func TestPublicShareExpiresWithUploadedFile(t *testing.T) {
 		time.Sleep(delay + 10*time.Millisecond)
 	}
 	page := call(handler, http.MethodGet, routePath(t, share.ShareURL), nil, "", false)
-	if page.Code != http.StatusGone {
-		t.Fatalf("到期后的分享页应失效：HTTP %d，%s", page.Code, page.Body.String())
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "/share.js") {
+		t.Fatalf("到期后的分享页面仍应可打开以展示失效提示：HTTP %d，%s", page.Code, page.Body.String())
+	}
+	download := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID)+"/download/0", nil, "", false)
+	if download.Code != http.StatusGone {
+		t.Fatalf("到期后的文件下载应停止提供：HTTP %d，%s", download.Code, download.Body.String())
 	}
 }
 

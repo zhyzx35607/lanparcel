@@ -5,7 +5,7 @@
 .share-result-details{display:grid;gap:4px;min-width:0}
 .share-result-title{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .share-mobile-hint{color:#3d8260;font-size:10px;font-weight:600;margin:0}
-.share-expiration,.share-page-expiration{color:var(--muted);font-size:10px}
+.share-expiration,.share-page-expiration,.share-page-countdown{color:var(--muted);font-size:10px}
 .share-link-row,.public-share-link-row{display:flex;gap:8px;min-width:0}
 .share-link-input,.public-share-link-row input{min-width:0;flex:1;height:37px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:#f9fbf9;color:#405247;font-size:11px}
 .share-qr-actions{display:flex;align-items:center;justify-content:flex-end;gap:11px}
@@ -20,7 +20,7 @@
 .public-share-main{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:center;padding-bottom:18px;border-bottom:1px solid var(--line)}
 .public-share-info{display:grid;gap:10px;min-width:0}
 .public-share-info .share-mobile-hint{font-size:12px}
-.share-page-expiration{margin:0}
+.share-page-expiration,.share-page-countdown{margin:0}
 .public-share-qr-wrap{display:grid;justify-items:center;gap:5px}
 .public-share-qr-wrap>a:first-child{display:block;width:142px;height:142px;padding:8px;border:1px solid var(--line);border-radius:10px;background:#fff}
 .public-share-qr-wrap img{display:block;width:100%;height:100%;object-fit:contain}
@@ -28,6 +28,7 @@
 .public-share-files-heading h2{margin:0;font-size:14px}
 .button-secondary{display:inline-flex;align-items:center;justify-content:center;border:1px solid #dfe9e2;border-radius:8px;padding:8px 11px;background:#f7faf8;color:#286b49;text-decoration:none;font-size:11px;font-weight:600;white-space:nowrap}
 .button-secondary:hover{border-color:#b9d5c6;background:#edf7f0}
+.public-share-qr-wrap a[aria-disabled="true"]{pointer-events:none;opacity:.55}
 .public-share-files{display:grid;margin-top:7px}
 .public-share-file{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 0;border-bottom:1px solid #f0f3f1}
 .public-share-file:last-child{border-bottom:0;padding-bottom:0}

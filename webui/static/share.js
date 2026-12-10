@@ -2,6 +2,7 @@
   const $ = (selector) => document.querySelector(selector);
   const shareID = decodeURIComponent(location.pathname.replace(/\/$/, '').split('/').pop() || '');
   const pageError = $('#share-page-error');
+  let expiryTimer = 0;
 
   function absoluteURL(value, fallback = '') {
     try { return new URL(value || fallback, location.origin).href; }
@@ -22,8 +23,56 @@
     if (Number.isNaN(date.getTime())) return value || '';
     return new Intl.DateTimeFormat('zh-CN', {
       year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
     }).format(date);
+  }
+
+  function formatRemaining(milliseconds) {
+    const seconds = Math.max(0, Math.ceil(milliseconds / 1000));
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor((seconds % 86400) / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const rest = seconds % 60;
+    const parts = [];
+    if (days) parts.push(`${days} 天`);
+    if (hours || days) parts.push(`${hours} 小时`);
+    if (minutes || hours || days) parts.push(`${minutes} 分钟`);
+    parts.push(`${rest} 秒`);
+    return parts.join(' ');
+  }
+
+  function disableLink(link) {
+    link.removeAttribute('href');
+    link.setAttribute('aria-disabled', 'true');
+    link.setAttribute('tabindex', '-1');
+  }
+
+  function showExpiredState(expiry, closed = false) {
+    window.clearInterval(expiryTimer);
+    expiryTimer = 0;
+    $('#share-title').textContent = '分享已失效';
+    $('#share-summary').textContent = closed
+      ? '创建者已提前结束此分享，当前无法下载文件。'
+      : '此分享已到期，当前无法下载文件。';
+    pageError.textContent = '请联系分享创建者获取新的分享链接。';
+    pageError.hidden = false;
+    pageError.classList.remove('notice-info');
+    pageError.classList.add('notice-error');
+
+    const shareCard = $('#public-share');
+    if (shareCard.hidden) return;
+
+    $('#share-expiry').textContent = expiry
+      ? `${closed ? '此分享已结束' : '此分享已失效'} · 到期时间：${formatDate(expiry)}（本地时间）`
+      : closed ? '此分享已被创建者提前结束' : '此分享已失效';
+    $('#share-countdown').textContent = '剩余有效时间：已结束';
+    $('#download-all').hidden = true;
+    renderFiles([], '分享已失效，下载入口已关闭。');
+    disableLink($('#public-share-qr-link'));
+    $('#public-share-qr').removeAttribute('src');
+    $('#public-share-qr').alt = '分享已失效，二维码不可用';
+    disableLink($('#download-qr'));
+    $('#download-qr').textContent = '分享失效，二维码不可下载';
   }
 
   async function errorMessage(response) {
@@ -35,7 +84,7 @@
     } catch (_) { return body; }
   }
 
-  function renderFiles(files) {
+  function renderFiles(files, emptyMessage = '此分享中没有可下载的文件。') {
     const list = $('#public-share-files');
     list.replaceChildren();
     for (const file of files) {
@@ -60,7 +109,7 @@
     if (!files.length) {
       const empty = document.createElement('p');
       empty.className = 'public-share-empty';
-      empty.textContent = '此分享中没有可下载的文件。';
+      empty.textContent = emptyMessage;
       list.append(empty);
     }
   }
@@ -87,6 +136,10 @@
   async function loadShare() {
     if (!shareID) throw new Error('分享链接无效');
     const response = await fetch(`/api/public-share/${encodeURIComponent(shareID)}`, { credentials: 'same-origin' });
+    if (response.status === 410) {
+      showExpiredState();
+      return;
+    }
     if (!response.ok) throw new Error(await errorMessage(response));
     const share = await response.json();
     const shortURL = absoluteURL(share.url || share.shareURL || share.share_url, `/s/${encodeURIComponent(shareID)}`);
@@ -99,9 +152,15 @@
     const count = Number(share.itemCount ?? share.item_count ?? files.length);
     $('#share-summary').textContent = `共 ${count} 项 · 可用手机扫码打开，也可点击下方链接下载`;
     $('#public-share-url').value = shortURL;
-    $('#share-expiry').textContent = share.expiresAt || share.expires_at
-      ? `有效期至 ${formatDate(share.expiresAt || share.expires_at)}`
-      : '此分享不限期';
+    const expiresAt = share.expiresAt || share.expires_at;
+    const expiry = expiresAt ? new Date(expiresAt) : null;
+    if (expiry) {
+      $('#share-expiry').textContent = Number.isNaN(expiry.getTime())
+        ? '到期时间暂时无法读取'
+        : `到期时间：${formatDate(expiry)}（本地时间）`;
+    } else {
+      $('#share-expiry').textContent = '此分享不限期';
+    }
 
     const qrLink = $('#public-share-qr-link');
     const qrImage = $('#public-share-qr');
@@ -113,6 +172,31 @@
     downloadAll.hidden = files.length < 2;
     renderFiles(files);
     $('#public-share').hidden = false;
+
+    if (share.closed) {
+      showExpiredState(expiry && !Number.isNaN(expiry.getTime()) ? expiry : null, true);
+      return;
+    }
+
+    const countdown = $('#share-countdown');
+    if (!expiry) {
+      countdown.textContent = '';
+      return;
+    }
+    if (Number.isNaN(expiry.getTime()) || expiry.getTime() <= Date.now()) {
+      showExpiredState(Number.isNaN(expiry.getTime()) ? null : expiry);
+      return;
+    }
+    const updateCountdown = () => {
+      const remaining = expiry.getTime() - Date.now();
+      if (remaining <= 0) {
+        showExpiredState(expiry);
+        return;
+      }
+      countdown.textContent = `剩余有效时间：${formatRemaining(remaining)}`;
+    };
+    updateCountdown();
+    expiryTimer = window.setInterval(updateCountdown, 1000);
   }
 
   $('#copy-public-share').addEventListener('click', copyLink);
