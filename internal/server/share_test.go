@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhyzx35607/lanparcel/text_transfer"
 	"github.com/zhyzx35607/lanparcel/webui"
 )
 
@@ -83,9 +85,192 @@ func TestPublicShareExpiresWithUploadedFile(t *testing.T) {
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "/share.js") {
 		t.Fatalf("到期后的分享页面仍应可打开以展示失效提示：HTTP %d，%s", page.Code, page.Body.String())
 	}
+	metadataResponse := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID), nil, "", false)
+	if metadataResponse.Code != http.StatusOK {
+		t.Fatalf("到期后的分享详情不可用：HTTP %d，%s", metadataResponse.Code, metadataResponse.Body.String())
+	}
+	var metadata struct {
+		Expired   bool              `json:"expired"`
+		Name      string            `json:"name"`
+		ItemCount int               `json:"itemCount"`
+		Files     []publicShareFile `json:"files"`
+	}
+	if err := json.Unmarshal(metadataResponse.Body.Bytes(), &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if !metadata.Expired || metadata.Name != "" || metadata.ItemCount != 0 || len(metadata.Files) != 0 || strings.Contains(metadataResponse.Body.String(), "限时.txt") {
+		t.Fatalf("到期后的详情仍暴露文件或下载地址：%s", metadataResponse.Body.String())
+	}
 	download := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID)+"/download/0", nil, "", false)
 	if download.Code != http.StatusGone {
 		t.Fatalf("到期后的文件下载应停止提供：HTTP %d，%s", download.Code, download.Body.String())
+	}
+	qr := call(handler, http.MethodGet, "/api/share/"+url.PathEscape(share.ShareID)+"/qr.png", nil, "", false)
+	if qr.Code != http.StatusGone {
+		t.Fatalf("到期后的二维码应停止提供：HTTP %d，%s", qr.Code, qr.Body.String())
+	}
+}
+
+func TestPublicShareDownloadStopsWhenFileExpiresMidTransfer(t *testing.T) {
+	root := t.TempDir()
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := handler.(*server)
+	want := bytes.Repeat([]byte("文件内容"), 64*1024)
+	share := uploadForShare(t, handler, "传输中到期.bin", want, "24h")
+
+	recorder := httptest.NewRecorder()
+	writer := &expireAfterFirstWrite{ResponseWriter: recorder, expire: func() {
+		if err := app.expiration.Set([]string{"传输中到期.bin"}, time.Now().Add(-time.Second)); err != nil {
+			t.Errorf("设置文件到期时间失败：%v", err)
+		}
+	}}
+	request := httptest.NewRequest(http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID)+"/download/0", nil)
+	handler.ServeHTTP(writer, request)
+	if recorder.Code != http.StatusOK || recorder.Body.Len() == 0 || recorder.Body.Len() >= len(want) {
+		t.Fatalf("传输中到期后应截断响应正文：HTTP %d，已发送 %d/%d 字节", recorder.Code, recorder.Body.Len(), len(want))
+	}
+}
+
+type expireAfterFirstWrite struct {
+	http.ResponseWriter
+	expire func()
+	done   bool
+}
+
+func (w *expireAfterFirstWrite) Write(contents []byte) (int, error) {
+	written, err := w.ResponseWriter.Write(contents)
+	if written > 0 && !w.done {
+		w.done = true
+		w.expire()
+	}
+	return written, err
+}
+
+func TestExpiredTextShareHidesContentsAndRejectsDownloads(t *testing.T) {
+	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := handler.(*server)
+
+	created := callJSON[struct {
+		ID        string    `json:"id"`
+		Type      string    `json:"type"`
+		Text      string    `json:"text"`
+		ExpiresAt time.Time `json:"expiresAt"`
+	}](t, handler, http.MethodPost, "/api/share-links", `{"text":"临时文字内容","shareExpiresIn":"10m"}`, true)
+	if created.ID == "" || created.Type != "text" || created.Text != "临时文字内容" || time.Until(created.ExpiresAt) < 9*time.Minute {
+		t.Fatalf("文字分享创建结果无效：%+v", created)
+	}
+
+	expiredAt := time.Now().Add(-time.Second)
+	expired, err := app.shares.CreateText("已过期文字", "不可再读取的文字", &expiredAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/public-share/" + url.PathEscape(expired.ID)
+	response := call(handler, http.MethodGet, path, nil, "", false)
+	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "不可再读取的文字") {
+		t.Fatalf("过期详情应保留失效状态但隐藏文字：HTTP %d，%s", response.Code, response.Body.String())
+	}
+	var metadata struct {
+		Expired bool              `json:"expired"`
+		Text    string            `json:"text"`
+		Files   []publicShareFile `json:"files"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if !metadata.Expired || metadata.Text != "" || len(metadata.Files) != 0 {
+		t.Fatalf("过期分享仍暴露了内容：%+v", metadata)
+	}
+	downloading := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(expired.ID)+"/download/0", nil, "", false)
+	if downloading.Code != http.StatusGone {
+		t.Fatalf("过期分享下载应被拒绝：HTTP %d，%s", downloading.Code, downloading.Body.String())
+	}
+	qr := call(handler, http.MethodGet, "/api/share/"+url.PathEscape(expired.ID)+"/qr.png", nil, "", false)
+	if qr.Code != http.StatusGone {
+		t.Fatalf("过期分享二维码应停止提供：HTTP %d，%s", qr.Code, qr.Body.String())
+	}
+}
+
+func TestTextShareRejectsContentOverLimit(t *testing.T) {
+	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(struct {
+		Text string `json:"text"`
+	}{Text: strings.Repeat("x", text_transfer.MaxTextBytes+1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := call(handler, http.MethodPost, "/api/share-links", bytes.NewReader(body), "application/json", true)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "256 KiB") {
+		t.Fatalf("超出 256 KiB 的文字分享应被拒绝：HTTP %d，%s", response.Code, response.Body.String())
+	}
+}
+
+func TestParseShareExpirationKeepsExistingChoices(t *testing.T) {
+	now := time.Date(2026, time.December, 10, 12, 30, 0, 0, time.Local)
+	today := now.In(time.Local)
+	year, month, day := today.Date()
+	cases := []struct {
+		name      string
+		choice    string
+		customAt  string
+		want      *time.Time
+		specified bool
+	}{
+		{name: "默认不限期"},
+		{name: "新增十分钟", choice: "10m", want: ptrTime(now.Add(10 * time.Minute)), specified: true},
+		{name: "原有一小时", choice: "1h", want: ptrTime(now.Add(time.Hour)), specified: true},
+		{name: "原有今天结束前", choice: "today", want: ptrTime(time.Date(year, month, day+1, 0, 0, 0, 0, time.Local)), specified: true},
+		{name: "原有二十四小时", choice: "24h", want: ptrTime(now.Add(24 * time.Hour)), specified: true},
+		{name: "原有不限期", choice: "never", specified: true},
+		{name: "原有自定义时间", choice: "custom", customAt: "2026-12-12T00:00:00Z", want: ptrTime(time.Date(2026, time.December, 12, 0, 0, 0, 0, time.UTC)), specified: true},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			got, specified, err := parseShareExpiration(test.choice, test.customAt, now)
+			if err != nil || specified != test.specified {
+				t.Fatalf("有效期解析结果不匹配：specified=%v err=%v", specified, err)
+			}
+			if (got == nil) != (test.want == nil) || got != nil && !got.Equal(*test.want) {
+				t.Fatalf("到期时间不匹配：got=%v want=%v", got, test.want)
+			}
+		})
+	}
+}
+
+func ptrTime(value time.Time) *time.Time { return &value }
+
+func TestUnlimitedShareRemainsAvailable(t *testing.T) {
+	root := t.TempDir()
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte("不过期文件内容")
+	if err := os.WriteFile(filepath.Join(root, "不限期.txt"), want, 0600); err != nil {
+		t.Fatal(err)
+	}
+	share := callJSON[struct {
+		ID        string     `json:"id"`
+		ExpiresAt *time.Time `json:"expiresAt"`
+		Files     []struct {
+			DownloadURL string `json:"downloadURL"`
+		} `json:"files"`
+	}](t, handler, http.MethodPost, "/api/share-links", `{"paths":["不限期.txt"],"shareExpiresIn":"never"}`, true)
+	if share.ID == "" || share.ExpiresAt != nil || len(share.Files) != 1 {
+		t.Fatalf("不限期分享创建结果无效：%+v", share)
+	}
+	downloading := call(handler, http.MethodGet, routePath(t, share.Files[0].DownloadURL), nil, "", false)
+	if downloading.Code != http.StatusOK || !bytes.Equal(downloading.Body.Bytes(), want) {
+		t.Fatalf("不限期分享未能下载：HTTP %d，%q", downloading.Code, downloading.Body.Bytes())
 	}
 }
 

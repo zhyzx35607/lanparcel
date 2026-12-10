@@ -63,26 +63,7 @@
   }
 
   function readShareExpiry(prefix) {
-    const choice = $(`#${prefix}-share-expiry`).value;
-    if (choice === 'today') {
-      const date = new Date();
-      date.setHours(24, 0, 0, 0);
-      return { shareExpiresIn: 'custom', shareExpiresAt: date.toISOString() };
-    }
-    const expiry = { shareExpiresIn: choice };
-    if (choice !== 'custom') return expiry;
-
-    const value = $(`#${prefix}-share-expiry-at`).value;
-    const date = new Date(value);
-    if (!value || Number.isNaN(date.getTime()) || date.getTime() <= Date.now()) {
-      throw new Error('请选择未来的分享失效时间');
-    }
-    expiry.shareExpiresAt = date.toISOString();
-    return expiry;
-  }
-
-  function setShareExpiryVisibility(prefix) {
-    $(`#${prefix}-share-expiry-at-wrap`).hidden = $(`#${prefix}-share-expiry`).value !== 'custom';
+    return { shareExpiresIn: $(`#${prefix}-share-expiry`).value };
   }
 
   function appendShareDetails(container, value, expiresAt = '') {
@@ -1333,13 +1314,31 @@
     updateFolderSelection();
   });
 
-  ['upload', 'manual', 'folder'].forEach((prefix) => {
-    $(`#${prefix}-share-expiry`).addEventListener('change', () => setShareExpiryVisibility(prefix));
-    setShareExpiryVisibility(prefix);
-  });
   $('#file-input').addEventListener('change', (event) => enqueueFiles(event.target.files));
   $('#refresh').addEventListener('click', () => { loadFiles(); loadTextNotes(); });
   $('#text-note-refresh').addEventListener('click', loadTextNotes);
+  $('#create-text-share').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const text = $('#text-body').value;
+    if (!text.trim()) {
+      $('#share-error').textContent = '请输入要分享的文字。';
+      $('#share-error').hidden = false;
+      return;
+    }
+    button.disabled = true;
+    $('#share-error').hidden = true;
+    try {
+      await createShare([], '文字分享', `text-${Date.now()}`, {
+        text,
+        ...readShareExpiry('text'),
+      });
+    } catch (failure) {
+      $('#share-error').textContent = `创建文字分享失败：${failure.message}`;
+      $('#share-error').hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  });
   $('#text-note-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const submit = $('#send-text-note');

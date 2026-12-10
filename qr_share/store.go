@@ -10,8 +10,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/skip2/go-qrcode"
 )
@@ -28,6 +30,8 @@ type File struct {
 type Share struct {
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
+	Type       string     `json:"type,omitempty"`
+	Text       string     `json:"text,omitempty"`
 	Files      []File     `json:"files"`
 	OwnerToken string     `json:"ownerToken,omitempty"`
 	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
@@ -71,6 +75,18 @@ func (s *Store) Create(name string, files []File, expiresAt *time.Time) (Share, 
 	if len(files) == 0 {
 		return Share{}, errors.New("分享内容不能为空")
 	}
+	return s.create(Share{Name: name, Type: "files", Files: append([]File(nil), files...)}, expiresAt)
+}
+
+// CreateText persists text as a public share and returns its ID and one-time owner token.
+func (s *Store) CreateText(name, text string, expiresAt *time.Time) (Share, error) {
+	if !utf8.ValidString(text) || strings.TrimSpace(text) == "" {
+		return Share{}, errors.New("文字分享内容不能为空且必须是有效文本")
+	}
+	return s.create(Share{Name: name, Type: "text", Text: text}, expiresAt)
+}
+
+func (s *Store) create(share Share, expiresAt *time.Time) (Share, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var id string
@@ -88,7 +104,9 @@ func (s *Store) Create(name string, files []File, expiresAt *time.Time) (Share, 
 	if err != nil {
 		return Share{}, err
 	}
-	share := Share{ID: id, Name: name, Files: append([]File(nil), files...), OwnerToken: ownerToken, CreatedAt: time.Now().UTC()}
+	share.ID = id
+	share.OwnerToken = ownerToken
+	share.CreatedAt = time.Now().UTC()
 	if expiresAt != nil {
 		expires := expiresAt.UTC()
 		share.ExpiresAt = &expires

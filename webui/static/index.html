@@ -56,27 +56,19 @@
       </label>
       <label class="upload-expiry" for="upload-share-expiry">分享链接有效期
         <select id="upload-share-expiry" name="shareExpiresIn">
-          <option value="1h">1 小时</option>
-          <option value="today">今天结束</option>
-          <option value="24h" selected>24 小时</option>
-          <option value="custom">自定义时间</option>
+          <option value="10m">10 分钟</option>
+          <option value="1h" selected>1 小时</option>
+          <option value="today">今天结束前</option>
           <option value="never">不限期</option>
         </select>
-      </label>
-      <label id="upload-share-expiry-at-wrap" class="upload-expiry" for="upload-share-expiry-at" hidden>分享失效时间
-        <input id="upload-share-expiry-at" type="datetime-local">
       </label>
       <label class="upload-expiry" for="manual-share-expiry">已上传文件分享有效期
         <select id="manual-share-expiry" name="shareExpiresIn">
-          <option value="1h">1 小时</option>
-          <option value="today">今天结束</option>
-          <option value="24h" selected>24 小时</option>
-          <option value="custom">自定义时间</option>
+          <option value="10m">10 分钟</option>
+          <option value="1h" selected>1 小时</option>
+          <option value="today">今天结束前</option>
           <option value="never">不限期</option>
         </select>
-      </label>
-      <label id="manual-share-expiry-at-wrap" class="upload-expiry" for="manual-share-expiry-at" hidden>分享失效时间
-        <input id="manual-share-expiry-at" type="datetime-local">
       </label>
       <div class="drop-hint" aria-hidden="true">释放即可上传</div>
     </section>
@@ -95,15 +87,11 @@
       <div class="folder-expiration-controls">
         <label class="upload-expiry" for="folder-share-expiry">分享链接有效期
           <select id="folder-share-expiry" name="shareExpiresIn">
-            <option value="1h">1 小时</option>
-            <option value="today">今天结束</option>
-            <option value="24h" selected>24 小时</option>
-            <option value="custom">自定义时间</option>
+            <option value="10m">10 分钟</option>
+            <option value="1h" selected>1 小时</option>
+            <option value="today">今天结束前</option>
             <option value="never">不限期</option>
           </select>
-        </label>
-        <label id="folder-share-expiry-at-wrap" class="upload-expiry" for="folder-share-expiry-at" hidden>分享失效时间
-          <input id="folder-share-expiry-at" type="datetime-local">
         </label>
       </div>
       <fieldset id="folder-conflict" class="folder-conflict">
@@ -144,7 +132,21 @@
         <label class="text-body-field" for="text-body">要发送的内容
           <textarea id="text-body" name="text" rows="4" maxlength="20000" placeholder="输入文字、代码片段或链接…" required></textarea>
         </label>
-        <div class="text-note-form-footer"><span>仅发送你在此输入的内容，不会读取系统剪贴板。</span><button id="send-text-note" class="button button-primary" type="submit">发送便签</button></div>
+        <label class="text-share-expiry" for="text-share-expiry">文字分享链接有效期
+          <select id="text-share-expiry" name="shareExpiresIn">
+            <option value="10m">10 分钟</option>
+            <option value="1h" selected>1 小时</option>
+            <option value="today">今天结束前</option>
+            <option value="never">不限期</option>
+          </select>
+        </label>
+        <div class="text-note-form-footer">
+          <span>仅发送你在此输入的内容，不会读取系统剪贴板。</span>
+          <div class="text-note-form-actions">
+            <button id="send-text-note" class="button button-primary" type="submit">发送便签</button>
+            <button id="create-text-share" class="button button-secondary" type="button">创建文字分享</button>
+          </div>
+        </div>
       </form>
       <div id="text-note-status" class="text-note-status" role="status" aria-live="polite" hidden></div>
       <div class="text-note-list-heading"><h3>最近便签</h3><span>最多显示最近内容</span></div>

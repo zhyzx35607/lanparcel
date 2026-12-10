@@ -50,10 +50,11 @@
   function showExpiredState(expiry, closed = false) {
     window.clearInterval(expiryTimer);
     expiryTimer = 0;
-    $('#share-title').textContent = '分享已失效';
+    const status = closed ? '分享已结束' : '分享已到期';
+    $('#share-title').textContent = status;
     $('#share-summary').textContent = closed
-      ? '创建者已提前结束此分享，当前无法下载文件。'
-      : '此分享已到期，当前无法下载文件。';
+      ? '创建者已提前结束此分享，当前无法获取内容。'
+      : '此分享已到期，当前无法获取内容。';
     pageError.textContent = '请联系分享创建者获取新的分享链接。';
     pageError.hidden = false;
     pageError.classList.remove('notice-info');
@@ -62,17 +63,21 @@
     const shareCard = $('#public-share');
     if (shareCard.hidden) return;
 
-    $('#share-expiry').textContent = expiry
-      ? `${closed ? '此分享已结束' : '此分享已失效'} · 到期时间：${formatDate(expiry)}（本地时间）`
-      : closed ? '此分享已被创建者提前结束' : '此分享已失效';
-    $('#share-countdown').textContent = '剩余有效时间：已结束';
+    $('#share-expiry').textContent = closed
+      ? '此分享已被创建者提前结束'
+      : expiry
+        ? `分享已到期 · 到期时间：${formatDate(expiry)}（本地时间）`
+        : '此分享已到期';
+    $('#share-countdown').textContent = closed ? '分享状态：已结束' : '剩余有效时间：已到期';
     $('#download-all').hidden = true;
-    renderFiles([], '分享已失效，下载入口已关闭。');
+    $('#public-share-text').textContent = '';
+    $('#public-share-text').hidden = true;
+    renderFiles([], closed ? '分享已结束，下载入口已关闭。' : '分享已到期，下载入口已关闭。');
     disableLink($('#public-share-qr-link'));
     $('#public-share-qr').removeAttribute('src');
-    $('#public-share-qr').alt = '分享已失效，二维码不可用';
+    $('#public-share-qr').alt = `${status}，二维码不可用`;
     disableLink($('#download-qr'));
-    $('#download-qr').textContent = '分享失效，二维码不可下载';
+    $('#download-qr').textContent = `${status}，二维码不可下载`;
   }
 
   async function errorMessage(response) {
@@ -106,7 +111,7 @@
       row.append(info, download);
       list.append(row);
     }
-    if (!files.length) {
+    if (!files.length && emptyMessage) {
       const empty = document.createElement('p');
       empty.className = 'public-share-empty';
       empty.textContent = emptyMessage;
@@ -150,7 +155,10 @@
     document.title = `${share.name || '文件分享'} · Lanparcel`;
     $('#share-title').textContent = share.name || '文件分享';
     const count = Number(share.itemCount ?? share.item_count ?? files.length);
-    $('#share-summary').textContent = `共 ${count} 项 · 可用手机扫码打开，也可点击下方链接下载`;
+    const isTextShare = share.type === 'text';
+    $('#share-summary').textContent = isTextShare
+      ? '文字分享 · 可用手机扫码打开并查看内容'
+      : `共 ${count} 项 · 可用手机扫码打开，也可点击下方链接下载`;
     $('#public-share-url').value = shortURL;
     const expiresAt = share.expiresAt || share.expires_at;
     const expiry = expiresAt ? new Date(expiresAt) : null;
@@ -170,11 +178,16 @@
     const downloadAll = $('#download-all');
     downloadAll.href = zipURL;
     downloadAll.hidden = files.length < 2;
-    renderFiles(files);
+    const textContent = $('#public-share-text');
+    textContent.textContent = isTextShare ? (share.text || '') : '';
+    textContent.hidden = !isTextShare;
+    if (isTextShare) renderFiles([], null);
+    else renderFiles(files);
     $('#public-share').hidden = false;
 
-    if (share.closed) {
-      showExpiredState(expiry && !Number.isNaN(expiry.getTime()) ? expiry : null, true);
+    const reachedExpiry = expiry && !Number.isNaN(expiry.getTime()) && expiry.getTime() <= Date.now();
+    if (share.expired || share.closed) {
+      showExpiredState(reachedExpiry ? expiry : null, share.closed && !reachedExpiry);
       return;
     }
 
