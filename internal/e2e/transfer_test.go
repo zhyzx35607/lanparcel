@@ -124,6 +124,7 @@ func TestTransferE2E(t *testing.T) {
 	if got := downloadFile(t, client, base, "手机照片.jpg"); string(got) != "照片字节内容" {
 		t.Fatalf("上传文件内容不匹配：%q", got)
 	}
+	verifyFolderUpload(t, client, base, share)
 	uploadFileStream(t, client, base, "", "大文件.bin", largeSource)
 	assertDownloadMatches(t, client, base, "大文件.bin", largeSource)
 
@@ -233,6 +234,156 @@ type textNote struct {
 	Text      string    `json:"text"`
 	Device    string    `json:"device"`
 	CreatedAt time.Time `json:"createdAt"`
+}
+
+type folderUploadInput struct {
+	path    string
+	content []byte
+}
+
+type folderUploadResult struct {
+	RelativePath string `json:"relativePath"`
+	Size         int64  `json:"size"`
+	Status       string `json:"status"`
+	Name         string `json:"name"`
+	Error        string `json:"error"`
+}
+
+func verifyFolderUpload(t *testing.T, client *http.Client, base *url.URL, share string) {
+	t.Helper()
+	files := []folderUploadInput{
+		{path: "项目资料/第一层/第二层/第三层/介绍.txt", content: []byte("项目资料的中文内容")},
+		{path: "相册/旅行/北京/第一天/照片.jpg", content: []byte{0, 1, 2, 255}},
+		{path: "相册/家庭/照片集/精选/照片.jpg", content: []byte("另一目录中的同名照片")},
+		{path: "资料/子目录文件.txt", content: []byte("重名文件的新内容")},
+	}
+
+	first := postFolderUpload(t, client, base, "rename", files)
+	firstNames := map[string]string{"资料/子目录文件.txt": "子目录文件 (1).txt"}
+	assertFolderUploadResults(t, first, files, "uploaded", firstNames)
+	assertFolderUploadFiles(t, client, base, share, files, firstNames)
+	if got := readShareFile(t, share, "资料/子目录文件.txt"); string(got) != "目录内容" {
+		t.Fatalf("另存时覆盖了原有文件：%q", got)
+	}
+
+	skipped := postFolderUpload(t, client, base, "skip", files)
+	assertFolderUploadResults(t, skipped, files, "skipped", nil)
+	assertFolderUploadFiles(t, client, base, share, files, firstNames)
+	if got := readShareFile(t, share, "资料/子目录文件.txt"); string(got) != "目录内容" {
+		t.Fatalf("跳过重名文件时改动了原有文件：%q", got)
+	}
+
+	renamed := postFolderUpload(t, client, base, "rename", files)
+	secondNames := map[string]string{
+		"项目资料/第一层/第二层/第三层/介绍.txt": "介绍 (1).txt",
+		"相册/旅行/北京/第一天/照片.jpg":     "照片 (1).jpg",
+		"相册/家庭/照片集/精选/照片.jpg":     "照片 (1).jpg",
+		"资料/子目录文件.txt":            "子目录文件 (2).txt",
+	}
+	assertFolderUploadResults(t, renamed, files, "uploaded", secondNames)
+	assertFolderUploadFiles(t, client, base, share, files, firstNames)
+	assertFolderUploadFiles(t, client, base, share, files, secondNames)
+}
+
+func postFolderUpload(t *testing.T, client *http.Client, base *url.URL, conflict string, files []folderUploadInput) []folderUploadResult {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	for _, file := range files {
+		if err := writer.WriteField("paths", file.path); err != nil {
+			t.Fatal(err)
+		}
+		part, err := writer.CreateFormFile("files", filepath.Base(file.path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(file.content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	u := apiURL(base, "/api/folder-upload", url.Values{"conflict": []string{conflict}})
+	request, err := http.NewRequest(http.MethodPost, u, &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("上传文件夹失败：%v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		result, _ := io.ReadAll(response.Body)
+		t.Fatalf("上传文件夹返回 %s：%s", response.Status, result)
+	}
+	var result struct {
+		Files []folderUploadResult `json:"files"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatalf("解析文件夹上传结果失败：%v", err)
+	}
+	return result.Files
+}
+
+func assertFolderUploadResults(t *testing.T, results []folderUploadResult, files []folderUploadInput, status string, names map[string]string) {
+	t.Helper()
+	if len(results) != len(files) {
+		t.Fatalf("文件夹上传结果数量错误：得到 %d 个，预期 %d 个：%+v", len(results), len(files), results)
+	}
+	byPath := make(map[string]folderUploadResult, len(results))
+	for _, result := range results {
+		if _, exists := byPath[result.RelativePath]; exists {
+			t.Fatalf("文件夹上传结果包含重复路径 %q", result.RelativePath)
+		}
+		byPath[result.RelativePath] = result
+	}
+	for _, file := range files {
+		result, exists := byPath[file.path]
+		if !exists || result.Status != status || result.Error != "" {
+			t.Fatalf("文件 %q 上传结果错误：存在=%v，结果=%+v", file.path, exists, result)
+		}
+		if status == "uploaded" && result.Size != int64(len(file.content)) {
+			t.Fatalf("文件 %q 报告大小 %d，预期 %d", file.path, result.Size, len(file.content))
+		}
+		if status == "skipped" && result.Size != 0 {
+			t.Fatalf("跳过文件 %q 的大小应为 0，得到 %d", file.path, result.Size)
+		}
+		if result.Name != names[file.path] {
+			t.Fatalf("文件 %q 的另存名称为 %q，预期 %q", file.path, result.Name, names[file.path])
+		}
+	}
+}
+
+func assertFolderUploadFiles(t *testing.T, client *http.Client, base *url.URL, share string, files []folderUploadInput, names map[string]string) {
+	t.Helper()
+	for _, file := range files {
+		actualPath := file.path
+		if renamed, exists := names[file.path]; exists {
+			actualPath = filepath.ToSlash(filepath.Join(filepath.Dir(filepath.FromSlash(file.path)), renamed))
+		}
+		got := readShareFile(t, share, actualPath)
+		if !bytes.Equal(got, file.content) {
+			t.Fatalf("接收文件 %q 内容不匹配：得到 %q，预期 %q", actualPath, got, file.content)
+		}
+		if int64(len(got)) != int64(len(file.content)) {
+			t.Fatalf("接收文件 %q 大小为 %d，预期 %d", actualPath, len(got), len(file.content))
+		}
+		if got := downloadFile(t, client, base, actualPath); !bytes.Equal(got, file.content) {
+			t.Fatalf("通过服务下载接收文件 %q 时内容不匹配", actualPath)
+		}
+	}
+}
+
+func readShareFile(t *testing.T, share, relativePath string) []byte {
+	t.Helper()
+	contents, err := os.ReadFile(filepath.Join(share, filepath.FromSlash(relativePath)))
+	if err != nil {
+		t.Fatalf("读取接收文件 %q 失败：%v", relativePath, err)
+	}
+	return contents
 }
 
 func newTextSession(t *testing.T, tokenBase *url.URL) (*http.Client, *url.URL) {

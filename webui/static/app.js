@@ -555,6 +555,13 @@
     return root;
   }
 
+  function sortedFolderEntries(node) {
+    return [...node.children.entries()].sort(([leftName, left], [rightName, right]) => {
+      if (Boolean(left.file) !== Boolean(right.file)) return left.file ? 1 : -1;
+      return leftName.localeCompare(rightName, 'zh-CN');
+    });
+  }
+
   function renderFolderTreeNode(parent, node, name) {
     const item = document.createElement('li');
     if (node.file) {
@@ -574,11 +581,7 @@
     const summary = document.createElement('summary');
     summary.textContent = `▰ ${name}`;
     const children = document.createElement('ul');
-    const sortedChildren = [...node.children.entries()].sort(([leftName, left], [rightName, right]) => {
-      if (Boolean(left.file) !== Boolean(right.file)) return left.file ? 1 : -1;
-      return leftName.localeCompare(rightName, 'zh-CN');
-    });
-    for (const [childName, child] of sortedChildren) renderFolderTreeNode(children, child, childName);
+    for (const [childName, child] of sortedFolderEntries(node)) renderFolderTreeNode(children, child, childName);
     details.append(summary, children);
     item.append(details);
     parent.append(item);
@@ -602,7 +605,7 @@
     tree.replaceChildren();
     const root = createFolderTree(folderFiles);
     const list = document.createElement('ul');
-    for (const [name, node] of root.children) renderFolderTreeNode(list, node, name);
+    for (const [name, node] of sortedFolderEntries(root)) renderFolderTreeNode(list, node, name);
     tree.append(list);
 
     const conflictInputs = [...document.querySelectorAll('input[name="folder-conflict"]')];
@@ -699,10 +702,18 @@
         return;
       }
       const results = Array.isArray(response.files) ? response.files : [];
-      folderResults = folderFiles.map((file, index) => {
-        const result = results[index] || {};
+      const resultsByPath = new Map();
+      for (const result of results) {
+        const path = result.relativePath || '';
+        if (!resultsByPath.has(path)) resultsByPath.set(path, []);
+        resultsByPath.get(path).push(result);
+      }
+      folderResults = folderFiles.map((file) => {
+        const path = folderFilePath(file);
+        const matchingResults = resultsByPath.get(path);
+        const result = matchingResults?.shift() || {};
         return {
-          relativePath: result.relativePath || folderFilePath(file),
+          relativePath: result.relativePath || path,
           name: result.name || '',
           status: ['uploaded', 'skipped', 'error'].includes(result.status) ? result.status : 'error',
           error: result.error || (result.status ? '' : '服务器未返回此文件的处理结果'),
@@ -739,6 +750,7 @@
     folderDestination = currentPath;
     folderResults = [];
     folderProgress = 0;
+    document.querySelectorAll('input[name="folder-conflict"]').forEach((input) => { input.checked = false; });
     updateFolderSelection();
     event.target.value = '';
   });

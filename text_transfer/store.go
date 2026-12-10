@@ -33,10 +33,11 @@ var (
 
 // Note is a saved text, code snippet, or link.
 type Note struct {
-	ID        string    `json:"id"`
-	Text      string    `json:"text"`
-	Device    string    `json:"device"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID         string    `json:"id"`
+	Text       string    `json:"text"`
+	Device     string    `json:"device,omitempty"`
+	DeviceName string    `json:"deviceName,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
 }
 
 // Store keeps notes in a JSON file and atomically replaces it after changes.

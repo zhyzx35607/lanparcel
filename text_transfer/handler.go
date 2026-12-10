@@ -2,8 +2,6 @@
 package text_transfer
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,14 +22,6 @@ const (
 	maxDeviceBytes = 128
 	maxNotes       = 100
 )
-
-// Note is a text note shared through the local network.
-type Note struct {
-	ID         string    `json:"id"`
-	Text       string    `json:"text"`
-	DeviceName string    `json:"deviceName"`
-	CreatedAt  time.Time `json:"createdAt"`
-}
 
 type handler struct {
 	mu    sync.Mutex
@@ -229,26 +219,6 @@ func (h *handler) save(notes []Note) error {
 		return err
 	}
 	return os.Rename(temporaryPath, h.path)
-}
-
-func validID(id string) bool {
-	if len(id) != 22 {
-		return false
-	}
-	for _, value := range id {
-		if !(value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z' || value >= '0' && value <= '9' || value == '-' || value == '_') {
-			return false
-		}
-	}
-	return true
-}
-
-func newID() (string, error) {
-	bytes := make([]byte, 16)
-	if _, err := rand.Read(bytes); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(bytes), nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

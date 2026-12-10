@@ -29,12 +29,13 @@ import (
 const tokenCookie = "lanparcel_token"
 
 type server struct {
-	root      string
-	token     string
-	files     http.Handler
-	texts     *text_transfer.Store
-	requestMu sync.Mutex
-	requests  map[string]*uploadRequestState
+	root         string
+	token        string
+	files        http.Handler
+	texts        *text_transfer.Store
+	textTransfer http.Handler
+	requestMu    sync.Mutex
+	requests     map[string]*uploadRequestState
 }
 
 // New creates a file-transfer handler rooted at dir. assets must contain the
@@ -58,7 +59,11 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("初始化文字便签: %w", err)
 	}
-	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), texts: texts}
+	textTransfer, err := text_transfer.New(root)
+	if err != nil {
+		return nil, fmt.Errorf("初始化文字收发: %w", err)
+	}
+	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), texts: texts, textTransfer: textTransfer}
 	if assets != nil {
 		s.files = http.FileServer(http.FS(assets))
 	}
