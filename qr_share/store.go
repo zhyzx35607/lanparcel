@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -29,6 +30,8 @@ type Share struct {
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
 	Files      []File     `json:"files"`
+	Type       string     `json:"type,omitempty"`
+	Content    string     `json:"content,omitempty"`
 	OwnerToken string     `json:"ownerToken,omitempty"`
 	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
 	Closed     bool       `json:"closed,omitempty"`
@@ -71,6 +74,22 @@ func (s *Store) Create(name string, files []File, expiresAt *time.Time) (Share, 
 	if len(files) == 0 {
 		return Share{}, errors.New("分享内容不能为空")
 	}
+	return s.create(Share{Name: name, Files: append([]File(nil), files...)}, expiresAt)
+}
+
+// CreateText persists text content under the same public short-link system as
+// file shares. kind must be text, link, or code.
+func (s *Store) CreateText(name, kind, content string, expiresAt *time.Time) (Share, error) {
+	if content == "" {
+		return Share{}, errors.New("分享内容不能为空")
+	}
+	if kind != "text" && kind != "link" && kind != "code" {
+		return Share{}, errors.New("文字分享类型无效")
+	}
+	return s.create(Share{Name: name, Type: kind, Content: content}, expiresAt)
+}
+
+func (s *Store) create(share Share, expiresAt *time.Time) (Share, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var id string
@@ -88,7 +107,9 @@ func (s *Store) Create(name string, files []File, expiresAt *time.Time) (Share, 
 	if err != nil {
 		return Share{}, err
 	}
-	share := Share{ID: id, Name: name, Files: append([]File(nil), files...), OwnerToken: ownerToken, CreatedAt: time.Now().UTC()}
+	share.ID = id
+	share.OwnerToken = ownerToken
+	share.CreatedAt = time.Now().UTC()
 	if expiresAt != nil {
 		expires := expiresAt.UTC()
 		share.ExpiresAt = &expires
@@ -102,6 +123,25 @@ func (s *Store) Create(name string, files []File, expiresAt *time.Time) (Share, 
 		return Share{}, err
 	}
 	return share, nil
+}
+
+// RecentText returns the newest available text shares without owner tokens.
+func (s *Store) RecentText(now time.Time, limit int) []Share {
+	s.mu.RLock()
+	shares := make([]Share, 0, len(s.entries))
+	for _, share := range s.entries {
+		if share.Type == "" || share.Closed || (share.ExpiresAt != nil && !share.ExpiresAt.After(now)) {
+			continue
+		}
+		share.OwnerToken = ""
+		shares = append(shares, share)
+	}
+	s.mu.RUnlock()
+	sort.Slice(shares, func(i, j int) bool { return shares[i].CreatedAt.After(shares[j].CreatedAt) })
+	if limit > 0 && len(shares) > limit {
+		shares = shares[:limit]
+	}
+	return shares
 }
 
 // Get returns a stored share by its public ID.

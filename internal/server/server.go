@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zhyzx35607/lanparcel/file_expiration"
 	"github.com/zhyzx35607/lanparcel/qr_share"
@@ -250,6 +251,8 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.createShareLink(w, r)
+	case "/api/text-shares":
+		s.textShares(w, r)
 	case "/api/requests":
 		switch r.Method {
 		case http.MethodGet:
@@ -365,6 +368,9 @@ type publicShareResponse struct {
 	ShareID    string            `json:"shareId"`
 	OwnerToken string            `json:"ownerToken,omitempty"`
 	Name       string            `json:"name"`
+	Type       string            `json:"type,omitempty"`
+	Content    string            `json:"content,omitempty"`
+	CreatedAt  time.Time         `json:"createdAt"`
 	URL        string            `json:"url"`
 	ShareURL   string            `json:"shareURL"`
 	ShortURL   string            `json:"shortURL"`
@@ -472,6 +478,10 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 		share, ok := s.shares.Get(parts[0])
 		if !ok {
 			http.NotFound(w, r)
+			return
+		}
+		if !s.shareAvailable(share, time.Now()) {
+			shareExpired(w)
 			return
 		}
 		writeJSON(w, http.StatusOK, s.shareResponse(r, share))
@@ -661,15 +671,22 @@ func (s *server) shareAvailable(share qr_share.Share, now time.Time) bool {
 			return false
 		}
 	}
-	return len(share.Files) > 0
+	return len(share.Files) > 0 || (share.Type != "" && share.Content != "")
 }
 
 func (s *server) shareResponse(r *http.Request, share qr_share.Share) publicShareResponse {
 	shareURL := s.shareURL(r, share.ID)
+	zipURL := ""
+	itemCount := len(share.Files)
+	if itemCount > 0 {
+		zipURL = s.absoluteURL(r, "/s/"+share.ID+"/zip")
+	} else if share.Content != "" {
+		itemCount = 1
+	}
 	response := publicShareResponse{
 		ID: share.ID, ShareID: share.ID, Name: share.Name, URL: shareURL, ShareURL: shareURL, ShortURL: shareURL, QRURL: s.shareQRURL(r, share.ID),
-		ZipURL:    s.absoluteURL(r, "/s/"+share.ID+"/zip"),
-		ExpiresAt: share.ExpiresAt, Closed: share.Closed, ItemCount: len(share.Files), Files: make([]publicShareFile, 0, len(share.Files)),
+		ZipURL: zipURL, ExpiresAt: share.ExpiresAt, Closed: share.Closed, ItemCount: itemCount, Files: make([]publicShareFile, 0, len(share.Files)),
+		Type: share.Type, Content: share.Content, CreatedAt: share.CreatedAt,
 	}
 	for i, file := range share.Files {
 		response.Files = append(response.Files, publicShareFile{
@@ -706,6 +723,84 @@ type shareLinksInput struct {
 	Paths          []string `json:"paths"`
 	ShareExpiresIn string   `json:"shareExpiresIn"`
 	ShareExpiresAt string   `json:"shareExpiresAt"`
+}
+
+type textShareInput struct {
+	Text           string `json:"text"`
+	Kind           string `json:"kind"`
+	Name           string `json:"name"`
+	ShareExpiresIn string `json:"shareExpiresIn"`
+	ShareExpiresAt string `json:"shareExpiresAt"`
+}
+
+func (s *server) textShares(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		shares := s.shares.RecentText(time.Now(), 10)
+		results := make([]publicShareResponse, 0, len(shares))
+		for _, share := range shares {
+			response := s.shareResponse(r, share)
+			response.Content = ""
+			results = append(results, response)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"shares": results})
+	case http.MethodPost:
+		s.createTextShare(w, r)
+	default:
+		methodNotAllowed(w)
+	}
+}
+
+func (s *server) createTextShare(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	decoder := json.NewDecoder(r.Body)
+	var input textShareInput
+	if err := decoder.Decode(&input); err != nil {
+		http.Error(w, "文字分享内容格式无效", http.StatusBadRequest)
+		return
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		http.Error(w, "文字分享内容格式无效", http.StatusBadRequest)
+		return
+	}
+	if len(input.Text) == 0 || len(input.Text) > 1<<20 || !utf8.ValidString(input.Text) {
+		http.Error(w, "文字内容不能为空且不能超过 1 MiB", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(input.Text) == "" {
+		http.Error(w, "文字内容不能为空", http.StatusBadRequest)
+		return
+	}
+	if input.Kind == "" {
+		input.Kind = "text"
+	}
+	if input.Name == "" {
+		switch input.Kind {
+		case "link":
+			input.Name = "链接分享"
+		case "code":
+			input.Name = "代码片段"
+		default:
+			input.Name = "文字分享"
+		}
+	}
+	if input.ShareExpiresIn == "" && input.ShareExpiresAt == "" {
+		input.ShareExpiresIn = "24h"
+	}
+	expiresAt, _, err := parseShareExpiration(input.ShareExpiresIn, input.ShareExpiresAt, time.Now())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	share, err := s.shares.CreateText(input.Name, input.Kind, input.Text, expiresAt)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	response := s.shareResponse(r, share)
+	response.OwnerToken = share.OwnerToken
+	writeJSON(w, http.StatusCreated, response)
 }
 
 func (s *server) createShareLink(w http.ResponseWriter, r *http.Request) {

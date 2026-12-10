@@ -52,8 +52,8 @@
     expiryTimer = 0;
     $('#share-title').textContent = '分享已失效';
     $('#share-summary').textContent = closed
-      ? '创建者已提前结束此分享，当前无法下载文件。'
-      : '此分享已到期，当前无法下载文件。';
+      ? '创建者已提前结束此分享，当前无法查看内容。'
+      : '此分享已到期，当前无法查看内容。';
     pageError.textContent = '请联系分享创建者获取新的分享链接。';
     pageError.hidden = false;
     pageError.classList.remove('notice-info');
@@ -66,6 +66,9 @@
       ? `${closed ? '此分享已结束' : '此分享已失效'} · 到期时间：${formatDate(expiry)}（本地时间）`
       : closed ? '此分享已被创建者提前结束' : '此分享已失效';
     $('#share-countdown').textContent = '剩余有效时间：已结束';
+    $('#public-share-text-panel').hidden = true;
+    $('#public-share-text').textContent = '';
+    $('#copy-shared-text').disabled = true;
     $('#download-all').hidden = true;
     renderFiles([], '分享已失效，下载入口已关闭。');
     disableLink($('#public-share-qr-link'));
@@ -114,6 +117,48 @@
     }
   }
 
+  function getTextShare(share) {
+    if (!['text', 'link', 'code'].includes(share.type) || typeof share.content !== 'string') return null;
+    return {
+      content: share.content,
+      isCode: share.type === 'code',
+      kind: share.type === 'code' ? '代码片段' : share.type === 'link' ? '网址' : '文字',
+    };
+  }
+
+  async function copySharedText() {
+    const button = $('#copy-shared-text');
+    const status = $('#copy-shared-text-status');
+    const content = $('#public-share-text').textContent;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('当前浏览器不支持直接复制');
+      await navigator.clipboard.writeText(content);
+      status.textContent = '已复制到剪贴板';
+    } catch (_) {
+      const selection = document.createElement('textarea');
+      selection.value = content;
+      selection.setAttribute('readonly', '');
+      selection.className = 'clipboard-fallback';
+      document.body.append(selection);
+      selection.select();
+      let copied = false;
+      try { copied = document.execCommand('copy'); } catch (_) { copied = false; }
+      selection.remove();
+      if (copied) {
+        status.textContent = '已复制到剪贴板';
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents($('#public-share-text'));
+        const selectedText = window.getSelection();
+        selectedText.removeAllRanges();
+        selectedText.addRange(range);
+        status.textContent = '内容已选中，请使用设备的复制操作';
+      }
+    }
+    button.textContent = status.textContent === '已复制到剪贴板' ? '已复制' : '复制内容';
+    window.setTimeout(() => { button.textContent = '复制内容'; }, 1800);
+  }
+
   async function copyLink() {
     const input = $('#public-share-url');
     const button = $('#copy-public-share');
@@ -146,11 +191,14 @@
     const qrURL = absoluteURL(share.qrURL || share.qr_url, `/s/${encodeURIComponent(shareID)}/qr.png`);
     const zipURL = absoluteURL(share.zipURL || share.zip_url, `/s/${encodeURIComponent(shareID)}/zip`);
     const files = Array.isArray(share.files) ? share.files : [];
+    const textShare = getTextShare(share);
 
-    document.title = `${share.name || '文件分享'} · Lanparcel`;
-    $('#share-title').textContent = share.name || '文件分享';
+    document.title = `${share.name || (textShare ? '文字分享' : '文件分享')} · Lanparcel`;
+    $('#share-title').textContent = share.name || (textShare ? '文字分享' : '文件分享');
     const count = Number(share.itemCount ?? share.item_count ?? files.length);
-    $('#share-summary').textContent = `共 ${count} 项 · 可用手机扫码打开，也可点击下方链接下载`;
+    $('#share-summary').textContent = textShare
+      ? '可直接阅读或复制这段内容，也可以用手机扫码打开'
+      : `共 ${count} 项 · 可用手机扫码打开，也可点击下方链接下载`;
     $('#public-share-url').value = shortURL;
     const expiresAt = share.expiresAt || share.expires_at;
     const expiry = expiresAt ? new Date(expiresAt) : null;
@@ -171,6 +219,22 @@
     downloadAll.href = zipURL;
     downloadAll.hidden = files.length < 2;
     renderFiles(files);
+    const textPanel = $('#public-share-text-panel');
+    const filesList = $('#public-share-files');
+    if (textShare) {
+      const text = $('#public-share-text');
+      text.textContent = textShare.content;
+      text.classList.toggle('is-code', textShare.isCode);
+      $('#public-share-text-kind').textContent = textShare.kind;
+      $('#public-share-content-heading').textContent = textShare.isCode ? '代码片段' : '分享文字';
+      textPanel.hidden = false;
+      filesList.hidden = true;
+      $('#download-all').hidden = true;
+    } else {
+      textPanel.hidden = true;
+      filesList.hidden = false;
+      $('#public-share-content-heading').textContent = '分享文件';
+    }
     $('#public-share').hidden = false;
 
     if (share.closed) {
@@ -200,6 +264,7 @@
   }
 
   $('#copy-public-share').addEventListener('click', copyLink);
+  $('#copy-shared-text').addEventListener('click', copySharedText);
   loadShare().catch((error) => {
     $('#share-title').textContent = '无法打开此分享';
     $('#share-summary').textContent = '';

@@ -36,6 +36,13 @@
 .public-share-file-info strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#334238;font-size:12px}
 .public-share-file-info span,.public-share-empty{color:#89958d;font-size:10px}
 .public-share-empty{margin:9px 0 0}
+.public-share-text-panel{display:grid;gap:9px;margin-top:11px}
+.public-share-text-panel[hidden],.public-share-files[hidden]{display:none!important}
+.public-share-text-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#748279;font-size:10px}
+.public-share-text{max-height:65vh;overflow:auto;margin:0;padding:16px 17px;border:1px solid #e4ebe6;border-radius:10px;background:#fbfcfb;color:#293b30;font:14px/1.75 "DM Sans",sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.public-share-text.is-code{background:#f5f8f6;color:#283b2f;font:13px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;tab-size:2}
+.public-share-text-status{min-height:1em;margin:0;color:#39815d;font-size:10px}
+.clipboard-fallback{position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0}
 .notice-info{margin:0;padding:10px 12px;border:1px solid #d8e9df;border-radius:8px;background:#f0f8f3;color:#427054;font-size:11px}
 .share-page-intro~.notice-error{margin:0 0 14px}
 .share-shell .footer{padding-top:22px}

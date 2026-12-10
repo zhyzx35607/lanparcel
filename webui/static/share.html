@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f4f7f5">
-  <title>文件分享 · Lanparcel</title>
+  <title>内容分享 · Lanparcel</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/share.css">
 </head>
@@ -15,11 +15,11 @@
         <span class="brand-mark" aria-hidden="true">↗</span>
         <span><strong>lanparcel</strong><small>局域网文件与文字传输</small></span>
       </a>
-      <div class="connection"><span class="live-dot"></span>文件分享</div>
+      <div class="connection"><span class="live-dot"></span>局域网分享</div>
     </header>
 
     <section class="share-page-intro">
-      <p class="eyebrow">分享文件</p>
+      <p class="eyebrow">局域网分享</p>
       <h1 id="share-title">正在读取分享…</h1>
       <p id="share-summary" class="share-page-summary"></p>
     </section>
@@ -46,13 +46,21 @@
       </div>
 
       <div class="public-share-files-heading">
-        <h2>分享内容</h2>
+        <h2 id="public-share-content-heading">分享内容</h2>
         <a id="download-all" class="button button-secondary" href="#" hidden>打包下载全部文件</a>
       </div>
+      <section id="public-share-text-panel" class="public-share-text-panel" hidden aria-labelledby="public-share-content-heading">
+        <div class="public-share-text-toolbar">
+          <span id="public-share-text-kind">文字</span>
+          <button id="copy-shared-text" class="button button-secondary" type="button">复制内容</button>
+        </div>
+        <pre id="public-share-text" class="public-share-text"></pre>
+        <p id="copy-shared-text-status" class="public-share-text-status" role="status" aria-live="polite"></p>
+      </section>
       <div id="public-share-files" class="public-share-files"></div>
     </section>
 
-    <footer class="footer">由 <a href="https://github.com/zhyzx35607/lanparcel" target="_blank" rel="noreferrer">lanparcel</a> 提供 · 文件仅在分享有效期内可用</footer>
+    <footer class="footer">由 <a href="https://github.com/zhyzx35607/lanparcel" target="_blank" rel="noreferrer">lanparcel</a> 提供 · 内容仅在分享有效期内可用</footer>
   </main>
   <script src="/share.js" defer></script>
 </body>
