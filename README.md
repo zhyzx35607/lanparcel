@@ -109,6 +109,14 @@ go test ./...
 go vet ./...
 ```
 
+如需单独实跑文件有效期流程，可运行：
+
+```sh
+go test ./internal/e2e -run '^TestTransferE2E$' -count=1
+```
+
+该测试会构建并启动真实 Go 服务，上传限时文件和文件夹，检查上传结果与文件列表中的到期时间、到期前下载内容，以及到期后返回的简体中文提示和 HTTP 410 状态。
+
 真实浏览器验证文件夹上传流程需要 Node.js、npm 和 Chromium。安装 Node 依赖后运行：
 
 ```sh
