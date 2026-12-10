@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,10 +24,14 @@ func TestZipQueueFormDownloadKeepsOriginalFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	form := url.Values{"path": {"说明.txt", "photo.bin"}}
+	form := url.Values{"path": {"说明.txt", "photo.bin"}, "name": {"跨设备文件包"}}
 	archive := call(handler, http.MethodPost, "/api/zip", bytes.NewBufferString(form.Encode()), "application/x-www-form-urlencoded", true)
 	if archive.Code != http.StatusOK {
 		t.Fatalf("打包队列失败：HTTP %d，%s", archive.Code, archive.Body.String())
+	}
+	_, disposition, err := mime.ParseMediaType(archive.Header().Get("Content-Disposition"))
+	if err != nil || disposition["filename"] != "跨设备文件包.zip" {
+		t.Fatalf("压缩包名称错误：filename=%q，err=%v", disposition["filename"], err)
 	}
 	reader, err := zip.NewReader(bytes.NewReader(archive.Body.Bytes()), int64(archive.Body.Len()))
 	if err != nil {

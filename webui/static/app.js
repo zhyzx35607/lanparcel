@@ -14,6 +14,7 @@
   let folderShare = null;
   let folderProgress = 0;
   let folderUploading = false;
+  let archiveDownloading = false;
 
   function apiURL(path, params = {}) {
     const query = new URLSearchParams(params);
@@ -615,24 +616,117 @@
       remove.className = 'selection-remove';
       remove.setAttribute('aria-label', `从队列移除 ${item.path}`);
       remove.textContent = '移除';
+      remove.disabled = archiveDownloading;
       remove.addEventListener('click', () => {
+        if (archiveDownloading) return;
         selected.delete(item.path);
         updateSelection();
       });
       row.append(name, size, remove);
       list.append(row);
     }
-    $('#download-zip').disabled = count < 2;
+    $('#download-zip').disabled = count < 2 || archiveDownloading;
     $('#download-zip').title = count < 2 ? '请选择至少两个文件' : '';
-    $('#create-share').disabled = count === 0;
+    $('#create-share').disabled = count === 0 || archiveDownloading;
+    $('#clear-selection').disabled = archiveDownloading;
     $('#zip-hint').hidden = count >= 2;
-    for (const checkbox of document.querySelectorAll('[data-path]')) {
+    for (const checkbox of document.querySelectorAll('#file-rows input[data-path]')) {
       checkbox.checked = selected.has(checkbox.dataset.path);
+      checkbox.disabled = archiveDownloading;
     }
     const all = $('#select-all');
     if (all) {
       all.checked = visible.length > 0 && visible.every((item) => selected.has(item.path));
       all.indeterminate = !all.checked && visible.some((item) => selected.has(item.path));
+      all.disabled = visible.length === 0 || archiveDownloading;
+    }
+  }
+
+  async function downloadArchive() {
+    const paths = Array.from(selected.keys());
+    if (paths.length < 2 || archiveDownloading) return;
+
+    const button = $('#download-zip');
+    let archiveName = $('#archive-name').value.trim() || 'lanparcel-文件包.zip';
+    if (!archiveName.toLowerCase().endsWith('.zip')) archiveName += '.zip';
+    const form = new URLSearchParams();
+    paths.forEach((path) => form.append('path', path));
+    form.set('name', archiveName);
+    const progress = $('#archive-progress');
+    const progressLabel = $('#archive-progress-label');
+    const progressBar = $('#archive-progress-bar');
+    const selectedCount = paths.length;
+
+    archiveDownloading = true;
+    $('#archive-error').hidden = true;
+    progress.hidden = false;
+    progressBar.classList.add('indeterminate');
+    progressBar.style.width = '';
+    progressLabel.textContent = `正在打包 ${selectedCount} 个文件…`;
+    button.textContent = '正在打包…';
+    updateSelection();
+
+    try {
+      const response = await fetch(apiURL('/api/zip'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: form.toString(),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+
+      const expectedSize = Number(response.headers.get('Content-Length')) || 0;
+      const chunks = [];
+      let receivedSize = 0;
+      const updateProgress = () => {
+        progressBar.classList.toggle('indeterminate', expectedSize === 0);
+        if (expectedSize > 0) {
+          const percent = Math.min(100, Math.round((receivedSize / expectedSize) * 100));
+          progressBar.style.width = `${percent}%`;
+          progressLabel.textContent = `正在接收压缩包：${formatSize(receivedSize)} / ${formatSize(expectedSize)} · ${selectedCount} 个文件`;
+        } else {
+          progressLabel.textContent = `正在接收压缩包：已接收 ${formatSize(receivedSize)} · ${selectedCount} 个文件`;
+        }
+      };
+
+      if (response.body?.getReader) {
+        const reader = response.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          receivedSize += value.byteLength;
+          updateProgress();
+        }
+      } else {
+        const data = await response.arrayBuffer();
+        chunks.push(data);
+        receivedSize = data.byteLength;
+        updateProgress();
+      }
+
+      const archive = new Blob(chunks, { type: 'application/zip' });
+      const objectURL = URL.createObjectURL(archive);
+      const link = document.createElement('a');
+      link.href = objectURL;
+      link.download = archiveName;
+      link.hidden = true;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+
+      progressBar.classList.remove('indeterminate');
+      progressBar.style.width = '100%';
+      progressLabel.textContent = `压缩包已就绪：${selectedCount} 个文件 · ${formatSize(archive.size)}`;
+    } catch (error) {
+      progress.hidden = true;
+      $('#archive-error').textContent = `打包下载失败：${error.message}`;
+      $('#archive-error').hidden = false;
+    } finally {
+      archiveDownloading = false;
+      button.textContent = '打包下载';
+      updateSelection();
     }
   }
 
@@ -648,6 +742,7 @@
         checkbox.setAttribute('aria-label', `选择 ${item.name}`);
         checkbox.dataset.path = item.path;
         checkbox.checked = selected.has(item.path);
+        checkbox.disabled = archiveDownloading;
         checkbox.addEventListener('change', () => {
           if (checkbox.checked) selected.set(item.path, item); else selected.delete(item.path);
           updateSelection();
@@ -1206,7 +1301,20 @@
     for (const [id, job] of uploadJobs) if (job.state === 'success') uploadJobs.delete(id);
     updateUploadView();
   });
-  $('#clear-selection').addEventListener('click', () => { selected.clear(); updateSelection(); });
+  $('#clear-selection').addEventListener('click', () => {
+    if (archiveDownloading) return;
+    selected.clear();
+    updateSelection();
+  });
+  $('#select-all').addEventListener('change', (event) => {
+    if (archiveDownloading) return;
+    for (const item of entries) {
+      if (item.isDir) continue;
+      if (event.currentTarget.checked) selected.set(item.path, item);
+      else selected.delete(item.path);
+    }
+    updateSelection();
+  });
   $('#share-result-list').addEventListener('click', async (event) => {
     const button = event.target.closest('.share-copy');
     if (button) await copyShareLink(button);
@@ -1247,31 +1355,8 @@
       button.textContent = original;
     }
   });
-  $('#download-zip').addEventListener('click', () => {
-    if (!selected.size) return;
-    const button = $('#download-zip');
-    button.disabled = true;
-    button.textContent = '已开始下载';
-    const form = document.createElement('form');
-    form.method = 'POST';
-    form.action = apiURL('/api/zip');
-    form.target = '_self';
-    form.hidden = true;
-    for (const path of selected.keys()) {
-      const field = document.createElement('input');
-      field.type = 'hidden';
-      field.name = 'path';
-      field.value = path;
-      form.append(field);
-    }
-    document.body.append(form);
-    form.submit();
-    form.remove();
-    window.setTimeout(() => {
-      button.disabled = false;
-      button.textContent = '打包下载';
-    }, 2500);
-  });
+  $('#download-zip').addEventListener('click', downloadArchive);
+  $('#archive-name').addEventListener('input', () => { $('#archive-error').hidden = true; });
   $('#request-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const submit = event.currentTarget.querySelector('[type="submit"]');

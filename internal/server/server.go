@@ -92,6 +92,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.publicShareAPI(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/share/") {
+		s.publicShareAlias(w, r)
+		return
+	}
 	if r.URL.Path == "/share.js" || r.URL.Path == "/share.css" {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			methodNotAllowed(w)
@@ -247,7 +251,7 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 			methodNotAllowed(w)
 		}
 	case "/api/shares":
-		s.createShareEndpoint(w, r)
+		s.createShareLink(w, r)
 	case "/api/list":
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w)
@@ -336,13 +340,56 @@ type publicShareFile struct {
 
 type publicShareResponse struct {
 	ID        string            `json:"id"`
+	ShareID   string            `json:"shareId"`
 	Name      string            `json:"name"`
 	URL       string            `json:"url"`
+	ShareURL  string            `json:"shareURL"`
+	ShortURL  string            `json:"shortURL"`
 	QRURL     string            `json:"qrURL"`
 	ZipURL    string            `json:"zipURL"`
 	ExpiresAt *time.Time        `json:"expiresAt,omitempty"`
 	ItemCount int               `json:"itemCount"`
 	Files     []publicShareFile `json:"files"`
+}
+
+func (s *server) publicShareAlias(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/share/")
+	if strings.HasSuffix(rest, "/qr.png") {
+		id := strings.TrimSuffix(rest, "/qr.png")
+		if !validRequestID(id) {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			methodNotAllowed(w)
+			return
+		}
+		s.publicShareQR(w, r, id)
+		return
+	}
+	if strings.Contains(rest, "/") || !validRequestID(rest) {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		methodNotAllowed(w)
+		return
+	}
+	share, ok := s.shares.Get(rest)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.shareAvailable(share, time.Now()) {
+		shareExpired(w)
+		return
+	}
+	if r.Method == http.MethodHead {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.shareResponse(r, share))
 }
 
 func (s *server) publicShortLink(w http.ResponseWriter, r *http.Request) {
@@ -431,6 +478,10 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) publicShareQR(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		methodNotAllowed(w)
+		return
+	}
 	share, ok := s.shares.Get(id)
 	if !ok {
 		http.NotFound(w, r)
@@ -450,7 +501,9 @@ func (s *server) publicShareQR(w http.ResponseWriter, r *http.Request, id string
 	w.Header().Set("Content-Disposition", `attachment; filename="lanparcel-qr.png"`)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(image)
+	if r.Method == http.MethodGet {
+		_, _ = w.Write(image)
+	}
 }
 
 func (s *server) publicShareDownload(w http.ResponseWriter, r *http.Request, id string, index int) {
@@ -596,8 +649,9 @@ func (s *server) shareAvailable(share qr_share.Share, now time.Time) bool {
 }
 
 func (s *server) shareResponse(r *http.Request, share qr_share.Share) publicShareResponse {
+	shareURL := s.shareURL(r, share.ID)
 	response := publicShareResponse{
-		ID: share.ID, Name: share.Name, URL: s.shareURL(r, share.ID), QRURL: s.shareQRURL(r, share.ID),
+		ID: share.ID, ShareID: share.ID, Name: share.Name, URL: shareURL, ShareURL: shareURL, ShortURL: shareURL, QRURL: s.shareQRURL(r, share.ID),
 		ZipURL:    s.absoluteURL(r, "/s/"+share.ID+"/zip"),
 		ExpiresAt: share.ExpiresAt, ItemCount: len(share.Files), Files: make([]publicShareFile, 0, len(share.Files)),
 	}
@@ -615,7 +669,7 @@ func (s *server) shareURL(r *http.Request, id string) string {
 }
 
 func (s *server) shareQRURL(r *http.Request, id string) string {
-	return s.absoluteURL(r, "/s/"+id+"/qr.png")
+	return s.absoluteURL(r, "/api/share/"+id+"/qr.png")
 }
 
 func (s *server) absoluteURL(r *http.Request, route string) string {
@@ -1330,7 +1384,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		}
 		relative := filepath.ToSlash(filepath.Join(filepath.FromSlash(rel), filepath.Base(finalName)))
 		uploadedPaths = append(uploadedPaths, relative)
-		uploaded = append(uploaded, uploadedFile{Name: filepath.Base(finalName), Size: written})
+		uploaded = append(uploaded, uploadedFile{Name: filepath.Base(finalName), Path: relative, Size: written})
 	}
 	if len(uploaded) == 0 {
 		http.Error(w, "没有收到文件", http.StatusBadRequest)
@@ -1369,16 +1423,9 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		}
 		completed = true
 		writeJSON(w, http.StatusCreated, uploadResponse{
-			Files: uploaded, ExpiresAt: &expiresAt, RemainingSeconds: &remaining,
-			ShareID: share.ID, ShareURL: share.URL, QRURL: share.QRURL, ZipURL: share.ZipURL,
+			Files: uploaded, ExpiresAt: expiresAt, RemainingSeconds: remaining,
+			ShareID: share.ID, ShareURL: share.URL, ShortURL: share.ShortURL, QRURL: share.QRURL, ZipURL: share.ZipURL,
 		})
-		return
-	}
-	links, err := s.createUploadedShare(r, uploadedPaths)
-	if err != nil {
-		removeFiles(createdFiles)
-		_ = s.expiration.Clear(uploadedPaths)
-		http.Error(w, "创建分享链接失败", http.StatusInternalServerError)
 		return
 	}
 	share, err := s.createShareResponse(r, uploadedPaths)
@@ -1391,7 +1438,8 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	completed = true
 	writeJSON(w, http.StatusCreated, uploadResponse{
-		Files: uploaded, ShareID: share.ID, ShareURL: share.URL, QRURL: share.QRURL, ZipURL: share.ZipURL,
+		Files: uploaded, ExpiresAt: expiresAt, RemainingSeconds: remaining,
+		ShareID: share.ID, ShareURL: share.URL, ShortURL: share.ShortURL, QRURL: share.QRURL, ZipURL: share.ZipURL,
 	})
 }
 
@@ -1553,7 +1601,7 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "生成分享链接失败", http.StatusInternalServerError)
 			return
 		}
-		response.ShareID, response.ShareURL, response.QRURL, response.ZipURL = share.ID, share.URL, share.QRURL, share.ZipURL
+		response.ShareID, response.ShareURL, response.ShortURL, response.QRURL, response.ZipURL = share.ID, share.URL, share.ShortURL, share.QRURL, share.ZipURL
 		for i := range results {
 			if results[i].Status == "uploaded" {
 				setFolderFileShare(&results[i], share)
@@ -1681,12 +1729,14 @@ type folderUploadResponse struct {
 	RemainingSeconds *int64             `json:"remainingSeconds,omitempty"`
 	ShareID          string             `json:"shareId,omitempty"`
 	ShareURL         string             `json:"shareURL,omitempty"`
+	ShortURL         string             `json:"shortURL,omitempty"`
 	QRURL            string             `json:"qrURL,omitempty"`
 	ZipURL           string             `json:"zipURL,omitempty"`
 }
 
 type uploadedFile struct {
 	Name             string     `json:"name"`
+	Path             string     `json:"path"`
 	Size             int64      `json:"size"`
 	ExpiresAt        *time.Time `json:"expiresAt,omitempty"`
 	RemainingSeconds *int64     `json:"remainingSeconds,omitempty"`
@@ -1702,6 +1752,7 @@ type uploadResponse struct {
 	RemainingSeconds *int64         `json:"remainingSeconds,omitempty"`
 	ShareID          string         `json:"shareId"`
 	ShareURL         string         `json:"shareURL"`
+	ShortURL         string         `json:"shortURL"`
 	QRURL            string         `json:"qrURL"`
 	ZipURL           string         `json:"zipURL"`
 }
@@ -1808,9 +1859,16 @@ func removeFiles(paths []string) {
 
 func (s *server) zipFiles(w http.ResponseWriter, r *http.Request) {
 	var paths []string
+	archiveName := "lanparcel.zip"
 	switch r.Method {
 	case http.MethodGet:
 		paths = r.URL.Query()["path"]
+		if name, err := zipArchiveName(r.URL.Query().Get("name")); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		} else {
+			archiveName = name
+		}
 	case http.MethodPost:
 		contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if contentType == "application/x-www-form-urlencoded" {
@@ -1820,9 +1878,16 @@ func (s *server) zipFiles(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			paths = r.PostForm["path"]
+			if name, err := zipArchiveName(r.PostForm.Get("name")); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			} else {
+				archiveName = name
+			}
 		} else {
 			var request struct {
 				Paths []string `json:"paths"`
+				Name  string   `json:"name"`
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
@@ -1830,6 +1895,12 @@ func (s *server) zipFiles(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			paths = request.Paths
+			if name, err := zipArchiveName(request.Name); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			} else {
+				archiveName = name
+			}
 		}
 	default:
 		methodNotAllowed(w)
@@ -1898,7 +1969,8 @@ func (s *server) zipFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	defer closeFiles(opened)
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="lanparcel.zip"`)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": archiveName}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	zw := zip.NewWriter(w)
 	for i, item := range files {
 		f := opened[i]
@@ -1918,6 +1990,20 @@ func (s *server) zipFiles(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_ = zw.Close()
+}
+
+func zipArchiveName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return "lanparcel.zip", nil
+	}
+	if len(name) > 180 || !validFilename(name) {
+		return "", errors.New("压缩包名称无效")
+	}
+	if !strings.EqualFold(filepath.Ext(name), ".zip") {
+		name += ".zip"
+	}
+	return name, nil
 }
 
 func closeFiles(files []*os.File) {

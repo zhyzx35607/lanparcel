@@ -149,15 +149,26 @@
       </div>
 
       <div id="selection-bar" class="selection-bar" hidden>
-        <span><strong id="selected-count">0</strong> 项已选择</span>
-        <div class="selection-actions"><span id="zip-hint" class="zip-hint" hidden>请选择至少两个文件</span><button id="clear-selection" class="text-button" type="button">取消选择</button><button id="create-share" class="button button-secondary" type="button">创建分享链接</button><button id="download-zip" class="button button-dark" type="button">打包下载</button></div>
+        <div class="selection-overview"><span><strong id="selected-count">0</strong> 个文件已选择</span><span>合计 <strong id="selected-size">0 B</strong></span></div>
+        <div id="selected-files" class="selection-list" aria-label="已选择的文件"></div>
+        <div class="archive-controls">
+          <label for="archive-name">压缩包名称
+            <input id="archive-name" name="name" type="text" value="lanparcel-文件包.zip" maxlength="120" autocomplete="off">
+          </label>
+          <div class="selection-actions"><span id="zip-hint" class="zip-hint" hidden>请选择至少两个文件</span><button id="clear-selection" class="text-button" type="button">取消选择</button><button id="create-share" class="button button-secondary" type="button">创建分享链接</button><button id="download-zip" class="button button-dark" type="button">打包下载</button></div>
+        </div>
+        <div id="archive-progress" class="archive-progress" role="status" aria-live="polite" hidden>
+          <div class="progress-track"><div id="archive-progress-bar" class="progress-bar"></div></div>
+          <span id="archive-progress-label"></span>
+        </div>
+        <div id="archive-error" class="notice notice-error archive-error" role="alert" hidden></div>
       </div>
 
       <div id="load-error" class="notice notice-error" role="alert" hidden></div>
       <div id="empty" class="empty-state" hidden><div class="empty-icon">▱</div><strong id="empty-title">这里还没有文件</strong><span id="empty-description">上传一些文件，它们就会显示在这里。</span></div>
       <div class="table-scroll">
         <table id="file-table">
-          <thead><tr><th class="check-cell"><span class="sr-only">选择</span></th><th>名称</th><th class="size-col">大小</th><th class="date-col">修改时间</th><th class="action-col"><span class="sr-only">操作</span></th></tr></thead>
+          <thead><tr><th class="check-cell"><input id="select-all" type="checkbox" aria-label="全选当前列表中的文件" title="全选当前列表中的文件"></th><th>名称</th><th class="size-col">大小</th><th class="date-col">修改时间</th><th class="action-col"><span class="sr-only">操作</span></th></tr></thead>
           <tbody id="file-rows"></tbody>
         </table>
       </div>
