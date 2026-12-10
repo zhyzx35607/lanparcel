@@ -41,6 +41,7 @@
       isDir: Boolean(item.isDir ?? item.is_dir ?? item.directory),
       size: Number(item.size ?? item.Size ?? 0),
       modTime: item.modTime || item.mod_time || item.modified || item.ModTime || '',
+      expiresAt: item.expiresAt || item.expires_at || '',
     };
   }
 
@@ -57,6 +58,28 @@
     if (!value) return '—';
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(date);
+  }
+
+  function formatRemaining(value) {
+    const remaining = new Date(value).getTime() - Date.now();
+    if (!Number.isFinite(remaining) || remaining <= 0) return '已到期';
+    const minutes = Math.ceil(remaining / 60000);
+    if (minutes < 60) return `剩余 ${minutes} 分钟`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `剩余 ${hours} 小时`;
+    const days = Math.floor(hours / 24);
+    const extraHours = hours % 24;
+    return `剩余 ${days} 天${extraHours ? ` ${extraHours} 小时` : ''}`;
+  }
+
+  function expirationText(value) {
+    return `到期 ${formatDate(value)} · ${formatRemaining(value)}`;
+  }
+
+  function refreshExpirationLabels() {
+    document.querySelectorAll('[data-expires-at]').forEach((element) => {
+      element.textContent = expirationText(element.dataset.expiresAt);
+    });
   }
 
   function renderTextNotes(notes) {
@@ -126,7 +149,7 @@
   }
 
   async function loadTextNotes() {
-    const error = $('#text-transfer-error');
+    const error = $('#text-note-status');
     error.hidden = true;
     try {
       const data = await requestJSON(apiURL('/api/text-transfer'));
@@ -401,7 +424,17 @@
       name.textContent = item.name;
       if (item.isDir) name.addEventListener('click', () => navigate(item.path));
       else name.addEventListener('click', () => { location.href = downloadURL(item.path); });
-      nameWrap.append(icon, name);
+      const nameInfo = document.createElement('div');
+      nameInfo.className = 'file-name-info';
+      nameInfo.append(name);
+      if (!item.isDir && item.expiresAt) {
+        const expires = document.createElement('small');
+        expires.className = 'file-expiration';
+        expires.dataset.expiresAt = item.expiresAt;
+        expires.textContent = expirationText(item.expiresAt);
+        nameInfo.append(expires);
+      }
+      nameWrap.append(icon, nameInfo);
       nameCell.append(nameWrap);
       const sizeCell = document.createElement('td');
       sizeCell.className = 'size-col';
@@ -470,6 +503,13 @@
       const status = document.createElement('span');
       status.className = 'upload-status';
       status.textContent = job.state === 'uploading' ? `上传中 ${job.progress}%` : job.state === 'success' ? '已完成' : `上传失败：${job.error}`;
+      if (job.state === 'success' && job.expiresAt) {
+        const expires = document.createElement('small');
+        expires.className = 'upload-expiration';
+        expires.dataset.expiresAt = job.expiresAt;
+        expires.textContent = expirationText(job.expiresAt);
+        status.append(expires);
+      }
       if (job.state === 'failed') {
         const retry = document.createElement('button');
         retry.className = 'retry-button';
@@ -497,7 +537,9 @@
     updateUploadView();
     const xhr = new XMLHttpRequest();
     job.xhr = xhr;
-    xhr.open('POST', apiURL('/api/upload', { path: job.path }));
+    const params = { path: job.path };
+    if (job.expiresIn !== 'never') params.expiresIn = job.expiresIn;
+    xhr.open('POST', apiURL('/api/upload', params));
     xhr.withCredentials = true;
     xhr.upload.addEventListener('progress', (event) => {
       if (event.lengthComputable) {
@@ -507,6 +549,10 @@
     });
     xhr.addEventListener('load', () => {
       if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const response = JSON.parse(xhr.responseText);
+          job.expiresAt = response.expiresAt || response.expires_at || response.files?.[0]?.expiresAt || response.files?.[0]?.expires_at || '';
+        } catch (_) {}
         job.state = 'success';
         job.progress = 100;
         updateUploadView();
@@ -529,7 +575,7 @@
   function enqueueFiles(fileList) {
     for (const file of fileList) {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const job = { id, file, path: currentPath, state: 'queued', progress: 0, error: '' };
+      const job = { id, file, path: currentPath, expiresIn: $('#file-expiry').value, state: 'queued', progress: 0, error: '' };
       uploadJobs.set(id, job);
       uploadFile(job);
     }
@@ -645,6 +691,13 @@
           ? '已跳过（目标已有同名文件）'
           : `失败：${result.error || '上传未完成'}`;
       row.append(path, status);
+      if (result.expiresAt && result.status === 'uploaded') {
+        const expires = document.createElement('small');
+        expires.className = 'folder-result-expiration';
+        expires.dataset.expiresAt = result.expiresAt;
+        expires.textContent = expirationText(result.expiresAt);
+        row.append(expires);
+      }
       results.append(row);
     }
   }
@@ -676,7 +729,10 @@
     }
 
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', apiURL('/api/folder-upload', { path: folderDestination, conflict }));
+    const params = { path: folderDestination, conflict };
+    const expiresIn = $('#file-expiry').value;
+    if (expiresIn !== 'never') params.expiresIn = expiresIn;
+    xhr.open('POST', apiURL('/api/folder-upload', params));
     xhr.withCredentials = true;
     xhr.upload.addEventListener('progress', (event) => {
       if (!event.lengthComputable) return;
@@ -717,6 +773,7 @@
           name: result.name || '',
           status: ['uploaded', 'skipped', 'error'].includes(result.status) ? result.status : 'error',
           error: result.error || (result.status ? '' : '服务器未返回此文件的处理结果'),
+          expiresAt: result.expiresAt || result.expires_at || response.expiresAt || response.expires_at || '',
         };
       });
       folderUploading = false;
@@ -770,13 +827,13 @@
 
   $('#file-input').addEventListener('change', (event) => enqueueFiles(event.target.files));
   $('#refresh').addEventListener('click', () => { loadFiles(); loadTextNotes(); });
-  $('#refresh-text-notes').addEventListener('click', loadTextNotes);
+  $('#text-note-refresh').addEventListener('click', loadTextNotes);
   $('#text-note-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const submit = $('#send-text-note');
-    const error = $('#text-transfer-error');
-    const text = $('#text-note-input').value;
-    const deviceName = $('#text-device-name').value.trim();
+    const error = $('#text-note-status');
+    const text = $('#text-body').value;
+    const deviceName = $('#text-device').value.trim();
     if (!text.trim() || !deviceName) return;
     submit.disabled = true;
     error.hidden = true;
@@ -786,7 +843,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, deviceName }),
       });
-      $('#text-note-input').value = '';
+      $('#text-body').value = '';
       try { localStorage.setItem('lanparcel-device-name', deviceName); } catch (_) {}
       await loadTextNotes();
     } catch (failure) {
@@ -813,7 +870,7 @@
     if (!remove) return;
     const card = remove.closest('.text-note-card');
     remove.disabled = true;
-    $('#text-transfer-error').hidden = true;
+    $('#text-note-status').hidden = true;
     try {
       const response = await fetch(apiURL(`/api/text-transfer/${encodeURIComponent(card.dataset.noteId)}`), {
         method: 'DELETE',
@@ -822,8 +879,8 @@
       if (!response.ok) throw new Error(await readError(response));
       await loadTextNotes();
     } catch (failure) {
-      $('#text-transfer-error').textContent = `删除便签失败：${failure.message}`;
-      $('#text-transfer-error').hidden = false;
+      $('#text-note-status').textContent = `删除便签失败：${failure.message}`;
+      $('#text-note-status').hidden = false;
       remove.disabled = false;
     }
   });
@@ -944,10 +1001,15 @@
     if (!document.hidden) loadRequests();
   }, 10000);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) loadRequests();
+    if (!document.hidden) {
+      loadRequests();
+      refreshExpirationLabels();
+    }
   });
-  try { $('#text-device-name').value = localStorage.getItem('lanparcel-device-name') || ''; } catch (_) {}
-  $('#text-device-name').addEventListener('change', (event) => {
+  refreshExpirationLabels();
+  window.setInterval(refreshExpirationLabels, 60000);
+  try { $('#text-device').value = localStorage.getItem('lanparcel-device-name') || ''; } catch (_) {}
+  $('#text-device').addEventListener('change', (event) => {
     try { localStorage.setItem('lanparcel-device-name', event.target.value.trim()); } catch (_) {}
   });
   loadFiles();

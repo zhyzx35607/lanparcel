@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zhyzx35607/lanparcel/file_expiration"
 	"github.com/zhyzx35607/lanparcel/text_transfer"
 )
 
@@ -33,6 +34,7 @@ type server struct {
 	token        string
 	files        http.Handler
 	texts        *text_transfer.Store
+	expiration   *file_expiration.Store
 	textTransfer http.Handler
 	requestMu    sync.Mutex
 	requests     map[string]*uploadRequestState
@@ -63,7 +65,11 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("初始化文字收发: %w", err)
 	}
-	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), texts: texts, textTransfer: textTransfer}
+	expiration, err := file_expiration.Open(root)
+	if err != nil {
+		return nil, fmt.Errorf("初始化文件有效期: %w", err)
+	}
+	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), texts: texts, expiration: expiration, textTransfer: textTransfer}
 	if assets != nil {
 		s.files = http.FileServer(http.FS(assets))
 	}
@@ -616,6 +622,10 @@ func (s *server) requestUpload(w http.ResponseWriter, r *http.Request, id string
 		http.Error(w, "没有收到文件", http.StatusBadRequest)
 		return
 	}
+	uploadedPaths := make([]string, len(uploaded))
+	for i := range uploaded {
+		uploadedPaths[i] = path.Join(rel, uploaded[i].Name)
+	}
 	request.mu.Lock()
 	expired = !request.expiresAt.After(time.Now())
 	closed = request.closed
@@ -628,6 +638,12 @@ func (s *server) requestUpload(w http.ResponseWriter, r *http.Request, id string
 		} else {
 			http.Error(w, "上传请求已关闭", http.StatusGone)
 		}
+		return
+	}
+	if err := s.expiration.Clear(uploadedPaths); err != nil {
+		request.mu.Unlock()
+		cleanup()
+		http.Error(w, "清除文件有效期失败", http.StatusInternalServerError)
 		return
 	}
 	request.files = append(request.files, uploaded...)
@@ -734,7 +750,15 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 		if rel != "" {
 			entryPath = path.Join(rel, item.Name())
 		}
-		entries = append(entries, entry{Name: item.Name(), Path: entryPath, IsDir: fi.IsDir(), Size: fi.Size(), ModTime: fi.ModTime().Format(time.RFC3339)})
+		listed := entry{Name: item.Name(), Path: entryPath, IsDir: fi.IsDir(), Size: fi.Size(), ModTime: fi.ModTime().Format(time.RFC3339)}
+		if !fi.IsDir() {
+			if expiresAt, ok := s.expiration.Get(entryPath); ok {
+				listed.ExpiresAt = &expiresAt
+				remaining := remainingSeconds(expiresAt, time.Now())
+				listed.RemainingSeconds = &remaining
+			}
+		}
+		entries = append(entries, listed)
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].IsDir != entries[j].IsDir {
@@ -746,11 +770,13 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 }
 
 type entry struct {
-	Name    string `json:"name"`
-	Path    string `json:"path"`
-	IsDir   bool   `json:"isDir"`
-	Size    int64  `json:"size"`
-	ModTime string `json:"modTime"`
+	Name             string     `json:"name"`
+	Path             string     `json:"path"`
+	IsDir            bool       `json:"isDir"`
+	Size             int64      `json:"size"`
+	ModTime          string     `json:"modTime"`
+	ExpiresAt        *time.Time `json:"expiresAt,omitempty"`
+	RemainingSeconds *int64     `json:"remainingSeconds,omitempty"`
 }
 
 type listResponse struct {
@@ -759,6 +785,12 @@ type listResponse struct {
 }
 
 func (s *server) upload(w http.ResponseWriter, r *http.Request) {
+	expirationDuration, hasExpiration, err := requestedExpiration(r)
+	if err != nil {
+		http.Error(w, "有效期格式无效，请使用 1h、24h 等写法", http.StatusBadRequest)
+		return
+	}
+	queryHasExpiration := r.URL.Query().Has("expiresIn")
 	rel, err := cleanRel(r.URL.Query().Get("path"))
 	if err != nil {
 		http.Error(w, "目录路径无效", http.StatusBadRequest)
@@ -780,6 +812,14 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var uploaded []uploadedFile
+	var uploadedPaths []string
+	var createdFiles []string
+	completed := false
+	defer func() {
+		if !completed {
+			removeFiles(createdFiles)
+		}
+	}()
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -788,6 +828,29 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			http.Error(w, "读取上传内容失败", http.StatusBadRequest)
 			return
+		}
+		if part.FormName() == "expiresIn" {
+			if queryHasExpiration {
+				_ = part.Close()
+				continue
+			}
+			value, readErr := io.ReadAll(io.LimitReader(part, 65))
+			closeErr := part.Close()
+			if readErr != nil || closeErr != nil || len(value) > 64 || hasExpiration {
+				removeFiles(createdFiles)
+				http.Error(w, "有效期格式无效，请使用 1h、24h 等写法", http.StatusBadRequest)
+				return
+			}
+			hasExpiration = true
+			if len(value) > 0 {
+				expirationDuration, err = time.ParseDuration(string(value))
+				if err != nil || expirationDuration <= 0 {
+					removeFiles(createdFiles)
+					http.Error(w, "有效期格式无效，请使用 1h、24h 等写法", http.StatusBadRequest)
+					return
+				}
+			}
+			continue
 		}
 		if part.FormName() != "files" {
 			_ = part.Close()
@@ -805,24 +868,54 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "无法创建上传文件", http.StatusInternalServerError)
 			return
 		}
+		createdFiles = append(createdFiles, finalName)
 		written, copyErr := io.Copy(filePath, part)
 		closeErr := filePath.Close()
 		partErr := part.Close()
 		if copyErr != nil || closeErr != nil || partErr != nil {
 			_ = os.Remove(finalName)
+			createdFiles = createdFiles[:len(createdFiles)-1]
 			http.Error(w, "写入上传文件失败", http.StatusInternalServerError)
 			return
 		}
+		relative := filepath.ToSlash(filepath.Join(filepath.FromSlash(rel), filepath.Base(finalName)))
+		uploadedPaths = append(uploadedPaths, relative)
 		uploaded = append(uploaded, uploadedFile{Name: filepath.Base(finalName), Size: written})
 	}
 	if len(uploaded) == 0 {
 		http.Error(w, "没有收到文件", http.StatusBadRequest)
 		return
 	}
+	if hasExpiration && expirationDuration > 0 {
+		expiresAt := time.Now().Add(expirationDuration)
+		if err := s.expiration.Set(uploadedPaths, expiresAt); err != nil {
+			removeFiles(createdFiles)
+			http.Error(w, "保存文件有效期失败", http.StatusInternalServerError)
+			return
+		}
+		remaining := remainingSeconds(expiresAt, time.Now())
+		for i := range uploaded {
+			uploaded[i].ExpiresAt = &expiresAt
+			uploaded[i].RemainingSeconds = &remaining
+		}
+		completed = true
+		writeJSON(w, http.StatusCreated, uploadResponse{Files: uploaded, ExpiresAt: &expiresAt, RemainingSeconds: &remaining})
+		return
+	}
+	if err := s.expiration.Clear(uploadedPaths); err != nil {
+		http.Error(w, "清除文件有效期失败", http.StatusInternalServerError)
+		return
+	}
+	completed = true
 	writeJSON(w, http.StatusCreated, uploadResponse{Files: uploaded})
 }
 
 func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
+	expirationDuration, hasExpiration, err := requestedExpiration(r)
+	if err != nil {
+		http.Error(w, "有效期格式无效，请使用 1h、24h 等写法", http.StatusBadRequest)
+		return
+	}
 	destination, err := cleanRel(r.URL.Query().Get("path"))
 	if err != nil {
 		http.Error(w, "目录路径无效", http.StatusBadRequest)
@@ -850,6 +943,13 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var results []folderUploadFile
+	var createdFiles []string
+	completed := false
+	defer func() {
+		if !completed {
+			removeFiles(createdFiles)
+		}
+	}()
 	var relativePath string
 	hasPath := false
 	for {
@@ -885,6 +985,9 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 			result := s.saveFolderFile(destination, relativePath, conflict, part)
 			_ = part.Close()
 			results = append(results, result)
+			if result.Status == "uploaded" {
+				createdFiles = append(createdFiles, result.diskPath)
+			}
 			hasPath = false
 			relativePath = ""
 		default:
@@ -899,7 +1002,61 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "没有收到文件", http.StatusBadRequest)
 		return
 	}
-	writeJSON(w, http.StatusOK, folderUploadResponse{Files: results})
+	response := folderUploadResponse{Files: results}
+	if hasExpiration && expirationDuration > 0 {
+		var savedPaths []string
+		for i := range results {
+			if results[i].Status == "uploaded" && results[i].expirationPath != "" {
+				savedPaths = append(savedPaths, results[i].expirationPath)
+			}
+		}
+		if len(savedPaths) > 0 {
+			expiresAt := time.Now().Add(expirationDuration)
+			if err := s.expiration.Set(savedPaths, expiresAt); err != nil {
+				removeFiles(createdFiles)
+				for i := range results {
+					if results[i].Status == "uploaded" {
+						results[i].Status = "error"
+						results[i].Error = "保存文件有效期失败"
+						results[i].Size = 0
+						results[i].Name = ""
+					}
+				}
+			} else {
+				remaining := remainingSeconds(expiresAt, time.Now())
+				response.ExpiresAt = &expiresAt
+				response.RemainingSeconds = &remaining
+				for i := range results {
+					if results[i].Status == "uploaded" {
+						results[i].ExpiresAt = &expiresAt
+						results[i].RemainingSeconds = &remaining
+					}
+				}
+			}
+		}
+	} else {
+		var savedPaths []string
+		for i := range results {
+			if results[i].Status == "uploaded" && results[i].expirationPath != "" {
+				savedPaths = append(savedPaths, results[i].expirationPath)
+			}
+		}
+		if len(savedPaths) > 0 {
+			if err := s.expiration.Clear(savedPaths); err != nil {
+				removeFiles(createdFiles)
+				for i := range results {
+					if results[i].Status == "uploaded" {
+						results[i].Status = "error"
+						results[i].Error = "清除文件有效期失败"
+						results[i].Size = 0
+						results[i].Name = ""
+					}
+				}
+			}
+		}
+	}
+	completed = true
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *server) saveFolderFile(destination, relativePath, conflict string, part *multipart.Part) folderUploadFile {
@@ -954,6 +1111,8 @@ func (s *server) saveFolderFile(destination, relativePath, conflict string, part
 	}
 	result.Status = "uploaded"
 	result.Size = written
+	result.expirationPath = path.Join(destination, path.Dir(cleanPath), actualName)
+	result.diskPath = fullName
 	if actualName != name {
 		result.Name = actualName
 	}
@@ -996,24 +1155,52 @@ func createFolderFile(dir, name, conflict string) (*os.File, string, string, boo
 }
 
 type folderUploadFile struct {
-	RelativePath string `json:"relativePath"`
-	Size         int64  `json:"size"`
-	Status       string `json:"status"`
-	Name         string `json:"name,omitempty"`
-	Error        string `json:"error,omitempty"`
+	RelativePath     string     `json:"relativePath"`
+	Size             int64      `json:"size"`
+	Status           string     `json:"status"`
+	Name             string     `json:"name,omitempty"`
+	Error            string     `json:"error,omitempty"`
+	ExpiresAt        *time.Time `json:"expiresAt,omitempty"`
+	RemainingSeconds *int64     `json:"remainingSeconds,omitempty"`
+	expirationPath   string
+	diskPath         string
 }
 
 type folderUploadResponse struct {
-	Files []folderUploadFile `json:"files"`
+	Files            []folderUploadFile `json:"files"`
+	ExpiresAt        *time.Time         `json:"expiresAt,omitempty"`
+	RemainingSeconds *int64             `json:"remainingSeconds,omitempty"`
 }
 
 type uploadedFile struct {
-	Name string `json:"name"`
-	Size int64  `json:"size"`
+	Name             string     `json:"name"`
+	Size             int64      `json:"size"`
+	ExpiresAt        *time.Time `json:"expiresAt,omitempty"`
+	RemainingSeconds *int64     `json:"remainingSeconds,omitempty"`
 }
 
 type uploadResponse struct {
-	Files []uploadedFile `json:"files"`
+	Files            []uploadedFile `json:"files"`
+	ExpiresAt        *time.Time     `json:"expiresAt,omitempty"`
+	RemainingSeconds *int64         `json:"remainingSeconds,omitempty"`
+}
+
+func requestedExpiration(r *http.Request) (time.Duration, bool, error) {
+	values, present := r.URL.Query()["expiresIn"]
+	if !present {
+		return 0, false, nil
+	}
+	if len(values) != 1 || len(values[0]) > 64 {
+		return 0, false, errors.New("invalid expiration")
+	}
+	if values[0] == "" {
+		return 0, false, nil
+	}
+	duration, err := time.ParseDuration(values[0])
+	if err != nil || duration <= 0 {
+		return 0, false, errors.New("invalid expiration")
+	}
+	return duration, true, nil
 }
 
 func validFilename(name string) bool {
@@ -1050,6 +1237,10 @@ func (s *server) download(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "无法访问该文件", http.StatusBadRequest)
 		return
 	}
+	if expiresAt, ok := s.expiration.Get(rel); ok && !expiresAt.After(time.Now()) {
+		shareExpired(w)
+		return
+	}
 	f, err := os.Open(full)
 	if err != nil {
 		http.Error(w, "文件不存在", http.StatusNotFound)
@@ -1063,6 +1254,27 @@ func (s *server) download(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name()}))
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+}
+
+func remainingSeconds(expiresAt, now time.Time) int64 {
+	remaining := int64(expiresAt.Sub(now).Seconds())
+	if remaining < 0 {
+		return 0
+	}
+	return remaining
+}
+
+func shareExpired(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusGone)
+	_, _ = io.WriteString(w, `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>分享已到期</title><main><h1>文件已到期</h1><p>此分享链接已失效，无法下载文件。</p></main></html>`)
+}
+
+func removeFiles(paths []string) {
+	for _, filename := range paths {
+		_ = os.Remove(filename)
+	}
 }
 
 func (s *server) zipFiles(w http.ResponseWriter, r *http.Request) {
@@ -1130,6 +1342,12 @@ func (s *server) zipFiles(w http.ResponseWriter, r *http.Request) {
 	if len(files) == 0 {
 		http.Error(w, "所选内容为空", http.StatusBadRequest)
 		return
+	}
+	for _, item := range files {
+		if expiresAt, ok := s.expiration.Get(item.zipPath); ok && !expiresAt.After(time.Now()) {
+			shareExpired(w)
+			return
+		}
 	}
 	opened := make([]*os.File, 0, len(files))
 	for i := range files {

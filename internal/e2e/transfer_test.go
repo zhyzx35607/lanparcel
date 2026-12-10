@@ -90,6 +90,7 @@ func TestTransferE2E(t *testing.T) {
 		t.Fatalf("等待服务地址失败：%v\n程序输出：%s", err, output.String())
 	}
 	client := &http.Client{Timeout: 15 * time.Second}
+	verifyExpirationUploadPage(t, client, base)
 	withoutToken := *base
 	withoutToken.RawQuery = ""
 	if response, requestErr := client.Get(apiURL(&withoutToken, "/api/list", nil)); requestErr != nil {
@@ -185,6 +186,7 @@ func TestTransferE2E(t *testing.T) {
 		}
 		wantTexts[input.text] = true
 	}
+	verifyFileExpiration(t, deviceA, deviceABase)
 	rootEntries = listDirectory(t, deviceA, deviceABase, "")
 	if hasEntry(rootEntries, ".lanparcel", true) {
 		t.Fatalf("根目录意外显示了便签私有目录：%+v", rootEntries)
@@ -227,6 +229,7 @@ func TestTransferE2E(t *testing.T) {
 	}
 	restartedClient, restartedBase := newTextSession(t, restartedBase)
 	assertTextNotes(t, restartedClient, restartedBase, wantTexts)
+	assertExpiredDownload(t, restartedClient, restartedBase, "限时分享.txt")
 }
 
 type textNote struct {
@@ -242,11 +245,13 @@ type folderUploadInput struct {
 }
 
 type folderUploadResult struct {
-	RelativePath string `json:"relativePath"`
-	Size         int64  `json:"size"`
-	Status       string `json:"status"`
-	Name         string `json:"name"`
-	Error        string `json:"error"`
+	RelativePath     string     `json:"relativePath"`
+	Size             int64      `json:"size"`
+	Status           string     `json:"status"`
+	Name             string     `json:"name"`
+	Error            string     `json:"error"`
+	ExpiresAt        *time.Time `json:"expiresAt"`
+	RemainingSeconds int64      `json:"remainingSeconds"`
 }
 
 func verifyFolderUpload(t *testing.T, client *http.Client, base *url.URL, share string) {
@@ -258,7 +263,7 @@ func verifyFolderUpload(t *testing.T, client *http.Client, base *url.URL, share 
 		{path: "资料/子目录文件.txt", content: []byte("重名文件的新内容")},
 	}
 
-	first := postFolderUpload(t, client, base, "rename", files)
+	first := postFolderUpload(t, client, base, "rename", files, "")
 	firstNames := map[string]string{"资料/子目录文件.txt": "子目录文件 (1).txt"}
 	assertFolderUploadResults(t, first, files, "uploaded", firstNames)
 	assertFolderUploadFiles(t, client, base, share, files, firstNames)
@@ -266,14 +271,14 @@ func verifyFolderUpload(t *testing.T, client *http.Client, base *url.URL, share 
 		t.Fatalf("另存时覆盖了原有文件：%q", got)
 	}
 
-	skipped := postFolderUpload(t, client, base, "skip", files)
+	skipped := postFolderUpload(t, client, base, "skip", files, "")
 	assertFolderUploadResults(t, skipped, files, "skipped", nil)
 	assertFolderUploadFiles(t, client, base, share, files, firstNames)
 	if got := readShareFile(t, share, "资料/子目录文件.txt"); string(got) != "目录内容" {
 		t.Fatalf("跳过重名文件时改动了原有文件：%q", got)
 	}
 
-	renamed := postFolderUpload(t, client, base, "rename", files)
+	renamed := postFolderUpload(t, client, base, "rename", files, "")
 	secondNames := map[string]string{
 		"项目资料/第一层/第二层/第三层/介绍.txt": "介绍 (1).txt",
 		"相册/旅行/北京/第一天/照片.jpg":     "照片 (1).jpg",
@@ -285,7 +290,7 @@ func verifyFolderUpload(t *testing.T, client *http.Client, base *url.URL, share 
 	assertFolderUploadFiles(t, client, base, share, files, secondNames)
 }
 
-func postFolderUpload(t *testing.T, client *http.Client, base *url.URL, conflict string, files []folderUploadInput) []folderUploadResult {
+func postFolderUpload(t *testing.T, client *http.Client, base *url.URL, conflict string, files []folderUploadInput, expiresIn string) []folderUploadResult {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
@@ -304,7 +309,11 @@ func postFolderUpload(t *testing.T, client *http.Client, base *url.URL, conflict
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	u := apiURL(base, "/api/folder-upload", url.Values{"conflict": []string{conflict}})
+	query := url.Values{"conflict": []string{conflict}}
+	if expiresIn != "" {
+		query.Set("expiresIn", expiresIn)
+	}
+	u := apiURL(base, "/api/folder-upload", query)
 	request, err := http.NewRequest(http.MethodPost, u, &body)
 	if err != nil {
 		t.Fatal(err)
@@ -479,9 +488,11 @@ func deleteTextNote(t *testing.T, client *http.Client, base *url.URL, id string)
 }
 
 type entry struct {
-	Name  string `json:"name"`
-	Path  string `json:"path"`
-	IsDir bool   `json:"isDir"`
+	Name             string     `json:"name"`
+	Path             string     `json:"path"`
+	IsDir            bool       `json:"isDir"`
+	ExpiresAt        *time.Time `json:"expiresAt"`
+	RemainingSeconds int64      `json:"remainingSeconds"`
 }
 
 type listResponse struct {
@@ -514,6 +525,133 @@ func hasEntry(entries []entry, name string, directory bool) bool {
 		}
 	}
 	return false
+}
+
+func verifyFileExpiration(t *testing.T, client *http.Client, base *url.URL) {
+	t.Helper()
+	const name = "限时分享.txt"
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("files", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("到期后应停止下载")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	u := apiURL(base, "/api/upload", url.Values{"expiresIn": []string{"2s"}})
+	request, err := http.NewRequest(http.MethodPost, u, &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("上传限时文件失败：%v", err)
+	}
+	if response.StatusCode != http.StatusCreated {
+		result, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		t.Fatalf("上传限时文件返回 %s：%s", response.Status, result)
+	}
+	var uploaded struct {
+		Files []struct {
+			Name             string     `json:"name"`
+			ExpiresAt        *time.Time `json:"expiresAt"`
+			RemainingSeconds int64      `json:"remainingSeconds"`
+		} `json:"files"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&uploaded); err != nil {
+		response.Body.Close()
+		t.Fatalf("解析限时上传结果失败：%v", err)
+	}
+	response.Body.Close()
+	if len(uploaded.Files) != 1 || uploaded.Files[0].Name != name || uploaded.Files[0].ExpiresAt == nil || uploaded.Files[0].RemainingSeconds <= 0 {
+		t.Fatalf("限时上传结果缺少到期时间或剩余时长：%+v", uploaded.Files)
+	}
+	expiresAt := *uploaded.Files[0].ExpiresAt
+	entries := listDirectory(t, client, base, "")
+	var listed *entry
+	for i := range entries {
+		if entries[i].Name == name {
+			listed = &entries[i]
+			break
+		}
+	}
+	if listed == nil || listed.ExpiresAt == nil || !listed.ExpiresAt.Equal(expiresAt) || listed.RemainingSeconds <= 0 {
+		t.Fatalf("文件列表没有展示有效期和剩余时间：%+v", entries)
+	}
+	verifyFolderExpiration(t, client, base)
+	if got := downloadFile(t, client, base, name); string(got) != "到期后应停止下载" {
+		t.Fatalf("到期前的限时文件下载内容错误：%q", got)
+	}
+	if wait := time.Until(expiresAt.Add(25 * time.Millisecond)); wait > 0 {
+		time.Sleep(wait)
+	}
+	assertExpiredDownload(t, client, base, name)
+}
+
+func verifyExpirationUploadPage(t *testing.T, client *http.Client, base *url.URL) {
+	t.Helper()
+	response, err := client.Get(base.String())
+	if err != nil {
+		t.Fatalf("打开真实分享首页失败：%v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("打开真实分享首页返回 %s", response.Status)
+	}
+	page, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("读取真实分享首页失败：%v", err)
+	}
+	if !strings.Contains(string(page), `id="file-expiry"`) || !strings.Contains(string(page), "分享有效期") {
+		t.Fatalf("真实分享首页没有显示有效期选择：%s", page)
+	}
+}
+
+func verifyFolderExpiration(t *testing.T, client *http.Client, base *url.URL) {
+	t.Helper()
+	const relativePath = "资料/限时目录上传.txt"
+	const content = "文件夹上传也应支持有效期"
+	results := postFolderUpload(t, client, base, "rename", []folderUploadInput{{path: relativePath, content: []byte(content)}}, "2s")
+	if len(results) != 1 || results[0].RelativePath != relativePath || results[0].Status != "uploaded" || results[0].ExpiresAt == nil || results[0].RemainingSeconds <= 0 {
+		t.Fatalf("文件夹上传结果缺少到期时间或剩余时长：%+v", results)
+	}
+	if got := downloadFile(t, client, base, relativePath); string(got) != content {
+		t.Fatalf("到期前的限时目录文件下载内容错误：%q", got)
+	}
+	entries := listDirectory(t, client, base, "资料")
+	for _, item := range entries {
+		if item.Name == filepath.Base(relativePath) {
+			if item.ExpiresAt == nil || !item.ExpiresAt.Equal(*results[0].ExpiresAt) || item.RemainingSeconds <= 0 {
+				t.Fatalf("文件夹上传文件列表没有展示有效期：%+v", item)
+			}
+			return
+		}
+	}
+	t.Fatalf("文件列表没有找到限时文件夹上传结果：%+v", entries)
+}
+
+func assertExpiredDownload(t *testing.T, client *http.Client, base *url.URL, name string) {
+	t.Helper()
+	expiredURL := apiURL(base, "/api/download", url.Values{"path": []string{name}})
+	expiredResponse, err := client.Get(expiredURL)
+	if err != nil {
+		t.Fatalf("访问已到期分享链接失败：%v", err)
+	}
+	defer expiredResponse.Body.Close()
+	message, err := io.ReadAll(expiredResponse.Body)
+	if err != nil {
+		t.Fatalf("读取到期提示失败：%v", err)
+	}
+	contentType := expiredResponse.Header.Get("Content-Type")
+	if expiredResponse.StatusCode != http.StatusGone || !strings.Contains(contentType, "text/html; charset=utf-8") || !strings.Contains(string(message), `<html lang="zh-CN">`) || !strings.Contains(string(message), "文件已到期") {
+		t.Fatalf("到期分享链接应返回简体中文 HTML 到期页面和 410，得到 %s（%s）：%s", expiredResponse.Status, contentType, message)
+	}
 }
 
 func uploadFiles(t *testing.T, client *http.Client, base *url.URL, directory string, files map[string][]byte) {
