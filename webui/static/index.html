@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/text-transfer.css">
   <link rel="stylesheet" href="/file-expiration.css">
+  <link rel="stylesheet" href="/share.css">
 </head>
 <body>
   <main class="shell">
@@ -85,6 +86,12 @@
       <div id="upload-list" class="upload-list"></div>
     </section>
 
+    <section id="share-results" class="share-results" aria-live="polite" hidden>
+      <div class="section-heading"><h2>分享链接与二维码</h2></div>
+      <div id="share-result-list" class="share-result-list"></div>
+    </section>
+    <div id="share-error" class="notice notice-error" role="alert" hidden></div>
+
     <section id="text-transfer" class="text-transfer-panel" aria-labelledby="text-transfer-title">
       <div class="text-transfer-heading">
         <div><p class="eyebrow">电脑与手机之间，快速传文字</p><h2 id="text-transfer-title">文字便签</h2></div>
@@ -142,7 +149,7 @@
 
       <div id="selection-bar" class="selection-bar" hidden>
         <span><strong id="selected-count">0</strong> 项已选择</span>
-        <div class="selection-actions"><span id="zip-hint" class="zip-hint" hidden>请选择至少两个文件</span><button id="clear-selection" class="text-button" type="button">取消选择</button><button id="download-zip" class="button button-dark" type="button">打包下载</button></div>
+        <div class="selection-actions"><span id="zip-hint" class="zip-hint" hidden>请选择至少两个文件</span><button id="clear-selection" class="text-button" type="button">取消选择</button><button id="create-share" class="button button-secondary" type="button">创建分享链接</button><button id="download-zip" class="button button-dark" type="button">打包下载</button></div>
       </div>
 
       <div id="load-error" class="notice notice-error" role="alert" hidden></div>

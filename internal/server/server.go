@@ -19,11 +19,13 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/zhyzx35607/lanparcel/file_expiration"
+	"github.com/zhyzx35607/lanparcel/qr_share"
 	"github.com/zhyzx35607/lanparcel/text_transfer"
 )
 
@@ -35,6 +37,7 @@ type server struct {
 	files        http.Handler
 	texts        *text_transfer.Store
 	expiration   *file_expiration.Store
+	shares       *qr_share.Store
 	textTransfer http.Handler
 	requestMu    sync.Mutex
 	requests     map[string]*uploadRequestState
@@ -69,7 +72,11 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("初始化文件有效期: %w", err)
 	}
-	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), texts: texts, expiration: expiration, textTransfer: textTransfer}
+	shares, err := qr_share.Open(root)
+	if err != nil {
+		return nil, fmt.Errorf("初始化二维码分享: %w", err)
+	}
+	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), texts: texts, expiration: expiration, shares: shares, textTransfer: textTransfer}
 	if assets != nil {
 		s.files = http.FileServer(http.FS(assets))
 	}
@@ -77,6 +84,22 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/s/") {
+		s.publicShortLink(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/public-share/") {
+		s.publicShareAPI(w, r)
+		return
+	}
+	if r.URL.Path == "/share.js" || r.URL.Path == "/share.css" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			methodNotAllowed(w)
+			return
+		}
+		s.serveStatic(w, r, r.URL.Path)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/request/") {
 		id := strings.TrimPrefix(r.URL.Path, "/api/request/")
 		if !validRequestID(id) {
@@ -208,6 +231,12 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/api/share-links":
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w)
+			return
+		}
+		s.createShareLink(w, r)
 	case "/api/requests":
 		switch r.Method {
 		case http.MethodGet:
@@ -295,6 +324,425 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		}
 		http.NotFound(w, r)
 	}
+}
+
+type publicShareFile struct {
+	Name        string `json:"name"`
+	Size        int64  `json:"size"`
+	DownloadURL string `json:"downloadURL"`
+}
+
+type publicShareResponse struct {
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	URL       string            `json:"url"`
+	QRURL     string            `json:"qrURL"`
+	ZipURL    string            `json:"zipURL"`
+	ExpiresAt *time.Time        `json:"expiresAt,omitempty"`
+	ItemCount int               `json:"itemCount"`
+	Files     []publicShareFile `json:"files"`
+}
+
+func (s *server) publicShortLink(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		methodNotAllowed(w)
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, "/s/")
+	if strings.HasSuffix(rest, "/qr.png") {
+		id := strings.TrimSuffix(rest, "/qr.png")
+		if !validRequestID(id) {
+			http.NotFound(w, r)
+			return
+		}
+		s.publicShareQR(w, r, id)
+		return
+	}
+	if strings.HasSuffix(rest, "/zip") {
+		id := strings.TrimSuffix(rest, "/zip")
+		if !validRequestID(id) {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w)
+			return
+		}
+		s.publicShareZIP(w, r, id)
+		return
+	}
+	if strings.Contains(rest, "/") || !validRequestID(rest) {
+		http.NotFound(w, r)
+		return
+	}
+	share, ok := s.shares.Get(rest)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.shareAvailable(share, time.Now()) {
+		shareExpired(w)
+		return
+	}
+	if s.files == nil {
+		http.Error(w, "网页资源不可用", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	s.serveStatic(w, r, "/share.html")
+}
+
+func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w)
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, "/api/public-share/")
+	parts := strings.Split(rest, "/")
+	if len(parts) == 1 && validRequestID(parts[0]) {
+		share, ok := s.shares.Get(parts[0])
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if !s.shareAvailable(share, time.Now()) {
+			shareExpired(w)
+			return
+		}
+		writeJSON(w, http.StatusOK, s.shareResponse(r, share))
+		return
+	}
+	if len(parts) == 3 && parts[1] == "download" && validRequestID(parts[0]) {
+		index, err := strconv.Atoi(parts[2])
+		if err != nil || index < 0 {
+			http.NotFound(w, r)
+			return
+		}
+		s.publicShareDownload(w, r, parts[0], index)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "zip" && validRequestID(parts[0]) {
+		s.publicShareZIP(w, r, parts[0])
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func (s *server) publicShareQR(w http.ResponseWriter, r *http.Request, id string) {
+	share, ok := s.shares.Get(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.shareAvailable(share, time.Now()) {
+		shareExpired(w)
+		return
+	}
+	content := s.shareURL(r, id)
+	image, err := qr_share.PNG(content)
+	if err != nil {
+		http.Error(w, "生成二维码失败", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Content-Disposition", `attachment; filename="lanparcel-qr.png"`)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(image)
+}
+
+func (s *server) publicShareDownload(w http.ResponseWriter, r *http.Request, id string, index int) {
+	share, ok := s.shares.Get(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.shareAvailable(share, time.Now()) {
+		shareExpired(w)
+		return
+	}
+	if index >= len(share.Files) {
+		http.NotFound(w, r)
+		return
+	}
+	file, err := s.openShareFile(share.Files[index])
+	if err != nil {
+		if errors.Is(err, errShareExpired) {
+			shareExpired(w)
+		} else {
+			http.NotFound(w, r)
+		}
+		return
+	}
+	defer file.Close()
+	info, _ := file.Stat()
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name()}))
+	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+}
+
+func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id string) {
+	share, ok := s.shares.Get(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.shareAvailable(share, time.Now()) {
+		shareExpired(w)
+		return
+	}
+	files := make([]*os.File, 0, len(share.Files))
+	infos := make([]os.FileInfo, 0, len(share.Files))
+	cleanup := func() {
+		for _, file := range files {
+			_ = file.Close()
+		}
+	}
+	for _, member := range share.Files {
+		file, err := s.openShareFile(member)
+		if err != nil {
+			cleanup()
+			if errors.Is(err, errShareExpired) {
+				shareExpired(w)
+			} else {
+				http.NotFound(w, r)
+			}
+			return
+		}
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			_ = file.Close()
+			cleanup()
+			http.NotFound(w, r)
+			return
+		}
+		files = append(files, file)
+		infos = append(infos, info)
+	}
+	defer cleanup()
+	if !s.shareAvailable(share, time.Now()) {
+		shareExpired(w)
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="lanparcel.zip"`)
+	archive := zip.NewWriter(w)
+	for i, member := range share.Files {
+		name, err := cleanRel(member.Name)
+		if err != nil || name == "" || name != member.Name {
+			_ = archive.Close()
+			return
+		}
+		header, err := zip.FileInfoHeader(infos[i])
+		if err == nil {
+			header.Name = name
+			header.Method = zip.Deflate
+			var dst io.Writer
+			dst, err = archive.CreateHeader(header)
+			if err == nil {
+				_, err = io.Copy(dst, files[i])
+			}
+		}
+		if err != nil {
+			_ = archive.Close()
+			return
+		}
+	}
+	_ = archive.Close()
+}
+
+var errShareExpired = errors.New("分享已到期")
+
+func (s *server) openShareFile(member qr_share.File) (*os.File, error) {
+	rel, err := cleanRel(member.Path)
+	if err != nil || rel == "" || rel != member.Path {
+		return nil, errors.New("分享文件路径无效")
+	}
+	if expiresAt, ok := s.expiration.Get(rel); ok && !expiresAt.After(time.Now()) {
+		return nil, errShareExpired
+	}
+	full, err := s.safePath(rel)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.Open(full)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, errors.New("分享内容不是普通文件")
+	}
+	if expiresAt, ok := s.expiration.Get(rel); ok && !expiresAt.After(time.Now()) {
+		_ = file.Close()
+		return nil, errShareExpired
+	}
+	return file, nil
+}
+
+func (s *server) shareAvailable(share qr_share.Share, now time.Time) bool {
+	if share.ExpiresAt != nil && !share.ExpiresAt.After(now) {
+		return false
+	}
+	for _, member := range share.Files {
+		if expiresAt, ok := s.expiration.Get(member.Path); ok && !expiresAt.After(now) {
+			return false
+		}
+	}
+	return len(share.Files) > 0
+}
+
+func (s *server) shareResponse(r *http.Request, share qr_share.Share) publicShareResponse {
+	response := publicShareResponse{
+		ID: share.ID, Name: share.Name, URL: s.shareURL(r, share.ID), QRURL: s.shareQRURL(r, share.ID),
+		ZipURL:    s.absoluteURL(r, "/s/"+share.ID+"/zip"),
+		ExpiresAt: share.ExpiresAt, ItemCount: len(share.Files), Files: make([]publicShareFile, 0, len(share.Files)),
+	}
+	for i, file := range share.Files {
+		response.Files = append(response.Files, publicShareFile{
+			Name: file.Name, Size: file.Size,
+			DownloadURL: "/api/public-share/" + share.ID + "/download/" + strconv.Itoa(i),
+		})
+	}
+	return response
+}
+
+func (s *server) shareURL(r *http.Request, id string) string {
+	return s.absoluteURL(r, "/s/"+id)
+}
+
+func (s *server) shareQRURL(r *http.Request, id string) string {
+	return s.absoluteURL(r, "/s/"+id+"/qr.png")
+}
+
+func (s *server) absoluteURL(r *http.Request, route string) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	} else if forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); forwarded == "http" || forwarded == "https" {
+		scheme = forwarded
+	}
+	host := r.Host
+	if host == "" {
+		host = r.URL.Host
+	}
+	return (&url.URL{Scheme: scheme, Host: host, Path: route}).String()
+}
+
+type shareLinksInput struct {
+	Paths []string `json:"paths"`
+}
+
+func (s *server) createShareLink(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	var input shareLinksInput
+	if err := decoder.Decode(&input); err != nil {
+		http.Error(w, "分享内容格式无效", http.StatusBadRequest)
+		return
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		http.Error(w, "分享内容格式无效", http.StatusBadRequest)
+		return
+	}
+	response, err := s.createShareResponse(r, input.Paths)
+	if err != nil {
+		if errors.Is(err, errShareExpired) {
+			shareExpired(w)
+		} else {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, response)
+}
+
+func (s *server) createShareResponse(r *http.Request, paths []string) (publicShareResponse, error) {
+	files, name, expiresAt, err := s.resolveSharePaths(paths)
+	if err != nil {
+		return publicShareResponse{}, err
+	}
+	share, err := s.shares.Create(name, files, expiresAt)
+	if err != nil {
+		return publicShareResponse{}, fmt.Errorf("保存分享链接失败: %w", err)
+	}
+	return s.shareResponse(r, share), nil
+}
+
+func (s *server) resolveSharePaths(paths []string) ([]qr_share.File, string, *time.Time, error) {
+	if len(paths) == 0 {
+		return nil, "", nil, errors.New("请选择要分享的文件或文件夹")
+	}
+	var files []qr_share.File
+	seen := make(map[string]bool)
+	for _, raw := range paths {
+		rel, err := cleanRel(raw)
+		if err != nil || rel == "" {
+			return nil, "", nil, errors.New("文件路径无效")
+		}
+		full, err := s.safePath(rel)
+		if err != nil {
+			return nil, "", nil, errors.New("无法访问所选内容")
+		}
+		info, err := os.Stat(full)
+		if err != nil {
+			return nil, "", nil, errors.New("所选内容不存在")
+		}
+		if info.IsDir() {
+			var collected []zipInput
+			if err := s.collectDir(full, rel, &collected); err != nil {
+				return nil, "", nil, errors.New("读取所选文件夹失败")
+			}
+			for _, item := range collected {
+				if seen[item.zipPath] {
+					continue
+				}
+				seen[item.zipPath] = true
+				files = append(files, qr_share.File{Path: item.zipPath, Name: item.zipPath, Size: item.info.Size()})
+			}
+		} else if info.Mode().IsRegular() {
+			if seen[rel] {
+				continue
+			}
+			seen[rel] = true
+			name := path.Base(rel)
+			if len(paths) > 1 {
+				name = rel
+			}
+			files = append(files, qr_share.File{Path: rel, Name: name, Size: info.Size()})
+		} else {
+			return nil, "", nil, errors.New("只支持分享普通文件或文件夹")
+		}
+	}
+	if len(files) == 0 {
+		return nil, "", nil, errors.New("所选文件夹为空")
+	}
+	var expiresAt *time.Time
+	for _, file := range files {
+		if value, ok := s.expiration.Get(file.Path); ok {
+			if !value.After(time.Now()) {
+				return nil, "", nil, errShareExpired
+			}
+			if expiresAt == nil || value.Before(*expiresAt) {
+				copy := value
+				expiresAt = &copy
+			}
+		}
+	}
+	name := "全部文件"
+	if len(paths) == 1 {
+		clean, _ := cleanRel(paths[0])
+		if clean != "" {
+			name = path.Base(clean)
+		} else {
+			name = "分享文件夹"
+		}
+	} else {
+		name = fmt.Sprintf("%d 个文件", len(files))
+	}
+	return files, name, expiresAt, nil
 }
 
 type textNoteInput struct {
@@ -898,16 +1346,38 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 			uploaded[i].ExpiresAt = &expiresAt
 			uploaded[i].RemainingSeconds = &remaining
 		}
+		share, err := s.createShareResponse(r, uploadedPaths)
+		if err != nil {
+			_ = s.expiration.Clear(uploadedPaths)
+			http.Error(w, "生成分享链接失败", http.StatusInternalServerError)
+			return
+		}
+		for i := range uploaded {
+			setUploadedShare(&uploaded[i], share)
+		}
 		completed = true
-		writeJSON(w, http.StatusCreated, uploadResponse{Files: uploaded, ExpiresAt: &expiresAt, RemainingSeconds: &remaining})
+		writeJSON(w, http.StatusCreated, uploadResponse{
+			Files: uploaded, ExpiresAt: &expiresAt, RemainingSeconds: &remaining,
+			ShareID: share.ID, ShareURL: share.URL, QRURL: share.QRURL, ZipURL: share.ZipURL,
+		})
 		return
 	}
 	if err := s.expiration.Clear(uploadedPaths); err != nil {
 		http.Error(w, "清除文件有效期失败", http.StatusInternalServerError)
 		return
 	}
+	share, err := s.createShareResponse(r, uploadedPaths)
+	if err != nil {
+		http.Error(w, "生成分享链接失败", http.StatusInternalServerError)
+		return
+	}
+	for i := range uploaded {
+		setUploadedShare(&uploaded[i], share)
+	}
 	completed = true
-	writeJSON(w, http.StatusCreated, uploadResponse{Files: uploaded})
+	writeJSON(w, http.StatusCreated, uploadResponse{
+		Files: uploaded, ShareID: share.ID, ShareURL: share.URL, QRURL: share.QRURL, ZipURL: share.ZipURL,
+	})
 }
 
 func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
@@ -1055,6 +1525,26 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	var sharePaths []string
+	for i := range results {
+		if results[i].Status == "uploaded" && results[i].expirationPath != "" {
+			sharePaths = append(sharePaths, results[i].expirationPath)
+		}
+	}
+	if len(sharePaths) > 0 {
+		share, err := s.createShareResponse(r, sharePaths)
+		if err != nil {
+			_ = s.expiration.Clear(sharePaths)
+			http.Error(w, "生成分享链接失败", http.StatusInternalServerError)
+			return
+		}
+		response.ShareID, response.ShareURL, response.QRURL, response.ZipURL = share.ID, share.URL, share.QRURL, share.ZipURL
+		for i := range results {
+			if results[i].Status == "uploaded" {
+				setFolderFileShare(&results[i], share)
+			}
+		}
+	}
 	completed = true
 	writeJSON(w, http.StatusOK, response)
 }
@@ -1162,6 +1652,10 @@ type folderUploadFile struct {
 	Error            string     `json:"error,omitempty"`
 	ExpiresAt        *time.Time `json:"expiresAt,omitempty"`
 	RemainingSeconds *int64     `json:"remainingSeconds,omitempty"`
+	ShareID          string     `json:"shareId,omitempty"`
+	ShareURL         string     `json:"shareURL,omitempty"`
+	QRURL            string     `json:"qrURL,omitempty"`
+	ZipURL           string     `json:"zipURL,omitempty"`
 	expirationPath   string
 	diskPath         string
 }
@@ -1170,6 +1664,10 @@ type folderUploadResponse struct {
 	Files            []folderUploadFile `json:"files"`
 	ExpiresAt        *time.Time         `json:"expiresAt,omitempty"`
 	RemainingSeconds *int64             `json:"remainingSeconds,omitempty"`
+	ShareID          string             `json:"shareId,omitempty"`
+	ShareURL         string             `json:"shareURL,omitempty"`
+	QRURL            string             `json:"qrURL,omitempty"`
+	ZipURL           string             `json:"zipURL,omitempty"`
 }
 
 type uploadedFile struct {
@@ -1177,12 +1675,28 @@ type uploadedFile struct {
 	Size             int64      `json:"size"`
 	ExpiresAt        *time.Time `json:"expiresAt,omitempty"`
 	RemainingSeconds *int64     `json:"remainingSeconds,omitempty"`
+	ShareID          string     `json:"shareId"`
+	ShareURL         string     `json:"shareURL"`
+	QRURL            string     `json:"qrURL"`
+	ZipURL           string     `json:"zipURL"`
 }
 
 type uploadResponse struct {
 	Files            []uploadedFile `json:"files"`
 	ExpiresAt        *time.Time     `json:"expiresAt,omitempty"`
 	RemainingSeconds *int64         `json:"remainingSeconds,omitempty"`
+	ShareID          string         `json:"shareId"`
+	ShareURL         string         `json:"shareURL"`
+	QRURL            string         `json:"qrURL"`
+	ZipURL           string         `json:"zipURL"`
+}
+
+func setUploadedShare(file *uploadedFile, share publicShareResponse) {
+	file.ShareID, file.ShareURL, file.QRURL, file.ZipURL = share.ID, share.URL, share.QRURL, share.ZipURL
+}
+
+func setFolderFileShare(file *folderUploadFile, share publicShareResponse) {
+	file.ShareID, file.ShareURL, file.QRURL, file.ZipURL = share.ID, share.URL, share.QRURL, share.ZipURL
 }
 
 func requestedExpiration(r *http.Request) (time.Duration, bool, error) {

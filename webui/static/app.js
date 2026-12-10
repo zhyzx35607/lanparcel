@@ -7,6 +7,7 @@
   let requestsLoading = false;
   const selected = new Set();
   const uploadJobs = new Map();
+  const shareResults = new Map();
   let folderFiles = [];
   let folderDestination = '';
   let folderResults = [];
@@ -74,6 +75,127 @@
 
   function expirationText(value) {
     return `到期 ${formatDate(value)} · ${formatRemaining(value)}`;
+  }
+
+  function normalizeShare(share = {}, fallbackName = '分享文件') {
+    const id = share.id || share.shareId || share.share_id || '';
+    const url = share.url || share.shareURL || share.shareUrl || share.share_url || (id ? `/s/${encodeURIComponent(id)}` : '');
+    const qrURL = share.qrURL || share.qrUrl || share.qr_url || (id ? `/s/${encodeURIComponent(id)}/qr.png` : '');
+    return {
+      id,
+      name: share.name || fallbackName,
+      url: url ? new URL(url, location.origin).href : '',
+      qrURL: qrURL ? new URL(qrURL, location.origin).href : '',
+      expiresAt: share.expiresAt || share.expires_at || '',
+      itemCount: Number(share.itemCount ?? share.item_count ?? share.files?.length ?? 1),
+    };
+  }
+
+  function renderShareResults() {
+    const section = $('#share-results');
+    const list = $('#share-result-list');
+    list.replaceChildren();
+    for (const [key, share] of shareResults) {
+      if (!share?.url) continue;
+      const card = document.createElement('article');
+      card.className = 'share-result-card';
+      card.dataset.shareKey = key;
+
+      const details = document.createElement('div');
+      details.className = 'share-result-details';
+      const title = document.createElement('strong');
+      title.className = 'share-result-title';
+      title.textContent = share.name;
+      const mobileHint = document.createElement('span');
+      mobileHint.className = 'share-mobile-hint';
+      mobileHint.textContent = '用手机扫码即可打开分享页面';
+      const expiry = document.createElement('small');
+      expiry.className = 'share-expiration';
+      expiry.textContent = share.expiresAt ? expirationText(share.expiresAt) : '不限期';
+      details.append(title, mobileHint, expiry);
+
+      const linkRow = document.createElement('div');
+      linkRow.className = 'share-link-row';
+      const input = document.createElement('input');
+      input.className = 'share-link-input';
+      input.type = 'url';
+      input.readOnly = true;
+      input.value = share.url;
+      input.setAttribute('aria-label', '分享短链接');
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'button button-primary share-copy';
+      copy.dataset.url = share.url;
+      copy.textContent = '复制短链接';
+      linkRow.append(input, copy);
+
+      const qrActions = document.createElement('div');
+      qrActions.className = 'share-qr-actions';
+      const qrLink = document.createElement('a');
+      qrLink.className = 'share-qr-link';
+      qrLink.href = share.qrURL || '#';
+      qrLink.download = 'lanparcel-二维码.png';
+      qrLink.hidden = !share.qrURL;
+      const qr = document.createElement('img');
+      qr.className = 'share-qr-image';
+      qr.src = share.qrURL;
+      qr.alt = '分享链接二维码';
+      qrLink.append(qr);
+      const qrDownload = document.createElement('a');
+      qrDownload.className = 'text-button share-qr-download';
+      qrDownload.href = share.qrURL || '#';
+      qrDownload.download = 'lanparcel-二维码.png';
+      qrDownload.textContent = '下载二维码图片';
+      qrDownload.hidden = !share.qrURL;
+      const open = document.createElement('a');
+      open.className = 'text-button share-open-link';
+      open.href = share.url;
+      open.target = '_blank';
+      open.rel = 'noreferrer';
+      open.textContent = '打开分享页面';
+      qrActions.append(qrLink, qrDownload, open);
+
+      card.append(details, linkRow, qrActions);
+      list.append(card);
+    }
+    section.hidden = list.childElementCount === 0;
+    refreshExpirationLabels();
+  }
+
+  function addShareResult(key, data, fallbackName) {
+    const share = normalizeShare(data, fallbackName);
+    shareResults.set(key, share);
+    renderShareResults();
+    return share;
+  }
+
+  async function createShare(paths, fallbackName, key = `manual-${Date.now()}-${Math.random().toString(36).slice(2)}`) {
+    const response = await requestJSON(apiURL('/api/share-links'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths }),
+    });
+    const share = addShareResult(key, response, fallbackName);
+    if (!share.url) throw new Error('服务器未返回分享短链接');
+    $('#share-error').hidden = true;
+    return share;
+  }
+
+  async function copyShareLink(button) {
+    const card = button.closest('.share-result-card');
+    const input = card.querySelector('.share-link-input');
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('当前浏览器不支持直接复制');
+      await navigator.clipboard.writeText(input.value);
+      button.textContent = '已复制';
+    } catch (_) {
+      input.focus();
+      input.select();
+      button.textContent = '链接已选中';
+      const hint = card.querySelector('.share-expiration');
+      hint.textContent = '链接已选中，请使用设备的复制操作。';
+    }
+    window.setTimeout(() => { button.textContent = '复制短链接'; }, 1800);
   }
 
   function refreshExpirationLabels() {
@@ -382,6 +504,7 @@
     $('#selected-count').textContent = count;
     $('#download-zip').disabled = count < 2;
     $('#download-zip').title = count < 2 ? '请选择至少两个文件' : '';
+    $('#create-share').disabled = count === 0;
     $('#zip-hint').hidden = count >= 2;
     for (const checkbox of document.querySelectorAll('[data-path]')) {
       checkbox.checked = selected.has(checkbox.dataset.path);
@@ -444,14 +567,25 @@
       dateCell.textContent = formatDate(item.modTime);
       const actionCell = document.createElement('td');
       actionCell.className = 'action-col';
+      const actions = document.createElement('div');
+      actions.className = 'file-actions';
+      const shareButton = document.createElement('button');
+      shareButton.type = 'button';
+      shareButton.className = 'row-share';
+      shareButton.dataset.path = item.path;
+      shareButton.dataset.name = item.name;
+      shareButton.textContent = '分享';
+      shareButton.setAttribute('aria-label', `创建 ${item.name} 的分享链接`);
+      actions.append(shareButton);
       if (!item.isDir) {
         const link = document.createElement('a');
         link.className = 'row-download';
         link.href = downloadURL(item.path);
         link.textContent = '下载 ↓';
         link.setAttribute('aria-label', `下载 ${item.name}`);
-        actionCell.append(link);
+        actions.append(link);
       }
+      actionCell.append(actions);
       row.append(checkCell, nameCell, sizeCell, dateCell, actionCell);
       body.append(row);
     });
@@ -502,7 +636,7 @@
       name.textContent = job.file.name;
       const status = document.createElement('span');
       status.className = 'upload-status';
-      status.textContent = job.state === 'uploading' ? `上传中 ${job.progress}%` : job.state === 'success' ? '已完成' : `上传失败：${job.error}`;
+      status.textContent = job.state === 'uploading' ? `上传中 ${job.progress}%` : job.state === 'success' ? (job.shareError ? `已完成 · 分享链接生成失败：${job.shareError}` : job.shareStatus === 'creating' ? '已完成 · 正在生成分享链接…' : '已完成') : `上传失败：${job.error}`;
       if (job.state === 'success' && job.expiresAt) {
         const expires = document.createElement('small');
         expires.className = 'upload-expiration';
@@ -549,13 +683,22 @@
     });
     xhr.addEventListener('load', () => {
       if (xhr.status >= 200 && xhr.status < 300) {
+        let response = {};
         try {
-          const response = JSON.parse(xhr.responseText);
+          response = JSON.parse(xhr.responseText);
           job.expiresAt = response.expiresAt || response.expires_at || response.files?.[0]?.expiresAt || response.files?.[0]?.expires_at || '';
         } catch (_) {}
         job.state = 'success';
         job.progress = 100;
+        job.shareStatus = 'creating';
         updateUploadView();
+        publishUploadShare(job, response).then(() => {
+          job.shareStatus = 'ready';
+          updateUploadView();
+        }).catch((error) => {
+          job.shareError = error.message;
+          updateUploadView();
+        });
         loadFiles();
       } else {
         let message = xhr.responseText || `HTTP ${xhr.status}`;
@@ -570,6 +713,18 @@
     const form = new FormData();
     form.append('files', job.file, job.file.name);
     xhr.send(form);
+  }
+
+  async function publishUploadShare(job, response) {
+    const uploaded = response.files?.[0] || {};
+    const direct = normalizeShare({ ...response, ...uploaded }, uploaded.name || job.file.name);
+    if (direct.url) {
+      addShareResult(`upload-${job.id}`, { ...response, ...uploaded }, uploaded.name || job.file.name);
+      return direct;
+    }
+    const name = uploaded.name || job.file.name;
+    const path = cleanPath([job.path, name].filter(Boolean).join('/'));
+    return createShare([path], name, `upload-${job.id}`);
   }
 
   function enqueueFiles(fileList) {
@@ -779,7 +934,27 @@
       folderUploading = false;
       folderProgress = 100;
       updateFolderSelection();
-      if (folderResults.some((result) => result.status === 'uploaded')) loadFiles();
+      const uploadedResults = folderResults.filter((result) => result.status === 'uploaded');
+      if (uploadedResults.length) {
+        loadFiles();
+        const share = normalizeShare(response, folderFiles[0]?.webkitRelativePath?.split('/')[0] || '文件夹分享');
+        const publish = share.url
+          ? Promise.resolve(addShareResult(`folder-${Date.now()}`, response, share.name))
+          : createShare(uploadedResults.map((result) => {
+            const relative = result.relativePath || '';
+            const pieces = relative.split('/');
+            if (result.name) pieces[pieces.length - 1] = result.name;
+            return cleanPath([folderDestination, pieces.filter(Boolean).join('/')].filter(Boolean).join('/'));
+          }), folderFiles[0]?.webkitRelativePath?.split('/')[0] || '文件夹分享');
+        publish.then(() => {
+          $('#folder-error').hidden = true;
+          $('#share-error').hidden = true;
+          $('#share-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }).catch((error) => {
+          $('#folder-error').textContent = `文件夹已上传，但分享链接生成失败：${error.message}`;
+          $('#folder-error').hidden = false;
+        });
+      }
     });
     xhr.addEventListener('error', () => folderUploadFailure('网络连接中断'));
     xhr.addEventListener('abort', () => folderUploadFailure('传输已取消'));
@@ -901,6 +1076,46 @@
     updateUploadView();
   });
   $('#clear-selection').addEventListener('click', () => { selected.clear(); updateSelection(); });
+  $('#share-result-list').addEventListener('click', async (event) => {
+    const button = event.target.closest('.share-copy');
+    if (button) await copyShareLink(button);
+  });
+  $('#create-share').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    if (!selected.size) return;
+    const paths = [...selected];
+    button.disabled = true;
+    button.textContent = '正在生成…';
+    $('#share-error').hidden = true;
+    try {
+      await createShare(paths, paths.length === 1 ? paths[0].split('/').pop() : `${paths.length} 个文件`);
+      $('#share-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (error) {
+      $('#share-error').textContent = `创建分享链接失败：${error.message}`;
+      $('#share-error').hidden = false;
+    } finally {
+      button.disabled = false;
+      button.textContent = '创建分享链接';
+    }
+  });
+  $('#file-rows').addEventListener('click', async (event) => {
+    const button = event.target.closest('.row-share');
+    if (!button) return;
+    button.disabled = true;
+    const original = button.textContent;
+    button.textContent = '生成中…';
+    $('#share-error').hidden = true;
+    try {
+      await createShare([button.dataset.path], button.dataset.name);
+      $('#share-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (error) {
+      $('#share-error').textContent = `创建分享链接失败：${error.message}`;
+      $('#share-error').hidden = false;
+    } finally {
+      button.disabled = false;
+      button.textContent = original;
+    }
+  });
   $('#download-zip').addEventListener('click', () => {
     if (!selected.size) return;
     const button = $('#download-zip');

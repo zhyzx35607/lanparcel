@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f7f5">
+  <title>文件分享 · Lanparcel</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/share.css">
+</head>
+<body>
+  <main class="shell share-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Lanparcel 首页">
+        <span class="brand-mark" aria-hidden="true">↗</span>
+        <span><strong>lanparcel</strong><small>局域网文件与文字传输</small></span>
+      </a>
+      <div class="connection"><span class="live-dot"></span>文件分享</div>
+    </header>
+
+    <section class="share-page-intro">
+      <p class="eyebrow">分享文件</p>
+      <h1 id="share-title">正在读取分享…</h1>
+      <p id="share-summary" class="share-page-summary"></p>
+    </section>
+
+    <div id="share-page-error" class="notice notice-error" role="alert" hidden></div>
+
+    <section id="public-share" class="public-share-card" hidden>
+      <div class="public-share-main">
+        <div class="public-share-info">
+          <p class="share-mobile-hint">用手机扫码即可打开此分享页面</p>
+          <p id="share-expiry" class="share-page-expiration"></p>
+          <div class="public-share-link-row">
+            <input id="public-share-url" type="url" readonly aria-label="分享短链接">
+            <button id="copy-public-share" class="button button-primary" type="button">复制链接</button>
+          </div>
+        </div>
+        <div class="public-share-qr-wrap">
+          <a id="public-share-qr-link" href="#" download="lanparcel-二维码.png" aria-label="下载分享二维码图片">
+            <img id="public-share-qr" alt="分享链接二维码">
+          </a>
+          <a id="download-qr" class="text-button" href="#" download="lanparcel-二维码.png">下载二维码图片</a>
+        </div>
+      </div>
+
+      <div class="public-share-files-heading">
+        <h2>分享内容</h2>
+        <a id="download-all" class="button button-secondary" href="#" hidden>打包下载全部文件</a>
+      </div>
+      <div id="public-share-files" class="public-share-files"></div>
+    </section>
+
+    <footer class="footer">由 <a href="https://github.com/zhyzx35607/lanparcel" target="_blank" rel="noreferrer">lanparcel</a> 提供 · 文件仅在分享有效期内可用</footer>
+  </main>
+  <script src="/share.js" defer></script>
+</body>
+</html>
