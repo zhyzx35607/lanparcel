@@ -18,6 +18,21 @@
 .share-page-summary{margin:8px 0 0;color:var(--muted);font-size:12px}
 .public-share-card{padding:20px;background:var(--surface);border:1px solid rgba(32,64,46,.07);border-radius:14px;box-shadow:var(--shadow)}
 .public-share-main{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:center;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.print-card-panel{display:grid;gap:12px;margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}
+.print-card-toolbar{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.print-card-toolbar h2{margin:0;font-size:14px}
+.print-card-toolbar p{margin:5px 0 0;color:var(--muted);font-size:10px}
+.print-card-actions{display:flex;gap:8px;flex-shrink:0}
+.print-card-preview{display:grid;grid-template-columns:minmax(0,1fr) 154px;gap:18px;align-items:center;min-height:190px;padding:20px 22px;background:#fff;border:1px solid #dce8df;border-radius:12px;box-shadow:0 6px 18px rgba(32,64,46,.06)}
+.print-card-copy{min-width:0}
+.print-card-kicker{margin:0 0 8px;color:#39815d;font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.print-card-copy h3{margin:0;color:#20392a;font-size:22px;overflow-wrap:anywhere}
+.print-card-address-label{margin:18px 0 4px;color:#748279;font-size:10px}
+.print-card-address{margin:0;color:#293b30;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere;word-break:break-all}
+.print-card-tip{margin:14px 0 0;color:#748279;font-size:10px;line-height:1.5}
+.print-card-qr-box{width:154px;height:154px;padding:8px;border:1px solid #dce8df;border-radius:10px;background:#fff}
+.print-card-qr-box img{display:block;width:100%;height:100%;object-fit:contain}
+.print-card-status{min-height:1em;margin:0;color:#39815d;font-size:10px}
 .public-share-info{display:grid;gap:10px;min-width:0}
 .public-share-info .share-mobile-hint{font-size:12px}
 .share-page-expiration,.share-page-countdown{margin:0}
@@ -61,4 +76,22 @@
   .public-share-link-row{flex-direction:column}
   .public-share-link-row .button{width:100%}
   .public-share-files-heading .button{font-size:10px;padding:8px}
+  .print-card-toolbar{display:grid}
+  .print-card-actions{width:100%}
+  .print-card-actions .button{flex:1}
+  .print-card-preview{grid-template-columns:minmax(0,1fr) 104px;gap:10px;padding:15px}
+  .print-card-qr-box{width:104px;height:104px;padding:5px}
+  .print-card-copy h3{font-size:18px}
+  .print-card-address{font-size:10px}
+}
+
+@media print {
+  @page{size:A5 landscape;margin:10mm}
+  body{background:#fff!important}
+  body *{visibility:hidden!important}
+  #print-card-preview,#print-card-preview *{visibility:visible!important}
+  #print-card-preview{position:absolute;inset:0;width:auto;min-height:0;margin:0;padding:22mm;background:#fff;border:2px solid #dce8df;border-radius:0;box-shadow:none;grid-template-columns:minmax(0,1fr) 55mm;gap:15mm}
+  #print-card-preview .print-card-qr-box{width:55mm;height:55mm;padding:3mm}
+  #print-card-preview .print-card-copy h3{font-size:24pt}
+  #print-card-preview .print-card-address{font-size:11pt}
 }

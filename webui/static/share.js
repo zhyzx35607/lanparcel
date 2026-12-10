@@ -47,6 +47,108 @@
     link.setAttribute('tabindex', '-1');
   }
 
+  function setPrintCard(title, address, qrURL) {
+    $('#print-card-title').textContent = title || '文件分享';
+    $('#print-card-address').textContent = address || '';
+    const qr = $('#print-card-qr');
+    qr.src = qrURL || '';
+    qr.alt = `${title || '文件分享'}二维码`;
+    $('#print-card-panel').hidden = !qrURL || !address;
+    $('#print-card-status').textContent = '';
+  }
+
+  function wrapCanvasText(context, text, maxWidth) {
+    const lines = [];
+    let line = '';
+    for (const character of String(text || '')) {
+      const next = line + character;
+      if (line && context.measureText(next).width > maxWidth) {
+        lines.push(line);
+        line = character;
+      } else {
+        line = next;
+      }
+    }
+    if (line || !lines.length) lines.push(line);
+    return lines;
+  }
+
+  function drawCanvasText(context, text, x, y, maxWidth, lineHeight, maxLines) {
+    const lines = wrapCanvasText(context, text, maxWidth);
+    const visible = lines.slice(0, maxLines);
+    if (lines.length > maxLines && visible.length) {
+      let last = visible[visible.length - 1];
+      while (last && context.measureText(`${last}…`).width > maxWidth) last = last.slice(0, -1);
+      visible[visible.length - 1] = `${last}…`;
+    }
+    visible.forEach((line, index) => context.fillText(line, x, y + index * lineHeight));
+  }
+
+  function downloadPrintCard() {
+    const image = $('#print-card-qr');
+    const status = $('#print-card-status');
+    if (!image.complete || !image.naturalWidth) {
+      status.textContent = '二维码还在加载，请稍后再试。';
+      return;
+    }
+    const title = $('#print-card-title').textContent || '文件分享';
+    const address = $('#print-card-address').textContent || '';
+    const canvas = document.createElement('canvas');
+    canvas.width = 1400;
+    canvas.height = 820;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#f5f8f6';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = '#ffffff';
+    context.strokeStyle = '#dce8df';
+    context.lineWidth = 3;
+    context.beginPath();
+    if (typeof context.roundRect === 'function') {
+      context.roundRect(24, 24, canvas.width - 48, canvas.height - 48, 26);
+    } else {
+      context.rect(24, 24, canvas.width - 48, canvas.height - 48);
+    }
+    context.fill();
+    context.stroke();
+
+    const qrSize = 520;
+    context.drawImage(image, 90, 150, qrSize, qrSize);
+    context.fillStyle = '#39815d';
+    context.font = '600 28px sans-serif';
+    context.fillText('LANPARCEL 文件分享', 700, 150);
+    context.fillStyle = '#20392a';
+    context.font = '700 54px sans-serif';
+    drawCanvasText(context, title, 700, 240, 590, 70, 2);
+    context.fillStyle = '#748279';
+    context.font = '400 26px sans-serif';
+    context.fillText('接收地址', 700, 405);
+    context.fillStyle = '#293b30';
+    context.font = '400 30px sans-serif';
+    drawCanvasText(context, address, 700, 460, 590, 44, 4);
+    context.fillStyle = '#748279';
+    context.font = '400 23px sans-serif';
+    drawCanvasText(context, '使用手机扫码，或在局域网设备的浏览器中打开上方地址。', 700, 670, 590, 36, 2);
+
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        status.textContent = '生成 PNG 失败，请重试。';
+        return;
+      }
+      const link = document.createElement('a');
+      const href = URL.createObjectURL(blob);
+      link.href = href;
+      link.download = 'lanparcel-分享卡片.png';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+      status.textContent = '分享卡片已下载';
+      window.setTimeout(() => { status.textContent = ''; }, 2400);
+    }, 'image/png');
+  }
+
+  function printCard() {
+    window.print();
+  }
+
   function showExpiredState(expiry, closed = false) {
     window.clearInterval(expiryTimer);
     expiryTimer = 0;
@@ -70,6 +172,7 @@
         : '此分享已到期';
     $('#share-countdown').textContent = closed ? '分享状态：已结束' : '剩余有效时间：已到期';
     $('#download-all').hidden = true;
+    $('#print-card-panel').hidden = true;
     $('#public-share-text').textContent = '';
     $('#public-share-text').hidden = true;
     renderFiles([], closed ? '分享已结束，下载入口已关闭。' : '分享已到期，下载入口已关闭。');
@@ -227,6 +330,7 @@
     if (isTextShare) renderFiles([], null);
     else renderFiles(files);
     $('#public-share').hidden = false;
+    setPrintCard(share.name || (textShare ? '文字分享' : '文件分享'), shortURL, qrURL);
 
     const reachedExpiry = expiry && !Number.isNaN(expiry.getTime()) && expiry.getTime() <= Date.now();
     if (share.expired || share.closed) {
@@ -256,7 +360,10 @@
   }
 
   $('#copy-public-share').addEventListener('click', copyLink);
-  $('#copy-shared-text').addEventListener('click', copySharedText);
+  const copySharedTextButton = $('#copy-shared-text');
+  if (copySharedTextButton) copySharedTextButton.addEventListener('click', copySharedText);
+  $('#print-share-card').addEventListener('click', printCard);
+  $('#download-share-card').addEventListener('click', downloadPrintCard);
   loadShare().catch((error) => {
     $('#share-title').textContent = '无法打开此分享';
     $('#share-summary').textContent = '';

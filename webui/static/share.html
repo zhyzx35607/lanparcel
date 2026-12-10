@@ -45,6 +45,32 @@
         </div>
       </div>
 
+      <section id="print-card-panel" class="print-card-panel" hidden>
+        <div class="print-card-toolbar">
+          <div>
+            <h2>打印分享卡片</h2>
+            <p>把二维码和接收地址贴在设备或包裹上，方便局域网内取件。</p>
+          </div>
+          <div class="print-card-actions">
+            <button id="print-share-card" class="button button-secondary" type="button">打印卡片</button>
+            <button id="download-share-card" class="button button-primary" type="button">下载 PNG</button>
+          </div>
+        </div>
+        <article id="print-card-preview" class="print-card-preview" aria-label="打印分享卡片">
+          <div class="print-card-copy">
+            <p class="print-card-kicker">LANPARCEL 文件分享</p>
+            <h3 id="print-card-title">文件分享</h3>
+            <p class="print-card-address-label">接收地址</p>
+            <p id="print-card-address" class="print-card-address"></p>
+            <p class="print-card-tip">使用手机扫码，或在局域网设备的浏览器中打开上方地址。</p>
+          </div>
+          <div class="print-card-qr-box">
+            <img id="print-card-qr" alt="分享地址二维码">
+          </div>
+        </article>
+        <p id="print-card-status" class="print-card-status" role="status" aria-live="polite"></p>
+      </section>
+
       <div class="public-share-files-heading">
         <h2 id="public-share-content-heading">分享内容</h2>
         <a id="download-all" class="button button-secondary" href="#" hidden>打包下载全部文件</a>

@@ -411,10 +411,6 @@ func (s *server) publicShareAlias(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !s.shareAvailable(share, time.Now()) {
-		shareExpired(w)
-		return
-	}
 	if r.Method == http.MethodHead {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
@@ -480,10 +476,6 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 		share, ok := s.shares.Get(parts[0])
 		if !ok {
 			http.NotFound(w, r)
-			return
-		}
-		if !s.shareAvailable(share, time.Now()) {
-			shareExpired(w)
 			return
 		}
 		writeJSON(w, http.StatusOK, s.shareResponse(r, share))

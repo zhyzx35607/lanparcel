@@ -319,8 +319,15 @@ func TestTextShareCreateReadRecentAndExpiration(t *testing.T) {
 		t.Fatal(err)
 	}
 	response := call(handler, http.MethodGet, "/api/public-share/"+expired.ID, nil, "", false)
-	if response.Code != http.StatusGone {
-		t.Fatalf("到期文字分享 API 应返回 410：HTTP %d，%s", response.Code, response.Body.String())
+	if response.Code != http.StatusOK {
+		t.Fatalf("到期文字分享状态不可用：HTTP %d，%s", response.Code, response.Body.String())
+	}
+	var expiredShare publicShareResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &expiredShare); err != nil {
+		t.Fatalf("到期文字分享响应无效：%v；内容=%s", err, response.Body.String())
+	}
+	if !expiredShare.Expired || expiredShare.Name != "" || expiredShare.Content != "" || strings.Contains(response.Body.String(), "不应公开") {
+		t.Fatalf("到期文字分享仍暴露了内容：%s", response.Body.String())
 	}
 }
 
