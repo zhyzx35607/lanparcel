@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#f4f7f5">
   <title>Lanparcel · 局域网文件传输</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/text-transfer.css">
 </head>
 <body>
   <main class="shell">
@@ -42,6 +43,27 @@
     <section id="uploads" class="uploads" aria-live="polite" hidden>
       <div class="section-heading"><h2>传输任务</h2><button id="clear-uploads" class="text-button" type="button">清除已完成</button></div>
       <div id="upload-list" class="upload-list"></div>
+    </section>
+
+    <section id="text-transfer" class="text-transfer-panel" aria-labelledby="text-transfer-title">
+      <div class="text-transfer-heading">
+        <div><p class="eyebrow">电脑与手机之间，快速传文字</p><h2 id="text-transfer-title">文字便签</h2></div>
+        <button id="text-note-refresh" class="text-button" type="button">刷新便签</button>
+      </div>
+      <p class="text-transfer-intro">发送文字、代码片段或链接；另一台设备打开本页即可查看和复制。</p>
+      <form id="text-note-form" class="text-note-form">
+        <label class="text-device-field" for="text-device">来源设备名称
+          <input id="text-device" name="device" type="text" maxlength="80" autocomplete="off" placeholder="例如：办公室电脑">
+        </label>
+        <label class="text-body-field" for="text-body">要发送的内容
+          <textarea id="text-body" name="text" rows="4" maxlength="20000" placeholder="输入文字、代码片段或链接…" required></textarea>
+        </label>
+        <div class="text-note-form-footer"><span>仅发送你在此输入的内容，不会读取系统剪贴板。</span><button class="button button-primary" type="submit">发送便签</button></div>
+      </form>
+      <div id="text-note-status" class="text-note-status" role="status" aria-live="polite" hidden></div>
+      <div class="text-note-list-heading"><h3>最近便签</h3><span>最多显示最近内容</span></div>
+      <div id="text-note-empty" class="text-note-empty" hidden>还没有文字便签，发送一条试试。</div>
+      <div id="text-note-list" class="text-note-list" aria-live="polite"></div>
     </section>
 
     <section id="requests" class="requests-panel">
@@ -96,5 +118,6 @@
     <footer class="footer">由 <a href="https://github.com/zhyzx35607/lanparcel" target="_blank" rel="noreferrer">lanparcel</a> 提供 · 文件只在你的局域网中传输</footer>
   </main>
   <script src="/app.js" defer></script>
+  <script src="/text-transfer.js" defer></script>
 </body>
 </html>

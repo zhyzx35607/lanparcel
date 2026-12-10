@@ -50,14 +50,14 @@ func run(args []string) error {
 }
 
 func printUsage() {
-	fmt.Print(`lanparcel：通过局域网在电脑与手机之间传输文件
+	fmt.Print(`lanparcel：通过局域网在电脑与手机之间传输文件与文字
 
 用法：
   lanparcel serve --dir ./share [选项]
   lanparcel request <create|list|show|close> [选项]
 
 命令：
-  serve                 启动文件传输工作台
+  serve                 启动文件与文字传输工作台
   request               管理限时上传请求
 
 运行 "lanparcel serve --help" 或 "lanparcel request --help" 查看选项。

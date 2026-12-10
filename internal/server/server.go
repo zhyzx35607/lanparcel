@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zhyzx35607/lanparcel/text_transfer"
 )
 
 const tokenCookie = "lanparcel_token"
@@ -29,6 +31,7 @@ type server struct {
 	root      string
 	token     string
 	files     http.Handler
+	texts     *text_transfer.Store
 	requestMu sync.Mutex
 	requests  map[string]*uploadRequestState
 }
@@ -50,7 +53,11 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState)}
+	texts, err := text_transfer.Open(filepath.Join(root, ".lanparcel", "texts.json"))
+	if err != nil {
+		return nil, fmt.Errorf("初始化文字便签: %w", err)
+	}
+	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), texts: texts}
 	if assets != nil {
 		s.files = http.FileServer(http.FS(assets))
 	}
@@ -218,7 +225,30 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.zipFiles(w, r)
+	case "/api/text-notes":
+		s.textNotes(w, r)
 	default:
+		if strings.HasPrefix(r.URL.Path, "/api/text-notes/") {
+			id := strings.TrimPrefix(r.URL.Path, "/api/text-notes/")
+			if !validTextNoteID(id) {
+				http.NotFound(w, r)
+				return
+			}
+			if r.Method != http.MethodDelete {
+				methodNotAllowed(w)
+				return
+			}
+			if err := s.texts.Delete(id); err != nil {
+				if errors.Is(err, text_transfer.ErrNotFound) {
+					http.NotFound(w, r)
+					return
+				}
+				http.Error(w, "删除便签失败", http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/requests/") {
 			id := strings.TrimPrefix(r.URL.Path, "/api/requests/")
 			if !validRequestID(id) {
@@ -243,6 +273,55 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		}
 		http.NotFound(w, r)
 	}
+}
+
+type textNoteInput struct {
+	Text   string `json:"text"`
+	Device string `json:"device"`
+}
+
+func (s *server) textNotes(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{"notes": s.texts.List()})
+	case http.MethodPost:
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		var input textNoteInput
+		decoder := json.NewDecoder(r.Body)
+		if err := decoder.Decode(&input); err != nil {
+			http.Error(w, "便签内容格式无效", http.StatusBadRequest)
+			return
+		}
+		var extra any
+		if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+			http.Error(w, "便签内容格式无效", http.StatusBadRequest)
+			return
+		}
+		note, err := s.texts.Save(input.Text, input.Device)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, text_transfer.ErrTextTooLong) {
+				status = http.StatusRequestEntityTooLarge
+			}
+			http.Error(w, err.Error(), status)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"note": note})
+	default:
+		methodNotAllowed(w)
+	}
+}
+
+func validTextNoteID(id string) bool {
+	if len(id) != 24 {
+		return false
+	}
+	for _, c := range id {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 type uploadRequestState struct {
@@ -622,6 +701,9 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	entries := make([]entry, 0, len(items))
 	for _, item := range items {
+		if rel == "" && item.Name() == ".lanparcel" {
+			continue
+		}
 		if query != "" && !strings.Contains(strings.ToLower(item.Name()), query) {
 			continue
 		}
@@ -948,6 +1030,9 @@ func cleanRel(raw string) (string, error) {
 func (s *server) safePath(rel string) (string, error) {
 	full := s.root
 	if rel != "" {
+		if strings.Split(filepath.ToSlash(rel), "/")[0] == ".lanparcel" {
+			return "", errors.New("保留目录不可访问")
+		}
 		full = filepath.Join(s.root, filepath.FromSlash(rel))
 	}
 	inside, err := filepath.Rel(s.root, full)

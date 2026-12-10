@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"os/exec"
@@ -153,6 +154,176 @@ func TestTransferE2E(t *testing.T) {
 		if got, exists := zipContents[name]; !exists || got != want {
 			t.Fatalf("ZIP 条目 %q 内容错误：存在=%v，内容=%q", name, exists, got)
 		}
+	}
+
+	// Each device uses its own cookie jar, just as two independent browsers do.
+	deviceA, deviceABase := newTextSession(t, base)
+	deviceB, deviceBBase := newTextSession(t, base)
+	inputs := []struct {
+		client *http.Client
+		base   *url.URL
+		text   string
+		device string
+	}{
+		{deviceA, deviceABase, "电脑：这是一条中文便签。", "电脑"},
+		{deviceA, deviceABase, "func greet() {\n\tfmt.Println(\"你好，世界\")\n}", "电脑"},
+		{deviceA, deviceABase, "https://example.com/电脑与手机?text=hello", "电脑"},
+		{deviceB, deviceBBase, "手机：收到中文文字，可以直接复制。", "手机"},
+		{deviceB, deviceBBase, "const greet = () => {\n  return '你好，世界';\n};", "手机"},
+		{deviceB, deviceBBase, "https://example.org/notes?from=phone", "手机"},
+	}
+	wantTexts := make(map[string]bool, len(inputs))
+	var firstNoteID string
+	for _, input := range inputs {
+		note := createTextNote(t, input.client, input.base, input.text, input.device)
+		if note.Text != input.text || note.Device != input.device || note.CreatedAt.IsZero() {
+			t.Fatalf("便签发送响应内容错误：%+v", note)
+		}
+		if firstNoteID == "" {
+			firstNoteID = note.ID
+		}
+		wantTexts[input.text] = true
+	}
+	rootEntries = listDirectory(t, deviceA, deviceABase, "")
+	if hasEntry(rootEntries, ".lanparcel", true) {
+		t.Fatalf("根目录意外显示了便签私有目录：%+v", rootEntries)
+	}
+	if _, err := getFile(deviceA, deviceABase, ".lanparcel/texts.json"); err == nil {
+		t.Fatal("通过文件下载接口读取了便签私有存储")
+	}
+	assertTextNotes(t, deviceA, deviceABase, wantTexts)
+	assertTextNotes(t, deviceB, deviceBBase, wantTexts)
+
+	deleteTextNote(t, deviceB, deviceBBase, firstNoteID)
+	delete(wantTexts, inputs[0].text)
+	assertTextNotes(t, deviceA, deviceABase, wantTexts)
+	assertTextNotes(t, deviceB, deviceBBase, wantTexts)
+
+	// Restart the actual executable against the same share directory to prove
+	// that notes survive beyond the process that accepted them.
+	cancel()
+	<-processDone
+	restartCtx, restartCancel := context.WithCancel(context.Background())
+	restartCmd := exec.CommandContext(restartCtx, binary, "serve", "--dir", share, "--port", "0")
+	restartOutput := &capturedOutput{notify: make(chan struct{}, 1)}
+	restartCmd.Stdout, restartCmd.Stderr = restartOutput, restartOutput
+	if err := restartCmd.Start(); err != nil {
+		restartCancel()
+		t.Fatalf("重启命令行程序失败：%v", err)
+	}
+	restartDone := make(chan struct{})
+	go func() {
+		_ = restartCmd.Wait()
+		close(restartDone)
+	}()
+	t.Cleanup(func() {
+		restartCancel()
+		<-restartDone
+	})
+	restartedBase, err := waitForURL(t, restartCtx, restartDone, restartOutput)
+	if err != nil {
+		t.Fatalf("等待重启服务地址失败：%v\n程序输出：%s", err, restartOutput.String())
+	}
+	restartedClient, restartedBase := newTextSession(t, restartedBase)
+	assertTextNotes(t, restartedClient, restartedBase, wantTexts)
+}
+
+type textNote struct {
+	ID        string    `json:"id"`
+	Text      string    `json:"text"`
+	Device    string    `json:"device"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+func newTextSession(t *testing.T, tokenBase *url.URL) (*http.Client, *url.URL) {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatalf("创建便签会话失败：%v", err)
+	}
+	client := &http.Client{Timeout: 15 * time.Second, Jar: jar}
+	response, err := client.Get(apiURL(tokenBase, "/api/text-notes", nil))
+	if err != nil {
+		t.Fatalf("初始化便签会话失败：%v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("初始化便签会话返回 %s", response.Status)
+	}
+	base := *tokenBase
+	base.RawQuery = ""
+	return client, &base
+}
+
+func createTextNote(t *testing.T, client *http.Client, base *url.URL, text, device string) textNote {
+	t.Helper()
+	body, err := json.Marshal(map[string]string{"text": text, "device": device})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequest(http.MethodPost, apiURL(base, "/api/text-notes", nil), bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("发送便签失败：%v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusCreated {
+		result, _ := io.ReadAll(response.Body)
+		t.Fatalf("发送便签返回 %s：%s", response.Status, result)
+	}
+	var result struct {
+		Note textNote `json:"note"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatalf("解析发送便签响应失败：%v", err)
+	}
+	return result.Note
+}
+
+func assertTextNotes(t *testing.T, client *http.Client, base *url.URL, want map[string]bool) {
+	t.Helper()
+	response, err := client.Get(apiURL(base, "/api/text-notes", nil))
+	if err != nil {
+		t.Fatalf("读取便签失败：%v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("读取便签返回 %s", response.Status)
+	}
+	var result struct {
+		Notes []textNote `json:"notes"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatalf("解析便签列表失败：%v", err)
+	}
+	if len(result.Notes) != len(want) {
+		t.Fatalf("便签数量错误：得到 %d 条，预期 %d 条：%+v", len(result.Notes), len(want), result.Notes)
+	}
+	for _, note := range result.Notes {
+		if !want[note.Text] {
+			t.Errorf("收到未预期的便签：%q", note.Text)
+		}
+	}
+}
+
+func deleteTextNote(t *testing.T, client *http.Client, base *url.URL, id string) {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodDelete, apiURL(base, "/api/text-notes/"+url.PathEscape(id), nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("删除便签失败：%v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(response.Body)
+		t.Fatalf("删除便签返回 %s：%s", response.Status, body)
 	}
 }
 
