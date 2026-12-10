@@ -35,6 +35,7 @@ type server struct {
 	files        http.Handler
 	texts        *text_transfer.Store
 	expiration   *file_expiration.Store
+	shares       *shareStore
 	textTransfer http.Handler
 	requestMu    sync.Mutex
 	requests     map[string]*uploadRequestState
@@ -69,7 +70,11 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("初始化文件有效期: %w", err)
 	}
-	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), texts: texts, expiration: expiration, textTransfer: textTransfer}
+	shares, err := openShareStore(filepath.Join(root, ".lanparcel", "shares.json"))
+	if err != nil {
+		return nil, fmt.Errorf("初始化分享链接: %w", err)
+	}
+	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), texts: texts, expiration: expiration, shares: shares, textTransfer: textTransfer}
 	if assets != nil {
 		s.files = http.FileServer(http.FS(assets))
 	}
@@ -77,6 +82,35 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/s/") {
+		id := strings.TrimPrefix(r.URL.Path, "/s/")
+		if !validShareID(id) {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			methodNotAllowed(w)
+			return
+		}
+		if _, err := s.resolveShare(id); err != nil {
+			shareNotFound(w, r, err)
+			return
+		}
+		if s.files == nil {
+			http.Error(w, "网页资源不可用", http.StatusInternalServerError)
+			return
+		}
+		s.serveStatic(w, r, "/share.html")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/share/") {
+		s.publicShareAPI(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/share-download/") {
+		s.publicShareDownload(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/request/") {
 		id := strings.TrimPrefix(r.URL.Path, "/api/request/")
 		if !validRequestID(id) {
@@ -118,7 +152,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.authorize(w, r) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			if r.URL.Path == "/app.js" || r.URL.Path == "/request.js" || r.URL.Path == "/style.css" {
+			if r.URL.Path == "/app.js" || r.URL.Path == "/request.js" || r.URL.Path == "/style.css" || r.URL.Path == "/share.js" || r.URL.Path == "/share.css" {
 				s.serveStatic(w, r, r.URL.Path)
 				return
 			}
@@ -217,6 +251,8 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		default:
 			methodNotAllowed(w)
 		}
+	case "/api/shares":
+		s.createShareEndpoint(w, r)
 	case "/api/list":
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w)
@@ -886,28 +922,38 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "没有收到文件", http.StatusBadRequest)
 		return
 	}
+	var expiresAt *time.Time
+	var remaining *int64
 	if hasExpiration && expirationDuration > 0 {
-		expiresAt := time.Now().Add(expirationDuration)
-		if err := s.expiration.Set(uploadedPaths, expiresAt); err != nil {
+		expirationTime := time.Now().Add(expirationDuration)
+		if err := s.expiration.Set(uploadedPaths, expirationTime); err != nil {
 			removeFiles(createdFiles)
 			http.Error(w, "保存文件有效期失败", http.StatusInternalServerError)
 			return
 		}
-		remaining := remainingSeconds(expiresAt, time.Now())
+		remainingValue := remainingSeconds(expirationTime, time.Now())
+		remaining = &remainingValue
 		for i := range uploaded {
-			uploaded[i].ExpiresAt = &expiresAt
-			uploaded[i].RemainingSeconds = &remaining
+			uploaded[i].ExpiresAt = &expirationTime
+			uploaded[i].RemainingSeconds = remaining
 		}
-		completed = true
-		writeJSON(w, http.StatusCreated, uploadResponse{Files: uploaded, ExpiresAt: &expiresAt, RemainingSeconds: &remaining})
-		return
+		expiresAt = &expirationTime
+	} else {
+		if err := s.expiration.Clear(uploadedPaths); err != nil {
+			removeFiles(createdFiles)
+			http.Error(w, "清除文件有效期失败", http.StatusInternalServerError)
+			return
+		}
 	}
-	if err := s.expiration.Clear(uploadedPaths); err != nil {
-		http.Error(w, "清除文件有效期失败", http.StatusInternalServerError)
+	links, err := s.createUploadedShare(r, uploadedPaths)
+	if err != nil {
+		removeFiles(createdFiles)
+		_ = s.expiration.Clear(uploadedPaths)
+		http.Error(w, "创建分享链接失败", http.StatusInternalServerError)
 		return
 	}
 	completed = true
-	writeJSON(w, http.StatusCreated, uploadResponse{Files: uploaded})
+	writeJSON(w, http.StatusCreated, uploadResponse{Files: uploaded, ExpiresAt: expiresAt, RemainingSeconds: remaining, shareLinks: links})
 }
 
 func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
@@ -1055,6 +1101,21 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	var sharePaths []string
+	for i := range results {
+		if results[i].Status == "uploaded" && results[i].expirationPath != "" {
+			sharePaths = append(sharePaths, results[i].expirationPath)
+		}
+	}
+	if len(sharePaths) > 0 {
+		links, err := s.createUploadedShare(r, sharePaths)
+		if err != nil {
+			_ = s.expiration.Clear(sharePaths)
+			http.Error(w, "创建分享链接失败", http.StatusInternalServerError)
+			return
+		}
+		response.shareLinks = links
+	}
 	completed = true
 	writeJSON(w, http.StatusOK, response)
 }
@@ -1170,6 +1231,7 @@ type folderUploadResponse struct {
 	Files            []folderUploadFile `json:"files"`
 	ExpiresAt        *time.Time         `json:"expiresAt,omitempty"`
 	RemainingSeconds *int64             `json:"remainingSeconds,omitempty"`
+	shareLinks
 }
 
 type uploadedFile struct {
@@ -1183,6 +1245,7 @@ type uploadResponse struct {
 	Files            []uploadedFile `json:"files"`
 	ExpiresAt        *time.Time     `json:"expiresAt,omitempty"`
 	RemainingSeconds *int64         `json:"remainingSeconds,omitempty"`
+	shareLinks
 }
 
 func requestedExpiration(r *http.Request) (time.Duration, bool, error) {

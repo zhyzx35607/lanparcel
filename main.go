@@ -53,6 +53,7 @@ func printUsage() {
 	fmt.Print(`lanparcel：通过局域网在电脑与手机之间传输文件与文字
 
 启动服务后，可在网页中选择整个文件夹上传并保留文件目录结构；空目录不会上传。
+文件上传后可复制短链接或下载二维码图片；手机扫码即可打开分享页面。
 
 用法：
   lanparcel serve --dir ./share [选项]
@@ -336,6 +337,8 @@ func serve(args []string) error {
 	iface := flags.String("interface", "", "从指定网卡选择局域网 IPv4 地址")
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), `用法：lanparcel serve --dir ./share [选项]
+
+启动后可在网页上传文件或文件夹；上传完成后可复制短链接或下载二维码图片。
 
 选项：`)
 		flags.PrintDefaults()

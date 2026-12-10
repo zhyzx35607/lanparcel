@@ -10,6 +10,7 @@
   let folderFiles = [];
   let folderDestination = '';
   let folderResults = [];
+  let folderShare = null;
   let folderProgress = 0;
   let folderUploading = false;
 
@@ -42,7 +43,100 @@
       size: Number(item.size ?? item.Size ?? 0),
       modTime: item.modTime || item.mod_time || item.modified || item.ModTime || '',
       expiresAt: item.expiresAt || item.expires_at || '',
+      shareId: item.shareId || item.share_id || '',
+      shareURL: item.shareURL || item.shareUrl || item.share_url || '',
+      shortURL: item.shortURL || item.shortUrl || item.short_url || '',
+      qrURL: item.qrURL || item.qrUrl || item.qr_url || '',
     };
+  }
+
+  function shareURL(value) {
+    const raw = value.shareURL || value.shareUrl || value.share_url || value.shortURL || value.shortUrl || value.short_url;
+    return raw ? new URL(raw, location.origin).href : '';
+  }
+
+  function shareQRCodeURL(value) {
+    const raw = value.qrURL || value.qrUrl || value.qr_url;
+    return raw ? new URL(raw, location.origin).href : '';
+  }
+
+  function appendShareDetails(container, value, expiresAt = '') {
+    const url = shareURL(value);
+    const qr = shareQRCodeURL(value);
+    if (!url || !qr) return false;
+
+    const panel = document.createElement('div');
+    panel.className = 'share-result-card';
+    const preview = document.createElement('img');
+    preview.className = 'share-qr-preview';
+    preview.src = qr;
+    preview.alt = '分享链接二维码';
+    preview.loading = 'lazy';
+
+    const details = document.createElement('div');
+    details.className = 'share-result-details';
+    const hint = document.createElement('span');
+    hint.className = 'share-mobile-hint';
+    hint.textContent = '手机扫码即可打开分享页面';
+    const link = document.createElement('a');
+    link.className = 'share-short-link';
+    link.href = url;
+    link.textContent = value.shortURL || value.shortUrl || value.short_url || url;
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    const actions = document.createElement('div');
+    actions.className = 'share-result-actions';
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'text-button share-copy';
+    copy.textContent = '复制短链接';
+    copy.addEventListener('click', async () => {
+      try {
+        if (!navigator.clipboard?.writeText) throw new Error('当前浏览器不支持直接复制');
+        await navigator.clipboard.writeText(url);
+        copy.textContent = '已复制';
+      } catch (_) {
+        const field = document.createElement('textarea');
+        field.value = url;
+        field.readOnly = true;
+        field.className = 'share-copy-fallback';
+        panel.append(field);
+        field.focus();
+        field.select();
+        copy.textContent = '链接已选中，请复制';
+      }
+      window.setTimeout(() => { copy.textContent = '复制短链接'; }, 1800);
+    });
+    const download = document.createElement('a');
+    download.className = 'text-button share-qr-download';
+    download.href = qr;
+    download.download = 'lanparcel-分享二维码.png';
+    download.textContent = '下载二维码';
+    actions.append(copy, download);
+    details.append(hint, link, actions);
+    if (expiresAt || value.expiresAt || value.expires_at) {
+      const expiry = document.createElement('small');
+      expiry.className = 'share-result-expiration';
+      expiry.dataset.expiresAt = expiresAt || value.expiresAt || value.expires_at;
+      expiry.textContent = expirationText(expiry.dataset.expiresAt);
+      details.append(expiry);
+    } else {
+      const unlimited = document.createElement('small');
+      unlimited.className = 'share-result-expiration';
+      unlimited.textContent = '有效期：不限期';
+      details.append(unlimited);
+    }
+    panel.append(preview, details);
+    container.append(panel);
+    return true;
+  }
+
+  async function createShare(path) {
+    return requestJSON(apiURL('/api/shares'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths: [path] }),
+    });
   }
 
   function formatSize(bytes) {
@@ -476,7 +570,42 @@
         link.href = downloadURL(item.path);
         link.textContent = '下载 ↓';
         link.setAttribute('aria-label', `下载 ${item.name}`);
-        actionCell.append(link);
+        const share = document.createElement('button');
+        share.type = 'button';
+        share.className = 'row-share';
+        share.textContent = '分享';
+        share.setAttribute('aria-expanded', 'false');
+        const detailRow = document.createElement('tr');
+        detailRow.className = 'row-share-detail';
+        detailRow.hidden = true;
+        const detailCell = document.createElement('td');
+        detailCell.colSpan = 5;
+        const sharePanel = document.createElement('div');
+        sharePanel.className = 'row-share-panel';
+        detailCell.append(sharePanel);
+        detailRow.append(detailCell);
+        let shareLoaded = false;
+        share.addEventListener('click', async () => {
+          detailRow.hidden = !detailRow.hidden;
+          share.setAttribute('aria-expanded', String(!detailRow.hidden));
+          if (detailRow.hidden || shareLoaded) return;
+          share.disabled = true;
+          share.textContent = '正在生成…';
+          try {
+            const data = shareURL(item) && shareQRCodeURL(item) ? item : await createShare(item.path);
+            if (!appendShareDetails(sharePanel, data, item.expiresAt)) throw new Error('服务器没有返回分享链接或二维码');
+            shareLoaded = true;
+          } catch (error) {
+            sharePanel.textContent = `生成分享链接失败：${error.message}`;
+          } finally {
+            share.disabled = false;
+            share.textContent = detailRow.hidden ? '分享' : '收起';
+          }
+        });
+        actionCell.append(link, share);
+        row.append(checkCell, nameCell, sizeCell, dateCell, actionCell);
+        body.append(row, detailRow);
+        return;
       }
       row.append(checkCell, nameCell, sizeCell, dateCell, actionCell);
       body.append(row);
@@ -549,6 +678,7 @@
       bar.style.width = `${job.state === 'success' ? 100 : job.progress}%`;
       track.append(bar);
       item.append(name, status, track);
+      if (job.state === 'success' && job.share) appendShareDetails(item, job.share, job.expiresAt);
       list.append(item);
     }
     $('#uploads').hidden = uploadJobs.size === 0;
@@ -576,6 +706,9 @@
         try {
           const response = JSON.parse(xhr.responseText);
           job.expiresAt = response.expiresAt || response.expires_at || response.files?.[0]?.expiresAt || response.files?.[0]?.expires_at || '';
+          job.share = response.shareURL || response.shortURL || response.qrURL
+            ? response
+            : response.files?.[0];
         } catch (_) {}
         job.state = 'success';
         job.progress = 100;
@@ -724,6 +857,13 @@
       }
       results.append(row);
     }
+    if (folderShare) {
+      const heading = document.createElement('div');
+      heading.className = 'folder-share-heading';
+      heading.textContent = '文件夹分享';
+      results.prepend(heading);
+      appendShareDetails(results, folderShare, folderShare.expiresAt || folderShare.expires_at);
+    }
   }
 
   function folderUploadFailure(message, responseReceived = false) {
@@ -744,6 +884,7 @@
     folderUploading = true;
     folderProgress = 0;
     folderResults = [];
+    folderShare = null;
     updateFolderSelection();
 
     const form = new FormData();
@@ -782,6 +923,7 @@
         return;
       }
       const results = Array.isArray(response.files) ? response.files : [];
+      folderShare = response.shareURL || response.shortURL || response.qrURL ? response : null;
       const resultsByPath = new Map();
       for (const result of results) {
         const path = result.relativePath || '';
