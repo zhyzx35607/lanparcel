@@ -116,6 +116,24 @@ try {
   assert.ok(share.expiresAt, '分享详情没有返回到期时间');
   assert.ok(new Date(share.expiresAt).getTime() > Date.now(), '分享创建后已经到期');
 
+  const initialExpiry = new Date(share.expiresAt).getTime();
+  await card.locator('.share-manage-extend').click();
+  await ownerPage.waitForFunction(async ({ id, minimumExpiry }) => {
+    try {
+      const response = await fetch(`/api/public-share/${encodeURIComponent(id)}`);
+      if (!response.ok) return false;
+      const current = await response.json();
+      return new Date(current.expiresAt).getTime() >= minimumExpiry;
+    } catch {
+      return false;
+    }
+  }, { id: shareID, minimumExpiry: initialExpiry + 23 * 60 * 60 * 1000 }, { timeout: 10_000 });
+  const extendedResponse = await context.request.get(new URL(`/api/public-share/${shareID}`, started.url).href);
+  assert.equal(extendedResponse.status(), 200, '延长后分享详情不可访问');
+  const extendedShare = await extendedResponse.json();
+  const extension = new Date(extendedShare.expiresAt).getTime() - initialExpiry;
+  assert.ok(Math.abs(extension - 24 * 60 * 60 * 1000) < 1_000, `延长有效期不等于 24 小时：${extension}ms`);
+
   const visitorPage = await context.newPage();
   visitorPage.on('pageerror', (error) => pageErrors.push(error.message));
   await visitorPage.goto(shareURL, { waitUntil: 'networkidle' });
@@ -148,8 +166,8 @@ try {
   assert.deepEqual(pageErrors, [], `浏览器页面报错：${pageErrors.join('; ')}`);
 
   console.log(JSON.stringify({
-    shareExpiry: share.expiresAt,
-    beforeClose: '分享详情与二维码可用，短链接可打开，文件可下载',
+    shareExpiry: extendedShare.expiresAt,
+    beforeClose: '分享详情与二维码可用，短链接可打开，文件可下载；创建者成功延长 24 小时',
     afterClose: '页面显示中文失效提示，下载入口隐藏且服务端返回 HTTP 410',
     downloadedFile: path.basename(fixturePath),
   }, null, 2));
