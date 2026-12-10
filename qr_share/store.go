@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +34,6 @@ type Share struct {
 	Type       string     `json:"type,omitempty"`
 	Text       string     `json:"text,omitempty"`
 	Files      []File     `json:"files"`
-	Type       string     `json:"type,omitempty"`
 	Content    string     `json:"content,omitempty"`
 	OwnerToken string     `json:"ownerToken,omitempty"`
 	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
@@ -102,11 +102,14 @@ func (s *Store) Create(name string, files []File, expiresAt *time.Time) (Share, 
 }
 
 // CreateText persists text as a public share and returns its ID and one-time owner token.
-func (s *Store) CreateText(name, text string, expiresAt *time.Time) (Share, error) {
-	if !utf8.ValidString(text) || strings.TrimSpace(text) == "" {
+func (s *Store) CreateText(name, kind, content string, expiresAt *time.Time) (Share, error) {
+	if !utf8.ValidString(content) || strings.TrimSpace(content) == "" {
 		return Share{}, errors.New("文字分享内容不能为空且必须是有效文本")
 	}
-	return s.create(Share{Name: name, Type: "text", Text: text}, expiresAt)
+	if kind != "text" && kind != "link" && kind != "code" {
+		return Share{}, errors.New("文字分享类型无效")
+	}
+	return s.create(Share{Name: name, Type: kind, Content: content}, expiresAt)
 }
 
 func (s *Store) create(share Share, expiresAt *time.Time) (Share, error) {

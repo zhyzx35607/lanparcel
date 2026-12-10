@@ -370,6 +370,7 @@ type publicShareResponse struct {
 	Name       string            `json:"name"`
 	Type       string            `json:"type"`
 	Text       string            `json:"text,omitempty"`
+	Content    string            `json:"content,omitempty"`
 	URL        string            `json:"url"`
 	ShareURL   string            `json:"shareURL"`
 	ShortURL   string            `json:"shortURL"`
@@ -691,7 +692,18 @@ func (s *server) shareAvailable(share qr_share.Share, now time.Time) bool {
 			return false
 		}
 	}
-	return len(share.Files) > 0 || share.Type == "text" && share.Text != ""
+	return len(share.Files) > 0 || isTextShareType(share.Type) && shareContent(share) != ""
+}
+
+func isTextShareType(kind string) bool {
+	return kind == "text" || kind == "link" || kind == "code"
+}
+
+func shareContent(share qr_share.Share) string {
+	if share.Content != "" {
+		return share.Content
+	}
+	return share.Text
 }
 
 func (s *server) shareResponse(r *http.Request, share qr_share.Share) publicShareResponse {
@@ -699,14 +711,14 @@ func (s *server) shareResponse(r *http.Request, share qr_share.Share) publicShar
 	available := s.shareAvailable(share, time.Now())
 	typeName := share.Type
 	if typeName == "" {
-		if share.Text != "" {
+		if shareContent(share) != "" {
 			typeName = "text"
 		} else {
 			typeName = "files"
 		}
 	}
 	itemCount := len(share.Files)
-	if typeName == "text" {
+	if isTextShareType(typeName) && shareContent(share) != "" {
 		itemCount = 1
 	}
 	response := publicShareResponse{
@@ -721,8 +733,10 @@ func (s *server) shareResponse(r *http.Request, share qr_share.Share) publicShar
 		response.ZipURL = ""
 		response.ItemCount = 0
 	}
-	if typeName == "text" && available {
-		response.Text = share.Text
+	if isTextShareType(typeName) && available {
+		content := shareContent(share)
+		response.Text = content
+		response.Content = content
 	}
 	if available {
 		for i, file := range share.Files {
@@ -780,6 +794,7 @@ func (s *server) textShares(w http.ResponseWriter, r *http.Request) {
 		for _, share := range shares {
 			response := s.shareResponse(r, share)
 			response.Content = ""
+			response.Text = ""
 			results = append(results, response)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"shares": results})
@@ -915,7 +930,7 @@ func (s *server) createTextShareResponseWithExpiration(r *http.Request, text, ch
 	if err != nil {
 		return publicShareResponse{}, err
 	}
-	share, err := s.shares.CreateText("文字分享", text, requestedExpiry)
+	share, err := s.shares.CreateText("文字分享", "text", text, requestedExpiry)
 	if err != nil {
 		return publicShareResponse{}, fmt.Errorf("保存分享链接失败: %w", err)
 	}
@@ -2056,6 +2071,170 @@ func (s *server) recordRecentFolderUpload(destination string, results []folderUp
 	}
 	if _, err := s.recent.RecordItem(root, info.Name(), size, true, share.CreatedAt); err != nil {
 		log.Printf("记录最近文件夹传输失败（%s）: %v", root, err)
+	}
+}
+
+type recentTransferResponse struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	Size     int64     `json:"size"`
+	IsDir    bool      `json:"isDir"`
+	SharedAt time.Time `json:"sharedAt"`
+	Exists   bool      `json:"exists"`
+}
+
+func (s *server) recentTransfers(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		items := s.recent.List()
+		response := make([]recentTransferResponse, 0, len(items))
+		for _, item := range items {
+			response = append(response, recentTransferResponse{
+				ID: item.ID, Name: item.Name, Size: item.Size, IsDir: item.IsDir,
+				SharedAt: item.SharedAt, Exists: s.recentTransferExists(item),
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": response})
+	case http.MethodDelete:
+		if err := s.recent.Clear(); err != nil {
+			http.Error(w, "清除最近传输失败", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+	default:
+		methodNotAllowed(w)
+	}
+}
+
+func (s *server) manageRecentTransfer(w http.ResponseWriter, r *http.Request, rest string) {
+	if strings.HasSuffix(rest, "/share") {
+		id := strings.TrimSuffix(rest, "/share")
+		if !validRecentTransferID(id) {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w)
+			return
+		}
+		item, ok := s.recent.Get(id)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if !s.recentTransferExists(item) {
+			http.Error(w, "源文件或文件夹已移动或删除，无法重新分享", http.StatusGone)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		decoder := json.NewDecoder(r.Body)
+		var input shareLinksInput
+		if err := decoder.Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+			http.Error(w, "分享内容格式无效", http.StatusBadRequest)
+			return
+		}
+		var extra any
+		if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+			http.Error(w, "分享内容格式无效", http.StatusBadRequest)
+			return
+		}
+		response, err := s.createShareResponseWithExpiration(r, []string{item.Path}, input.ShareExpiresIn, input.ShareExpiresAt)
+		if err != nil {
+			if errors.Is(err, errShareExpired) {
+				shareExpired(w)
+			} else {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			}
+			return
+		}
+		writeJSON(w, http.StatusCreated, response)
+		return
+	}
+	if !validRecentTransferID(rest) {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodDelete {
+		methodNotAllowed(w)
+		return
+	}
+	if _, ok := s.recent.Get(rest); !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.recent.Delete(rest); err != nil {
+		http.Error(w, "删除最近传输失败", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func validRecentTransferID(id string) bool {
+	if len(id) != 24 {
+		return false
+	}
+	for _, c := range id {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *server) recentTransferExists(item recent_transfers.Entry) bool {
+	rel, err := cleanRel(item.Path)
+	if err != nil || rel == "" || rel != item.Path {
+		return false
+	}
+	full, err := s.safePath(rel)
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(full)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	return info.IsDir() == item.IsDir && (info.IsDir() || info.Mode().IsRegular())
+}
+
+func (s *server) recordRecentTransfers(paths []string, files []qr_share.File, sharedAt time.Time) {
+	fileSizes := make(map[string]int64, len(files))
+	for _, file := range files {
+		fileSizes[file.Path] = file.Size
+	}
+	seen := make(map[string]bool, len(paths))
+	for _, raw := range paths {
+		rel, err := cleanRel(raw)
+		if err != nil || rel == "" || seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		full, err := s.safePath(rel)
+		if err != nil {
+			continue
+		}
+		info, err := os.Stat(full)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			continue
+		}
+		size := info.Size()
+		if info.IsDir() {
+			size = 0
+			prefix := rel + "/"
+			for memberPath, memberSize := range fileSizes {
+				if strings.HasPrefix(memberPath, prefix) {
+					size += memberSize
+				}
+			}
+		} else if sharedSize, ok := fileSizes[rel]; ok {
+			size = sharedSize
+		}
+		if _, err := s.recent.RecordItem(rel, info.Name(), size, info.IsDir(), sharedAt); err != nil {
+			log.Printf("记录最近传输失败（%s）: %v", rel, err)
+		}
 	}
 }
 

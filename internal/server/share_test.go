@@ -167,7 +167,7 @@ func TestExpiredTextShareHidesContentsAndRejectsDownloads(t *testing.T) {
 	}
 
 	expiredAt := time.Now().Add(-time.Second)
-	expired, err := app.shares.CreateText("已过期文字", "不可再读取的文字", &expiredAt)
+	expired, err := app.shares.CreateText("已过期文字", "text", "不可再读取的文字", &expiredAt)
 	if err != nil {
 		t.Fatal(err)
 	}
