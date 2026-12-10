@@ -59,102 +59,6 @@
     return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(date);
   }
 
-  function renderTextNotes(notes) {
-    const list = $('#text-note-list');
-    list.replaceChildren();
-    if (!notes.length) {
-      const empty = document.createElement('p');
-      empty.className = 'text-notes-empty';
-      empty.textContent = '还没有便签，发送后会显示在这里。';
-      list.append(empty);
-      return;
-    }
-
-    for (const note of notes) {
-      const card = document.createElement('article');
-      card.className = 'text-note-card';
-      card.dataset.noteId = note.id;
-
-      const heading = document.createElement('div');
-      heading.className = 'text-note-card-heading';
-      const source = document.createElement('div');
-      source.className = 'text-note-source';
-      const device = document.createElement('strong');
-      device.textContent = note.deviceName;
-      const created = document.createElement('time');
-      created.dateTime = note.createdAt;
-      created.textContent = formatDate(note.createdAt);
-      source.append(device, created);
-
-      const actions = document.createElement('div');
-      actions.className = 'text-note-actions';
-      if (note.text.length > 500) {
-        const expand = document.createElement('button');
-        expand.type = 'button';
-        expand.className = 'text-button note-expand';
-        expand.textContent = '展开';
-        actions.append(expand);
-      }
-      const copy = document.createElement('button');
-      copy.type = 'button';
-      copy.className = 'text-button note-copy';
-      copy.textContent = '复制';
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'text-button note-delete';
-      remove.textContent = '删除';
-      actions.append(copy, remove);
-      heading.append(source, actions);
-
-      const content = document.createElement('pre');
-      content.className = `text-note-content${note.text.length > 500 ? ' collapsed' : ''}`;
-      content.textContent = note.text;
-      const manualCopy = document.createElement('textarea');
-      manualCopy.className = 'text-note-manual-copy';
-      manualCopy.readOnly = true;
-      manualCopy.value = note.text;
-      manualCopy.setAttribute('aria-label', '选择文字后手动复制');
-      manualCopy.hidden = true;
-      const manualCopyHint = document.createElement('p');
-      manualCopyHint.className = 'text-note-copy-hint';
-      manualCopyHint.textContent = '文字已选中，请使用设备的复制操作。';
-      manualCopyHint.hidden = true;
-      manualCopyHint.setAttribute('role', 'status');
-      card.append(heading, content, manualCopy, manualCopyHint);
-      list.append(card);
-    }
-  }
-
-  async function loadTextNotes() {
-    const error = $('#text-transfer-error');
-    error.hidden = true;
-    try {
-      const data = await requestJSON(apiURL('/api/text-transfer'));
-      renderTextNotes(data.notes || []);
-    } catch (failure) {
-      error.textContent = `读取便签失败：${failure.message}`;
-      error.hidden = false;
-    }
-  }
-
-  async function copyTextNote(button) {
-    const card = button.closest('.text-note-card');
-    const text = card.querySelector('.text-note-content').textContent;
-    const manualCopy = card.querySelector('.text-note-manual-copy');
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error('当前浏览器不支持直接复制');
-      await navigator.clipboard.writeText(text);
-      button.textContent = '已复制';
-      window.setTimeout(() => { button.textContent = '复制'; }, 1600);
-    } catch (_) {
-      manualCopy.hidden = false;
-      manualCopy.focus();
-      manualCopy.select();
-      card.querySelector('.text-note-copy-hint').hidden = false;
-      button.textContent = '已选中';
-    }
-  }
-
   function requestVisitorURL(item) {
     const supplied = item.visitorURL || item.visitorUrl || item.visitor_url;
     if (supplied) return new URL(supplied, location.origin).href;
@@ -769,64 +673,7 @@
   });
 
   $('#file-input').addEventListener('change', (event) => enqueueFiles(event.target.files));
-  $('#refresh').addEventListener('click', () => { loadFiles(); loadTextNotes(); });
-  $('#refresh-text-notes').addEventListener('click', loadTextNotes);
-  $('#text-note-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const submit = $('#send-text-note');
-    const error = $('#text-transfer-error');
-    const text = $('#text-note-input').value;
-    const deviceName = $('#text-device-name').value.trim();
-    if (!text.trim() || !deviceName) return;
-    submit.disabled = true;
-    error.hidden = true;
-    try {
-      await requestJSON(apiURL('/api/text-transfer'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, deviceName }),
-      });
-      $('#text-note-input').value = '';
-      try { localStorage.setItem('lanparcel-device-name', deviceName); } catch (_) {}
-      await loadTextNotes();
-    } catch (failure) {
-      error.textContent = `发送便签失败：${failure.message}`;
-      error.hidden = false;
-    } finally {
-      submit.disabled = false;
-    }
-  });
-  $('#text-note-list').addEventListener('click', async (event) => {
-    const expand = event.target.closest('.note-expand');
-    if (expand) {
-      const content = expand.closest('.text-note-card').querySelector('.text-note-content');
-      const expanded = content.classList.toggle('expanded');
-      expand.textContent = expanded ? '收起' : '展开';
-      return;
-    }
-    const copy = event.target.closest('.note-copy');
-    if (copy) {
-      await copyTextNote(copy);
-      return;
-    }
-    const remove = event.target.closest('.note-delete');
-    if (!remove) return;
-    const card = remove.closest('.text-note-card');
-    remove.disabled = true;
-    $('#text-transfer-error').hidden = true;
-    try {
-      const response = await fetch(apiURL(`/api/text-transfer/${encodeURIComponent(card.dataset.noteId)}`), {
-        method: 'DELETE',
-        credentials: 'same-origin',
-      });
-      if (!response.ok) throw new Error(await readError(response));
-      await loadTextNotes();
-    } catch (failure) {
-      $('#text-transfer-error').textContent = `删除便签失败：${failure.message}`;
-      $('#text-transfer-error').hidden = false;
-      remove.disabled = false;
-    }
-  });
+  $('#refresh').addEventListener('click', loadFiles);
   $('#search').addEventListener('input', () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(loadFiles, 180);
@@ -946,11 +793,6 @@
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) loadRequests();
   });
-  try { $('#text-device-name').value = localStorage.getItem('lanparcel-device-name') || ''; } catch (_) {}
-  $('#text-device-name').addEventListener('change', (event) => {
-    try { localStorage.setItem('lanparcel-device-name', event.target.value.trim()); } catch (_) {}
-  });
   loadFiles();
-  loadTextNotes();
   loadRequests();
 })();

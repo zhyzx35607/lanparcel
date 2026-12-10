@@ -102,6 +102,16 @@ go test ./...
 go vet ./...
 ```
 
+真实浏览器验证文件夹上传流程需要 Node.js、npm 和 Chromium。安装 Node 依赖后运行：
+
+```sh
+npm ci
+npx playwright install chromium
+npm run test:browser
+```
+
+浏览器测试会在系统临时目录创建样例文件、构建并启动服务，验证多层目录、文件内容、进度以及重名跳过和另存行为。
+
 ## 许可证
 
 本项目按 [MIT 许可证](LICENSE) 发布。
