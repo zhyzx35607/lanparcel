@@ -1013,6 +1013,5 @@
     try { localStorage.setItem('lanparcel-device-name', event.target.value.trim()); } catch (_) {}
   });
   loadFiles();
-  loadTextNotes();
   loadRequests();
 })();

@@ -1,1 +1,4 @@
 .factory-workers/
+.tmp-browser/
+/lanparcel
+/node_modules/
