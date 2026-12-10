@@ -5,12 +5,13 @@
   let entries = [];
   let searchTimer;
   let requestsLoading = false;
-  const selected = new Set();
+  const selected = new Map();
   const uploadJobs = new Map();
   const shareResults = new Map();
   let folderFiles = [];
   let folderDestination = '';
   let folderResults = [];
+  let folderShare = null;
   let folderProgress = 0;
   let folderUploading = false;
 
@@ -43,7 +44,100 @@
       size: Number(item.size ?? item.Size ?? 0),
       modTime: item.modTime || item.mod_time || item.modified || item.ModTime || '',
       expiresAt: item.expiresAt || item.expires_at || '',
+      shareId: item.shareId || item.share_id || '',
+      shareURL: item.shareURL || item.shareUrl || item.share_url || '',
+      shortURL: item.shortURL || item.shortUrl || item.short_url || '',
+      qrURL: item.qrURL || item.qrUrl || item.qr_url || '',
     };
+  }
+
+  function shareURL(value) {
+    const raw = value.shareURL || value.shareUrl || value.share_url || value.shortURL || value.shortUrl || value.short_url;
+    return raw ? new URL(raw, location.origin).href : '';
+  }
+
+  function shareQRCodeURL(value) {
+    const raw = value.qrURL || value.qrUrl || value.qr_url;
+    return raw ? new URL(raw, location.origin).href : '';
+  }
+
+  function appendShareDetails(container, value, expiresAt = '') {
+    const url = shareURL(value);
+    const qr = shareQRCodeURL(value);
+    if (!url || !qr) return false;
+
+    const panel = document.createElement('div');
+    panel.className = 'share-result-card';
+    const preview = document.createElement('img');
+    preview.className = 'share-qr-preview';
+    preview.src = qr;
+    preview.alt = '分享链接二维码';
+    preview.loading = 'lazy';
+
+    const details = document.createElement('div');
+    details.className = 'share-result-details';
+    const hint = document.createElement('span');
+    hint.className = 'share-mobile-hint';
+    hint.textContent = '手机扫码即可打开分享页面';
+    const link = document.createElement('a');
+    link.className = 'share-short-link';
+    link.href = url;
+    link.textContent = value.shortURL || value.shortUrl || value.short_url || url;
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    const actions = document.createElement('div');
+    actions.className = 'share-result-actions';
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'text-button share-copy';
+    copy.textContent = '复制短链接';
+    copy.addEventListener('click', async () => {
+      try {
+        if (!navigator.clipboard?.writeText) throw new Error('当前浏览器不支持直接复制');
+        await navigator.clipboard.writeText(url);
+        copy.textContent = '已复制';
+      } catch (_) {
+        const field = document.createElement('textarea');
+        field.value = url;
+        field.readOnly = true;
+        field.className = 'share-copy-fallback';
+        panel.append(field);
+        field.focus();
+        field.select();
+        copy.textContent = '链接已选中，请复制';
+      }
+      window.setTimeout(() => { copy.textContent = '复制短链接'; }, 1800);
+    });
+    const download = document.createElement('a');
+    download.className = 'text-button share-qr-download';
+    download.href = qr;
+    download.download = 'lanparcel-分享二维码.png';
+    download.textContent = '下载二维码';
+    actions.append(copy, download);
+    details.append(hint, link, actions);
+    if (expiresAt || value.expiresAt || value.expires_at) {
+      const expiry = document.createElement('small');
+      expiry.className = 'share-result-expiration';
+      expiry.dataset.expiresAt = expiresAt || value.expiresAt || value.expires_at;
+      expiry.textContent = expirationText(expiry.dataset.expiresAt);
+      details.append(expiry);
+    } else {
+      const unlimited = document.createElement('small');
+      unlimited.className = 'share-result-expiration';
+      unlimited.textContent = '有效期：不限期';
+      details.append(unlimited);
+    }
+    panel.append(preview, details);
+    container.append(panel);
+    return true;
+  }
+
+  async function createShare(path) {
+    return requestJSON(apiURL('/api/shares'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths: [path] }),
+    });
   }
 
   function formatSize(bytes) {
@@ -502,6 +596,32 @@
     const count = selected.size;
     $('#selection-bar').hidden = count === 0;
     $('#selected-count').textContent = count;
+    const selectedItems = Array.from(selected.values());
+    const totalSize = selectedItems.reduce((total, item) => total + item.size, 0);
+    $('#selected-size').textContent = totalSize ? formatSize(totalSize) : '0 B';
+    const list = $('#selected-files');
+    list.replaceChildren();
+    for (const item of selectedItems) {
+      const row = document.createElement('div');
+      row.className = 'selection-file';
+      const name = document.createElement('span');
+      name.className = 'selection-file-name';
+      name.textContent = item.path;
+      name.title = item.path;
+      const size = document.createElement('small');
+      size.textContent = formatSize(item.size);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'selection-remove';
+      remove.setAttribute('aria-label', `从队列移除 ${item.path}`);
+      remove.textContent = '移除';
+      remove.addEventListener('click', () => {
+        selected.delete(item.path);
+        updateSelection();
+      });
+      row.append(name, size, remove);
+      list.append(row);
+    }
     $('#download-zip').disabled = count < 2;
     $('#download-zip').title = count < 2 ? '请选择至少两个文件' : '';
     $('#create-share').disabled = count === 0;
@@ -529,7 +649,7 @@
         checkbox.dataset.path = item.path;
         checkbox.checked = selected.has(item.path);
         checkbox.addEventListener('change', () => {
-          if (checkbox.checked) selected.add(item.path); else selected.delete(item.path);
+          if (checkbox.checked) selected.set(item.path, item); else selected.delete(item.path);
           updateSelection();
         });
         checkCell.append(checkbox);
@@ -603,8 +723,7 @@
     try {
       const data = await requestJSON(apiURL('/api/list', { path: currentPath, q: $('#search').value.trim() }));
       entries = (data.entries || data.items || data.files || []).map(normalizeEntry);
-      const present = new Set(entries.filter((item) => !item.isDir).map((item) => item.path));
-      for (const item of selected) if (!present.has(item)) selected.delete(item);
+      for (const item of entries) if (selected.has(item.path)) selected.set(item.path, item);
       renderBreadcrumbs();
       renderRows();
     } catch (error) {
@@ -620,7 +739,6 @@
   function navigate(path) {
     currentPath = cleanPath(path);
     if (!folderUploading) folderDestination = currentPath;
-    selected.clear();
     if (folderFiles.length) updateFolderSelection();
     loadFiles();
   }
@@ -659,6 +777,7 @@
       bar.style.width = `${job.state === 'success' ? 100 : job.progress}%`;
       track.append(bar);
       item.append(name, status, track);
+      if (job.state === 'success' && job.share) appendShareDetails(item, job.share, job.expiresAt);
       list.append(item);
     }
     $('#uploads').hidden = uploadJobs.size === 0;
@@ -687,6 +806,9 @@
         try {
           response = JSON.parse(xhr.responseText);
           job.expiresAt = response.expiresAt || response.expires_at || response.files?.[0]?.expiresAt || response.files?.[0]?.expires_at || '';
+          job.share = response.shareURL || response.shortURL || response.qrURL
+            ? response
+            : response.files?.[0];
         } catch (_) {}
         job.state = 'success';
         job.progress = 100;
@@ -855,6 +977,13 @@
       }
       results.append(row);
     }
+    if (folderShare) {
+      const heading = document.createElement('div');
+      heading.className = 'folder-share-heading';
+      heading.textContent = '文件夹分享';
+      results.prepend(heading);
+      appendShareDetails(results, folderShare, folderShare.expiresAt || folderShare.expires_at);
+    }
   }
 
   function folderUploadFailure(message, responseReceived = false) {
@@ -875,6 +1004,7 @@
     folderUploading = true;
     folderProgress = 0;
     folderResults = [];
+    folderShare = null;
     updateFolderSelection();
 
     const form = new FormData();
@@ -913,6 +1043,7 @@
         return;
       }
       const results = Array.isArray(response.files) ? response.files : [];
+      folderShare = response.shareURL || response.shortURL || response.qrURL ? response : null;
       const resultsByPath = new Map();
       for (const result of results) {
         const path = result.relativePath || '';
@@ -1126,7 +1257,7 @@
     form.action = apiURL('/api/zip');
     form.target = '_self';
     form.hidden = true;
-    for (const path of selected) {
+    for (const path of selected.keys()) {
       const field = document.createElement('input');
       field.type = 'hidden';
       field.name = 'path';

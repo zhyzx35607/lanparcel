@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"image/png"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -21,6 +22,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/makiuchi-d/gozxing"
+	qrreader "github.com/makiuchi-d/gozxing/qrcode"
 )
 
 // TestTransferE2E builds and starts the real executable, then exercises its HTTP API.
@@ -125,6 +129,7 @@ func TestTransferE2E(t *testing.T) {
 	if got := downloadFile(t, client, base, "手机照片.jpg"); string(got) != "照片字节内容" {
 		t.Fatalf("上传文件内容不匹配：%q", got)
 	}
+	verifyShareE2E(t, client, base)
 	verifyFolderUpload(t, client, base, share)
 	uploadFileStream(t, client, base, "", "大文件.bin", largeSource)
 	assertDownloadMatches(t, client, base, "大文件.bin", largeSource)
@@ -254,6 +259,14 @@ type folderUploadResult struct {
 	RemainingSeconds int64      `json:"remainingSeconds"`
 }
 
+type folderUploadResponse struct {
+	Files    []folderUploadResult `json:"files"`
+	ShareID  string               `json:"shareId"`
+	ShareURL string               `json:"shareURL"`
+	ShortURL string               `json:"shortURL"`
+	QRURL    string               `json:"qrURL"`
+}
+
 func verifyFolderUpload(t *testing.T, client *http.Client, base *url.URL, share string) {
 	t.Helper()
 	files := []folderUploadInput{
@@ -265,14 +278,15 @@ func verifyFolderUpload(t *testing.T, client *http.Client, base *url.URL, share 
 
 	first := postFolderUpload(t, client, base, "rename", files, "")
 	firstNames := map[string]string{"资料/子目录文件.txt": "子目录文件 (1).txt"}
-	assertFolderUploadResults(t, first, files, "uploaded", firstNames)
+	assertFolderUploadResults(t, first.Files, files, "uploaded", firstNames)
+	assertFolderUploadShare(t, first, base)
 	assertFolderUploadFiles(t, client, base, share, files, firstNames)
 	if got := readShareFile(t, share, "资料/子目录文件.txt"); string(got) != "目录内容" {
 		t.Fatalf("另存时覆盖了原有文件：%q", got)
 	}
 
 	skipped := postFolderUpload(t, client, base, "skip", files, "")
-	assertFolderUploadResults(t, skipped, files, "skipped", nil)
+	assertFolderUploadResults(t, skipped.Files, files, "skipped", nil)
 	assertFolderUploadFiles(t, client, base, share, files, firstNames)
 	if got := readShareFile(t, share, "资料/子目录文件.txt"); string(got) != "目录内容" {
 		t.Fatalf("跳过重名文件时改动了原有文件：%q", got)
@@ -285,12 +299,12 @@ func verifyFolderUpload(t *testing.T, client *http.Client, base *url.URL, share 
 		"相册/家庭/照片集/精选/照片.jpg":     "照片 (1).jpg",
 		"资料/子目录文件.txt":            "子目录文件 (2).txt",
 	}
-	assertFolderUploadResults(t, renamed, files, "uploaded", secondNames)
+	assertFolderUploadResults(t, renamed.Files, files, "uploaded", secondNames)
 	assertFolderUploadFiles(t, client, base, share, files, firstNames)
 	assertFolderUploadFiles(t, client, base, share, files, secondNames)
 }
 
-func postFolderUpload(t *testing.T, client *http.Client, base *url.URL, conflict string, files []folderUploadInput, expiresIn string) []folderUploadResult {
+func postFolderUpload(t *testing.T, client *http.Client, base *url.URL, conflict string, files []folderUploadInput, expiresIn string) folderUploadResponse {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
@@ -328,13 +342,24 @@ func postFolderUpload(t *testing.T, client *http.Client, base *url.URL, conflict
 		result, _ := io.ReadAll(response.Body)
 		t.Fatalf("上传文件夹返回 %s：%s", response.Status, result)
 	}
-	var result struct {
-		Files []folderUploadResult `json:"files"`
-	}
+	var result folderUploadResponse
 	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
 		t.Fatalf("解析文件夹上传结果失败：%v", err)
 	}
-	return result.Files
+	return result
+}
+
+func assertFolderUploadShare(t *testing.T, result folderUploadResponse, base *url.URL) {
+	t.Helper()
+	if result.ShareID == "" || result.ShareURL == "" || result.ShortURL != result.ShareURL || result.QRURL == "" {
+		t.Fatalf("文件夹上传结果缺少分享短链接或二维码地址：%+v", result)
+	}
+	if got, want := result.ShortURL, base.ResolveReference(&url.URL{Path: "/s/" + result.ShareID}).String(); got != want {
+		t.Fatalf("文件夹短链接错误：得到 %q，预期 %q", got, want)
+	}
+	if got, want := result.QRURL, base.ResolveReference(&url.URL{Path: "/api/share/" + result.ShareID + "/qr.png"}).String(); got != want {
+		t.Fatalf("文件夹二维码地址错误：得到 %q，预期 %q", got, want)
+	}
 }
 
 func assertFolderUploadResults(t *testing.T, results []folderUploadResult, files []folderUploadInput, status string, names map[string]string) {
@@ -617,17 +642,18 @@ func verifyFolderExpiration(t *testing.T, client *http.Client, base *url.URL) {
 	t.Helper()
 	const relativePath = "资料/限时目录上传.txt"
 	const content = "文件夹上传也应支持有效期"
-	results := postFolderUpload(t, client, base, "rename", []folderUploadInput{{path: relativePath, content: []byte(content)}}, "2s")
-	if len(results) != 1 || results[0].RelativePath != relativePath || results[0].Status != "uploaded" || results[0].ExpiresAt == nil || results[0].RemainingSeconds <= 0 {
-		t.Fatalf("文件夹上传结果缺少到期时间或剩余时长：%+v", results)
+	result := postFolderUpload(t, client, base, "rename", []folderUploadInput{{path: relativePath, content: []byte(content)}}, "2s")
+	if len(result.Files) != 1 || result.Files[0].RelativePath != relativePath || result.Files[0].Status != "uploaded" || result.Files[0].ExpiresAt == nil || result.Files[0].RemainingSeconds <= 0 {
+		t.Fatalf("文件夹上传结果缺少到期时间或剩余时长：%+v", result)
 	}
+	assertFolderUploadShare(t, result, base)
 	if got := downloadFile(t, client, base, relativePath); string(got) != content {
 		t.Fatalf("到期前的限时目录文件下载内容错误：%q", got)
 	}
 	entries := listDirectory(t, client, base, "资料")
 	for _, item := range entries {
 		if item.Name == filepath.Base(relativePath) {
-			if item.ExpiresAt == nil || !item.ExpiresAt.Equal(*results[0].ExpiresAt) || item.RemainingSeconds <= 0 {
+			if item.ExpiresAt == nil || !item.ExpiresAt.Equal(*result.Files[0].ExpiresAt) || item.RemainingSeconds <= 0 {
 				t.Fatalf("文件夹上传文件列表没有展示有效期：%+v", item)
 			}
 			return
@@ -685,6 +711,148 @@ func uploadFiles(t *testing.T, client *http.Client, base *url.URL, directory str
 		result, _ := io.ReadAll(response.Body)
 		t.Fatalf("上传文件返回 %s：%s", response.Status, result)
 	}
+}
+
+func verifyShareE2E(t *testing.T, client *http.Client, base *url.URL) {
+	t.Helper()
+	const fileName = "手机分享.txt"
+	wantContents := []byte("由真实上传生成二维码和短链接")
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("files", fileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(wantContents); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	uploadURL := apiURL(base, "/api/upload", url.Values{"expiresIn": []string{"24h"}})
+	request, err := http.NewRequest(http.MethodPost, uploadURL, &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("上传分享冒烟文件失败：%v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusCreated {
+		contents, _ := io.ReadAll(response.Body)
+		t.Fatalf("上传分享冒烟文件返回 %s：%s", response.Status, contents)
+	}
+	var uploaded struct {
+		ID        string     `json:"shareId"`
+		ShareURL  string     `json:"shareURL"`
+		ShortURL  string     `json:"shortURL"`
+		QRURL     string     `json:"qrURL"`
+		ExpiresAt *time.Time `json:"expiresAt"`
+		Files     []struct {
+			Name string `json:"name"`
+			Path string `json:"path"`
+			Size int64  `json:"size"`
+		} `json:"files"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&uploaded); err != nil {
+		t.Fatalf("解析上传分享结果失败：%v", err)
+	}
+	if uploaded.ID == "" || uploaded.ShareURL == "" || uploaded.ShortURL == "" || uploaded.QRURL == "" || len(uploaded.Files) != 1 || uploaded.Files[0].Name != fileName || uploaded.Files[0].Size != int64(len(wantContents)) {
+		t.Fatalf("上传没有返回完整的分享链接和二维码：%+v", uploaded)
+	}
+	if uploaded.ExpiresAt == nil || !uploaded.ExpiresAt.After(time.Now()) {
+		t.Fatalf("分享结果未保留上传文件的有效期：%+v", uploaded.ExpiresAt)
+	}
+
+	shortURL := resolveShareURL(t, base, uploaded.ShortURL)
+	if shortURL.Path != "/s/"+uploaded.ID {
+		t.Fatalf("短链接没有指向分享详情页：%s", shortURL)
+	}
+	anonymous := &http.Client{Timeout: 15 * time.Second}
+	pageResponse, err := anonymous.Get(shortURL.String())
+	if err != nil {
+		t.Fatalf("匿名访问短链接失败：%v", err)
+	}
+	page, readErr := io.ReadAll(pageResponse.Body)
+	pageResponse.Body.Close()
+	if readErr != nil || pageResponse.StatusCode != http.StatusOK || !strings.Contains(pageResponse.Header.Get("Content-Type"), "text/html") || !strings.Contains(string(page), "lang=\"zh-CN\"") {
+		t.Fatalf("短链接没有打开简体中文分享页：HTTP %s，读取错误 %v", pageResponse.Status, readErr)
+	}
+
+	shareResponse, err := anonymous.Get(apiURL(base, "/api/share/"+uploaded.ID, nil))
+	if err != nil {
+		t.Fatalf("读取公开分享详情失败：%v", err)
+	}
+	var shared struct {
+		ID        string     `json:"shareId"`
+		ExpiresAt *time.Time `json:"expiresAt"`
+		Files     []struct {
+			Name        string `json:"name"`
+			DownloadURL string `json:"downloadURL"`
+		} `json:"files"`
+	}
+	if shareResponse.StatusCode != http.StatusOK {
+		contents, _ := io.ReadAll(shareResponse.Body)
+		shareResponse.Body.Close()
+		t.Fatalf("公开分享详情返回 %s：%s", shareResponse.Status, contents)
+	}
+	if err := json.NewDecoder(shareResponse.Body).Decode(&shared); err != nil {
+		shareResponse.Body.Close()
+		t.Fatalf("解析公开分享详情失败：%v", err)
+	}
+	shareResponse.Body.Close()
+	if shared.ID != uploaded.ID || shared.ExpiresAt == nil || len(shared.Files) != 1 || shared.Files[0].Name != fileName || shared.Files[0].DownloadURL == "" {
+		t.Fatalf("分享详情没有保留文件和有效期：%+v", shared)
+	}
+	fileResponse, err := anonymous.Get(resolveShareURL(t, base, shared.Files[0].DownloadURL).String())
+	if err != nil {
+		t.Fatalf("通过分享详情下载文件失败：%v", err)
+	}
+	gotContents, readErr := io.ReadAll(fileResponse.Body)
+	fileResponse.Body.Close()
+	if readErr != nil || fileResponse.StatusCode != http.StatusOK || !bytes.Equal(gotContents, wantContents) {
+		t.Fatalf("分享下载内容不匹配：HTTP %s，读取错误 %v，内容 %q", fileResponse.Status, readErr, gotContents)
+	}
+
+	qrResponse, err := anonymous.Get(resolveShareURL(t, base, uploaded.QRURL).String())
+	if err != nil {
+		t.Fatalf("下载分享二维码失败：%v", err)
+	}
+	qrImage, readErr := png.Decode(qrResponse.Body)
+	qrResponse.Body.Close()
+	if readErr != nil || qrResponse.StatusCode != http.StatusOK || !strings.HasPrefix(qrResponse.Header.Get("Content-Type"), "image/png") {
+		t.Fatalf("分享二维码不是有效 PNG：HTTP %s，读取错误 %v", qrResponse.Status, readErr)
+	}
+	width, height := qrImage.Bounds().Dx(), qrImage.Bounds().Dy()
+	pixels := make([]int, width*height)
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			r, g, b, _ := qrImage.At(x+qrImage.Bounds().Min.X, y+qrImage.Bounds().Min.Y).RGBA()
+			pixels[y*width+x] = int((r>>8)<<16 | (g>>8)<<8 | b>>8)
+		}
+	}
+	bitmap, err := gozxing.NewBinaryBitmap(gozxing.NewHybridBinarizer(gozxing.NewRGBLuminanceSource(width, height, pixels)))
+	if err != nil {
+		t.Fatalf("读取二维码图像失败：%v", err)
+	}
+	decoded, err := qrreader.NewQRCodeReader().Decode(bitmap, nil)
+	if err != nil {
+		t.Fatalf("二维码图片无法被扫码器识别：%v", err)
+	}
+	if decoded.GetText() != uploaded.ShortURL {
+		t.Fatalf("二维码内容没有指向短链接：得到 %q，预期 %q", decoded.GetText(), uploaded.ShortURL)
+	}
+}
+
+func resolveShareURL(t *testing.T, base *url.URL, raw string) *url.URL {
+	t.Helper()
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("分享地址格式无效 %q：%v", raw, err)
+	}
+	return base.ResolveReference(parsed)
 }
 
 func downloadFile(t *testing.T, client *http.Client, base *url.URL, path string) []byte {

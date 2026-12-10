@@ -141,7 +141,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.authorize(w, r) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			if r.URL.Path == "/app.js" || r.URL.Path == "/request.js" || r.URL.Path == "/style.css" {
+			if r.URL.Path == "/app.js" || r.URL.Path == "/request.js" || r.URL.Path == "/style.css" || r.URL.Path == "/share.js" || r.URL.Path == "/share.css" {
 				s.serveStatic(w, r, r.URL.Path)
 				return
 			}
@@ -246,6 +246,8 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		default:
 			methodNotAllowed(w)
 		}
+	case "/api/shares":
+		s.createShareEndpoint(w, r)
 	case "/api/list":
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w)
@@ -1334,17 +1336,27 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "没有收到文件", http.StatusBadRequest)
 		return
 	}
+	var expiresAt *time.Time
+	var remaining *int64
 	if hasExpiration && expirationDuration > 0 {
-		expiresAt := time.Now().Add(expirationDuration)
-		if err := s.expiration.Set(uploadedPaths, expiresAt); err != nil {
+		expirationTime := time.Now().Add(expirationDuration)
+		if err := s.expiration.Set(uploadedPaths, expirationTime); err != nil {
 			removeFiles(createdFiles)
 			http.Error(w, "保存文件有效期失败", http.StatusInternalServerError)
 			return
 		}
-		remaining := remainingSeconds(expiresAt, time.Now())
+		remainingValue := remainingSeconds(expirationTime, time.Now())
+		remaining = &remainingValue
 		for i := range uploaded {
-			uploaded[i].ExpiresAt = &expiresAt
-			uploaded[i].RemainingSeconds = &remaining
+			uploaded[i].ExpiresAt = &expirationTime
+			uploaded[i].RemainingSeconds = remaining
+		}
+		expiresAt = &expirationTime
+	} else {
+		if err := s.expiration.Clear(uploadedPaths); err != nil {
+			removeFiles(createdFiles)
+			http.Error(w, "清除文件有效期失败", http.StatusInternalServerError)
+			return
 		}
 		share, err := s.createShareResponse(r, uploadedPaths)
 		if err != nil {
@@ -1362,8 +1374,11 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if err := s.expiration.Clear(uploadedPaths); err != nil {
-		http.Error(w, "清除文件有效期失败", http.StatusInternalServerError)
+	links, err := s.createUploadedShare(r, uploadedPaths)
+	if err != nil {
+		removeFiles(createdFiles)
+		_ = s.expiration.Clear(uploadedPaths)
+		http.Error(w, "创建分享链接失败", http.StatusInternalServerError)
 		return
 	}
 	share, err := s.createShareResponse(r, uploadedPaths)
