@@ -7,6 +7,66 @@ import (
 	"time"
 )
 
+func TestOpenRejectsSymlinkedStorePaths(t *testing.T) {
+	t.Run("directory", func(t *testing.T) {
+		root, target := t.TempDir(), t.TempDir()
+		if err := os.Symlink(target, filepath.Join(root, ".lanparcel")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if _, err := Open(root); err == nil {
+			t.Fatal("expected a symlinked store directory to be rejected")
+		}
+	})
+
+	t.Run("manifest", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, ".lanparcel")
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		outside := filepath.Join(root, "outside.json")
+		if err := os.WriteFile(outside, []byte(`{}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(dir, "qr-shares.json")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if _, err := Open(root); err == nil {
+			t.Fatal("expected a symlinked manifest to be rejected")
+		}
+	})
+}
+
+func TestOpenRestrictsStorePermissions(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".lanparcel")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "qr-shares.json")
+	if err := os.WriteFile(path, []byte(`{}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(root); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]os.FileMode{dir: 0700, path: 0600} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s permissions = %04o, want %04o", path, got, want)
+		}
+	}
+}
+
 func TestOpenLegacyShareWithoutExpiration(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, ".lanparcel")
