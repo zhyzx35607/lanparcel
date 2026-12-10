@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "test:browser": "node scripts/verify-folder-upload.mjs",
-    "test:share-lifecycle": "node scripts/verify-expiring-share.mjs"
+    "test:share-lifecycle": "node scripts/verify-expiring-share.mjs",
+    "test:recent-transfers": "node scripts/verify-recent-transfers.mjs"
   },
   "devDependencies": {
     "playwright": "1.65.2"

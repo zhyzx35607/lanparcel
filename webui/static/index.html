@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/share.css">
   <link rel="stylesheet" href="/text-transfer.css">
   <link rel="stylesheet" href="/file-expiration.css">
-  <link rel="stylesheet" href="/share.css">
+  <link rel="stylesheet" href="/recent-transfers.css">
 </head>
 <body>
   <main class="shell">
@@ -130,6 +130,19 @@
       <div id="share-result-list" class="share-result-list"></div>
     </section>
     <div id="share-error" class="notice notice-error" role="alert" hidden></div>
+
+    <section id="recent-transfers" class="recent-transfers" aria-labelledby="recent-transfers-title">
+      <div class="section-heading recent-transfers-heading">
+        <h2 id="recent-transfers-title">最近分享过</h2>
+        <div class="recent-transfers-actions">
+          <button id="refresh-recent-transfers" class="text-button" type="button">刷新</button>
+          <button id="clear-recent-transfers" class="text-button" type="button">清空记录</button>
+        </div>
+      </div>
+      <div id="recent-transfer-list" class="recent-transfer-list" aria-live="polite"></div>
+      <p id="recent-transfers-empty" class="recent-transfers-empty" hidden>还没有分享记录，成功分享文件或文件夹后会显示在这里。</p>
+      <div id="recent-transfers-error" class="notice notice-error" role="alert" hidden></div>
+    </section>
 
     <section id="text-transfer" class="text-transfer-panel" aria-labelledby="text-transfer-title">
       <div class="text-transfer-heading">

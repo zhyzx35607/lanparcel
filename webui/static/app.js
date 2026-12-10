@@ -8,6 +8,7 @@
   const selected = new Map();
   const uploadJobs = new Map();
   const shareResults = new Map();
+  let recentTransfers = [];
   let folderFiles = [];
   let folderDestination = '';
   let folderResults = [];
@@ -195,6 +196,111 @@
     return `到期 ${formatDate(value)} · ${formatRemaining(value)}`;
   }
 
+  function normalizeRecentTransfer(item) {
+    return {
+      id: item.id,
+      name: item.name,
+      size: item.size,
+      isDir: item.isDir,
+      sharedAt: item.sharedAt,
+      exists: item.exists,
+    };
+  }
+
+  function renderRecentTransfers() {
+    const list = $('#recent-transfer-list');
+    const empty = $('#recent-transfers-empty');
+    const clear = $('#clear-recent-transfers');
+    list.replaceChildren();
+    empty.hidden = recentTransfers.length !== 0;
+    clear.disabled = recentTransfers.length === 0;
+
+    for (const item of recentTransfers) {
+      const card = document.createElement('article');
+      card.className = 'recent-transfer-card';
+      card.dataset.recentId = item.id;
+
+      const info = document.createElement('div');
+      info.className = 'recent-transfer-info';
+      const name = document.createElement('strong');
+      name.className = 'recent-transfer-name';
+      name.textContent = item.name;
+      name.title = item.name;
+      const meta = document.createElement('small');
+      meta.className = 'recent-transfer-meta';
+      meta.textContent = `${item.isDir ? '文件夹' : '文件'} · ${formatSize(item.size)} · 上次分享 ${formatDate(item.sharedAt)}`;
+      const status = document.createElement('span');
+      status.className = `recent-transfer-status ${item.exists ? 'is-available' : 'is-missing'}`;
+      status.setAttribute('role', 'status');
+      status.textContent = item.exists ? '源文件仍存在，可以再次分享' : '源文件已移动或删除，无法再次分享';
+      info.append(name, meta, status);
+
+      const actions = document.createElement('div');
+      actions.className = 'recent-transfer-actions';
+      const share = document.createElement('button');
+      share.type = 'button';
+      share.className = 'button button-primary recent-transfer-share';
+      share.dataset.recentId = item.id;
+      share.dataset.recentAction = 'share';
+      share.textContent = '再次分享';
+      share.disabled = !item.exists;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'text-button recent-transfer-delete';
+      remove.dataset.recentId = item.id;
+      remove.dataset.recentAction = 'delete';
+      remove.textContent = '删除记录';
+      actions.append(share, remove);
+      card.append(info, actions);
+      list.append(card);
+    }
+  }
+
+  async function loadRecentTransfers() {
+    const error = $('#recent-transfers-error');
+    try {
+      const response = await requestJSON(apiURL('/api/recent-transfers'));
+      recentTransfers = response.items.map(normalizeRecentTransfer);
+      renderRecentTransfers();
+      error.hidden = true;
+    } catch (failure) {
+      error.textContent = `读取最近分享记录失败：${failure.message}`;
+      error.hidden = false;
+    }
+  }
+
+  async function deleteRecentTransfer(id) {
+    await requestJSON(apiURL(`/api/recent-transfers/${encodeURIComponent(id)}`), { method: 'DELETE' });
+    await loadRecentTransfers();
+  }
+
+  async function createRecentTransferShare(item) {
+    const response = await requestJSON(apiURL(`/api/recent-transfers/${encodeURIComponent(item.id)}/share`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(readShareExpiry('manual')),
+    });
+    const share = addShareResult(`recent-${item.id}-${Date.now()}`, response, item.name);
+    if (!share.url) throw new Error('服务器未返回分享短链接');
+    $('#share-error').hidden = true;
+    await loadRecentTransfers();
+    return share;
+  }
+
+  async function clearRecentTransfers() {
+    const button = $('#clear-recent-transfers');
+    button.disabled = true;
+    try {
+      await requestJSON(apiURL('/api/recent-transfers'), { method: 'DELETE' });
+      await loadRecentTransfers();
+    } catch (failure) {
+      const error = $('#recent-transfers-error');
+      error.textContent = `清空最近分享记录失败：${failure.message}`;
+      error.hidden = false;
+      button.disabled = false;
+    }
+  }
+
   function normalizeShare(share = {}, fallbackName = '分享文件') {
     const id = share.id || share.shareId || share.share_id || '';
     const url = share.url || share.shareURL || share.shareUrl || share.share_url || (id ? `/s/${encodeURIComponent(id)}` : '');
@@ -322,6 +428,7 @@
     const share = addShareResult(key, response, fallbackName);
     if (!share.url) throw new Error('服务器未返回分享短链接');
     $('#share-error').hidden = true;
+    await loadRecentTransfers();
     return share;
   }
 
@@ -1024,6 +1131,7 @@
     const direct = normalizeShare({ ...response, ...uploaded, expiresAt: job.shareExpiresAt }, uploaded.name || job.file.name);
     if (direct.url) {
       addShareResult(`upload-${job.id}`, { ...response, ...uploaded, expiresAt: job.shareExpiresAt }, uploaded.name || job.file.name);
+      await loadRecentTransfers();
       return direct;
     }
     const name = uploaded.name || job.file.name;
@@ -1282,6 +1390,7 @@
         publish.then(() => {
           $('#folder-error').hidden = true;
           $('#share-error').hidden = true;
+          loadRecentTransfers();
           $('#share-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
         }).catch((error) => {
           $('#folder-error').textContent = `文件夹已上传，但分享链接生成失败：${error.message}`;
@@ -1432,6 +1541,44 @@
     const manageButton = event.target.closest('.share-manage-extend, .share-manage-close');
     if (manageButton) await manageShare(manageButton);
   });
+  $('#recent-transfer-list').addEventListener('click', async (event) => {
+    const shareButton = event.target.closest('.recent-transfer-share');
+    if (shareButton) {
+      const item = recentTransfers.find((entry) => entry.id === shareButton.dataset.recentId);
+      if (!item || !item.exists) return;
+      shareButton.disabled = true;
+      shareButton.textContent = '正在生成…';
+      $('#share-error').hidden = true;
+      try {
+        await createRecentTransferShare(item);
+        $('#share-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (failure) {
+        $('#share-error').textContent = `再次分享失败：${failure.message}`;
+        $('#share-error').hidden = false;
+        await loadRecentTransfers();
+      } finally {
+        if (shareButton.isConnected) {
+          shareButton.disabled = !item.exists;
+          shareButton.textContent = '再次分享';
+        }
+      }
+      return;
+    }
+
+    const removeButton = event.target.closest('.recent-transfer-delete');
+    if (!removeButton) return;
+    removeButton.disabled = true;
+    try {
+      await deleteRecentTransfer(removeButton.dataset.recentId);
+    } catch (failure) {
+      const error = $('#recent-transfers-error');
+      error.textContent = `删除最近分享记录失败：${failure.message}`;
+      error.hidden = false;
+      if (removeButton.isConnected) removeButton.disabled = false;
+    }
+  });
+  $('#refresh-recent-transfers').addEventListener('click', loadRecentTransfers);
+  $('#clear-recent-transfers').addEventListener('click', clearRecentTransfers);
   $('#create-share').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     if (!selected.size) return;
@@ -1547,6 +1694,7 @@
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       loadRequests();
+      loadRecentTransfers();
       refreshExpirationLabels();
     }
   });
@@ -1558,4 +1706,5 @@
   });
   loadFiles();
   loadRequests();
+  loadRecentTransfers();
 })();
