@@ -4,8 +4,14 @@
   let currentPath = '';
   let entries = [];
   let searchTimer;
+  let requestsLoading = false;
   const selected = new Set();
   const uploadJobs = new Map();
+  let folderFiles = [];
+  let folderDestination = '';
+  let folderResults = [];
+  let folderProgress = 0;
+  let folderUploading = false;
 
   function apiURL(path, params = {}) {
     const query = new URLSearchParams(params);
@@ -51,6 +57,102 @@
     if (!value) return '—';
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(date);
+  }
+
+  function renderTextNotes(notes) {
+    const list = $('#text-note-list');
+    list.replaceChildren();
+    if (!notes.length) {
+      const empty = document.createElement('p');
+      empty.className = 'text-notes-empty';
+      empty.textContent = '还没有便签，发送后会显示在这里。';
+      list.append(empty);
+      return;
+    }
+
+    for (const note of notes) {
+      const card = document.createElement('article');
+      card.className = 'text-note-card';
+      card.dataset.noteId = note.id;
+
+      const heading = document.createElement('div');
+      heading.className = 'text-note-card-heading';
+      const source = document.createElement('div');
+      source.className = 'text-note-source';
+      const device = document.createElement('strong');
+      device.textContent = note.deviceName;
+      const created = document.createElement('time');
+      created.dateTime = note.createdAt;
+      created.textContent = formatDate(note.createdAt);
+      source.append(device, created);
+
+      const actions = document.createElement('div');
+      actions.className = 'text-note-actions';
+      if (note.text.length > 500) {
+        const expand = document.createElement('button');
+        expand.type = 'button';
+        expand.className = 'text-button note-expand';
+        expand.textContent = '展开';
+        actions.append(expand);
+      }
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'text-button note-copy';
+      copy.textContent = '复制';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'text-button note-delete';
+      remove.textContent = '删除';
+      actions.append(copy, remove);
+      heading.append(source, actions);
+
+      const content = document.createElement('pre');
+      content.className = `text-note-content${note.text.length > 500 ? ' collapsed' : ''}`;
+      content.textContent = note.text;
+      const manualCopy = document.createElement('textarea');
+      manualCopy.className = 'text-note-manual-copy';
+      manualCopy.readOnly = true;
+      manualCopy.value = note.text;
+      manualCopy.setAttribute('aria-label', '选择文字后手动复制');
+      manualCopy.hidden = true;
+      const manualCopyHint = document.createElement('p');
+      manualCopyHint.className = 'text-note-copy-hint';
+      manualCopyHint.textContent = '文字已选中，请使用设备的复制操作。';
+      manualCopyHint.hidden = true;
+      manualCopyHint.setAttribute('role', 'status');
+      card.append(heading, content, manualCopy, manualCopyHint);
+      list.append(card);
+    }
+  }
+
+  async function loadTextNotes() {
+    const error = $('#text-transfer-error');
+    error.hidden = true;
+    try {
+      const data = await requestJSON(apiURL('/api/text-transfer'));
+      renderTextNotes(data.notes || []);
+    } catch (failure) {
+      error.textContent = `读取便签失败：${failure.message}`;
+      error.hidden = false;
+    }
+  }
+
+  async function copyTextNote(button) {
+    const card = button.closest('.text-note-card');
+    const text = card.querySelector('.text-note-content').textContent;
+    const manualCopy = card.querySelector('.text-note-manual-copy');
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('当前浏览器不支持直接复制');
+      await navigator.clipboard.writeText(text);
+      button.textContent = '已复制';
+      window.setTimeout(() => { button.textContent = '复制'; }, 1600);
+    } catch (_) {
+      manualCopy.hidden = false;
+      manualCopy.focus();
+      manualCopy.select();
+      card.querySelector('.text-note-copy-hint').hidden = false;
+      button.textContent = '已选中';
+    }
   }
 
   function requestVisitorURL(item) {
@@ -181,6 +283,8 @@
   }
 
   async function loadRequests() {
+    if (requestsLoading) return;
+    requestsLoading = true;
     const error = $('#request-error');
     error.hidden = true;
     try {
@@ -190,6 +294,8 @@
     } catch (failure) {
       error.textContent = `无法读取上传请求：${failure.message}`;
       error.hidden = false;
+    } finally {
+      requestsLoading = false;
     }
   }
 
@@ -346,7 +452,9 @@
 
   function navigate(path) {
     currentPath = cleanPath(path);
+    if (!folderUploading) folderDestination = currentPath;
     selected.clear();
+    if (folderFiles.length) updateFolderSelection();
     loadFiles();
   }
 
@@ -429,8 +537,284 @@
     $('#file-input').value = '';
   }
 
+  function folderFilePath(file) {
+    return file.webkitRelativePath || file.name;
+  }
+
+  function createFolderTree(files) {
+    const root = { children: new Map() };
+    for (const file of files) {
+      const parts = folderFilePath(file).split('/').filter(Boolean);
+      let current = root;
+      parts.forEach((part, index) => {
+        if (!current.children.has(part)) current.children.set(part, { children: new Map(), file: null });
+        current = current.children.get(part);
+        if (index === parts.length - 1) current.file = file;
+      });
+    }
+    return root;
+  }
+
+  function renderFolderTreeNode(parent, node, name) {
+    const item = document.createElement('li');
+    if (node.file) {
+      item.className = 'folder-tree-file';
+      const label = document.createElement('span');
+      label.textContent = `▧ ${name}`;
+      const size = document.createElement('small');
+      size.textContent = formatSize(node.file.size) === '—' ? '0 B' : formatSize(node.file.size);
+      item.append(label, size);
+      parent.append(item);
+      return;
+    }
+
+    item.className = 'folder-tree-directory';
+    const details = document.createElement('details');
+    details.open = true;
+    const summary = document.createElement('summary');
+    summary.textContent = `▰ ${name}`;
+    const children = document.createElement('ul');
+    const sortedChildren = [...node.children.entries()].sort(([leftName, left], [rightName, right]) => {
+      if (Boolean(left.file) !== Boolean(right.file)) return left.file ? 1 : -1;
+      return leftName.localeCompare(rightName, 'zh-CN');
+    });
+    for (const [childName, child] of sortedChildren) renderFolderTreeNode(children, child, childName);
+    details.append(summary, children);
+    item.append(details);
+    parent.append(item);
+  }
+
+  function selectedConflictMode() {
+    return document.querySelector('input[name="folder-conflict"]:checked')?.value || '';
+  }
+
+  function updateFolderSelection() {
+    const section = $('#folder-selection');
+    section.hidden = folderFiles.length === 0;
+    if (!folderFiles.length) return;
+
+    const totalSize = folderFiles.reduce((sum, file) => sum + file.size, 0);
+    const displaySize = totalSize === 0 ? '0 B' : formatSize(totalSize);
+    $('#folder-summary').textContent = `${folderFiles.length} 个文件 · ${displaySize}`;
+    $('#folder-destination').textContent = `接收位置：${folderDestination || '分享目录根目录'}`;
+
+    const tree = $('#folder-tree');
+    tree.replaceChildren();
+    const root = createFolderTree(folderFiles);
+    const list = document.createElement('ul');
+    for (const [name, node] of root.children) renderFolderTreeNode(list, node, name);
+    tree.append(list);
+
+    const conflictInputs = [...document.querySelectorAll('input[name="folder-conflict"]')];
+    for (const input of conflictInputs) input.disabled = folderUploading;
+    $('#folder-upload').disabled = folderUploading || !selectedConflictMode();
+    $('#folder-upload').textContent = folderUploading ? '正在上传…' : '上传文件夹';
+    $('#folder-input').disabled = folderUploading;
+    $('#clear-folder').disabled = folderUploading;
+
+    const progress = $('#folder-progress');
+    progress.hidden = folderUploading === false && folderResults.length === 0;
+    $('#folder-progress-bar').style.width = `${folderProgress}%`;
+    if (folderUploading) {
+      $('#folder-progress-label').textContent = `整体上传进度 ${folderProgress}%`;
+    } else if (folderResults.length) {
+      const uploaded = folderResults.filter((result) => result.status === 'uploaded').length;
+      const skipped = folderResults.filter((result) => result.status === 'skipped').length;
+      const failed = folderResults.filter((result) => result.status === 'error').length;
+      $('#folder-progress-label').textContent = `处理完成：成功 ${uploaded} 个，跳过 ${skipped} 个，失败 ${failed} 个`;
+    }
+
+    const results = $('#folder-results');
+    results.replaceChildren();
+    results.hidden = folderResults.length === 0;
+    for (const result of folderResults) {
+      const row = document.createElement('div');
+      row.className = `folder-result ${result.status}`;
+      const path = document.createElement('span');
+      path.className = 'folder-result-path';
+      path.textContent = result.name && result.name !== result.relativePath
+        ? `${result.relativePath} → ${result.name}`
+        : result.relativePath;
+      const status = document.createElement('small');
+      status.textContent = result.status === 'uploaded'
+        ? '已上传'
+        : result.status === 'skipped'
+          ? '已跳过（目标已有同名文件）'
+          : `失败：${result.error || '上传未完成'}`;
+      row.append(path, status);
+      results.append(row);
+    }
+  }
+
+  function folderUploadFailure(message, responseReceived = false) {
+    folderUploading = false;
+    if (responseReceived) folderProgress = 100;
+    folderResults = folderFiles.map((file) => ({
+      relativePath: folderFilePath(file),
+      status: 'error',
+      error: message,
+    }));
+    updateFolderSelection();
+  }
+
+  function uploadFolder() {
+    const conflict = selectedConflictMode();
+    if (!folderFiles.length || !conflict || folderUploading) return;
+
+    folderUploading = true;
+    folderProgress = 0;
+    folderResults = [];
+    updateFolderSelection();
+
+    const form = new FormData();
+    for (const file of folderFiles) {
+      form.append('paths', folderFilePath(file));
+      form.append('files', file, file.name);
+    }
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', apiURL('/api/folder-upload', { path: folderDestination, conflict }));
+    xhr.withCredentials = true;
+    xhr.upload.addEventListener('progress', (event) => {
+      if (!event.lengthComputable) return;
+      folderProgress = Math.min(99, Math.round((event.loaded / event.total) * 100));
+      $('#folder-progress-bar').style.width = `${folderProgress}%`;
+      $('#folder-progress-label').textContent = `整体上传进度 ${folderProgress}%`;
+    });
+    xhr.addEventListener('load', () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        let message = xhr.responseText || `HTTP ${xhr.status}`;
+        try {
+          const response = JSON.parse(message);
+          message = response.error || response.message || message;
+        } catch (_) {}
+        folderUploadFailure(message, true);
+        return;
+      }
+      let response;
+      try {
+        response = JSON.parse(xhr.responseText);
+      } catch (_) {
+        folderUploadFailure('服务器返回了无法读取的结果', true);
+        return;
+      }
+      const results = Array.isArray(response.files) ? response.files : [];
+      folderResults = folderFiles.map((file, index) => {
+        const result = results[index] || {};
+        return {
+          relativePath: result.relativePath || folderFilePath(file),
+          name: result.name || '',
+          status: ['uploaded', 'skipped', 'error'].includes(result.status) ? result.status : 'error',
+          error: result.error || (result.status ? '' : '服务器未返回此文件的处理结果'),
+        };
+      });
+      folderUploading = false;
+      folderProgress = 100;
+      updateFolderSelection();
+      if (folderResults.some((result) => result.status === 'uploaded')) loadFiles();
+    });
+    xhr.addEventListener('error', () => folderUploadFailure('网络连接中断'));
+    xhr.addEventListener('abort', () => folderUploadFailure('传输已取消'));
+    xhr.send(form);
+  }
+
+  const folderInput = $('#folder-input');
+  const supportsFolderPicker = 'webkitdirectory' in folderInput;
+  if (!supportsFolderPicker) {
+    $('#folder-choose').hidden = true;
+    $('#upload-help').textContent = '此浏览器不支持选择文件夹，可使用“选择文件”一次多选文件。';
+  } else {
+    $('#upload-help').textContent = '选择整个文件夹即可保留目录结构，空目录不会上传或保留。';
+  }
+  folderInput.addEventListener('change', (event) => {
+    const files = [...event.target.files];
+    if (files.some((file) => !file.webkitRelativePath)) {
+      $('#folder-error').textContent = '浏览器没有提供文件的相对路径，无法保留目录结构。';
+      $('#folder-error').hidden = false;
+      event.target.value = '';
+      return;
+    }
+    $('#folder-error').hidden = true;
+    folderFiles = files;
+    folderDestination = currentPath;
+    folderResults = [];
+    folderProgress = 0;
+    updateFolderSelection();
+    event.target.value = '';
+  });
+  document.querySelectorAll('input[name="folder-conflict"]').forEach((input) => {
+    input.addEventListener('change', updateFolderSelection);
+  });
+  $('#folder-upload').addEventListener('click', uploadFolder);
+  $('#clear-folder').addEventListener('click', () => {
+    if (folderUploading) return;
+    folderFiles = [];
+    folderDestination = '';
+    folderResults = [];
+    folderProgress = 0;
+    document.querySelectorAll('input[name="folder-conflict"]').forEach((input) => { input.checked = false; });
+    updateFolderSelection();
+  });
+
   $('#file-input').addEventListener('change', (event) => enqueueFiles(event.target.files));
-  $('#refresh').addEventListener('click', loadFiles);
+  $('#refresh').addEventListener('click', () => { loadFiles(); loadTextNotes(); });
+  $('#refresh-text-notes').addEventListener('click', loadTextNotes);
+  $('#text-note-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const submit = $('#send-text-note');
+    const error = $('#text-transfer-error');
+    const text = $('#text-note-input').value;
+    const deviceName = $('#text-device-name').value.trim();
+    if (!text.trim() || !deviceName) return;
+    submit.disabled = true;
+    error.hidden = true;
+    try {
+      await requestJSON(apiURL('/api/text-transfer'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, deviceName }),
+      });
+      $('#text-note-input').value = '';
+      try { localStorage.setItem('lanparcel-device-name', deviceName); } catch (_) {}
+      await loadTextNotes();
+    } catch (failure) {
+      error.textContent = `发送便签失败：${failure.message}`;
+      error.hidden = false;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  $('#text-note-list').addEventListener('click', async (event) => {
+    const expand = event.target.closest('.note-expand');
+    if (expand) {
+      const content = expand.closest('.text-note-card').querySelector('.text-note-content');
+      const expanded = content.classList.toggle('expanded');
+      expand.textContent = expanded ? '收起' : '展开';
+      return;
+    }
+    const copy = event.target.closest('.note-copy');
+    if (copy) {
+      await copyTextNote(copy);
+      return;
+    }
+    const remove = event.target.closest('.note-delete');
+    if (!remove) return;
+    const card = remove.closest('.text-note-card');
+    remove.disabled = true;
+    $('#text-transfer-error').hidden = true;
+    try {
+      const response = await fetch(apiURL(`/api/text-transfer/${encodeURIComponent(card.dataset.noteId)}`), {
+        method: 'DELETE',
+        credentials: 'same-origin',
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      await loadTextNotes();
+    } catch (failure) {
+      $('#text-transfer-error').textContent = `删除便签失败：${failure.message}`;
+      $('#text-transfer-error').hidden = false;
+      remove.disabled = false;
+    }
+  });
   $('#search').addEventListener('input', () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(loadFiles, 180);
@@ -544,6 +928,17 @@
       close.disabled = false;
     }
   });
+  window.setInterval(() => {
+    if (!document.hidden) loadRequests();
+  }, 10000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) loadRequests();
+  });
+  try { $('#text-device-name').value = localStorage.getItem('lanparcel-device-name') || ''; } catch (_) {}
+  $('#text-device-name').addEventListener('change', (event) => {
+    try { localStorage.setItem('lanparcel-device-name', event.target.value.trim()); } catch (_) {}
+  });
   loadFiles();
+  loadTextNotes();
   loadRequests();
 })();

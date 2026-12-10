@@ -52,6 +52,8 @@ func run(args []string) error {
 func printUsage() {
 	fmt.Print(`lanparcel：通过局域网在电脑与手机之间传输文件与文字
 
+启动服务后，可在网页中选择整个文件夹上传并保留文件目录结构；空目录不会上传。
+
 用法：
   lanparcel serve --dir ./share [选项]
   lanparcel request <create|list|show|close> [选项]

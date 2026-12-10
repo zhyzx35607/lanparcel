@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
@@ -191,6 +192,10 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (s *server) api(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api/text-transfer" || strings.HasPrefix(r.URL.Path, "/api/text-transfer/") {
+		s.textTransfer.ServeHTTP(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/api/requests":
 		switch r.Method {
@@ -213,6 +218,12 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.upload(w, r)
+	case "/api/folder-upload":
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w)
+			return
+		}
+		s.folderUpload(w, r)
 	case "/api/download":
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w)
@@ -629,8 +640,8 @@ func (s *server) downloadRequestFile(w http.ResponseWriter, r *http.Request, id 
 		return
 	}
 	request.mu.Lock()
-	defer request.mu.Unlock()
 	if !request.expiresAt.After(time.Now()) {
+		request.mu.Unlock()
 		s.removeRequest(id)
 		http.NotFound(w, r)
 		return
@@ -644,12 +655,15 @@ func (s *server) downloadRequestFile(w http.ResponseWriter, r *http.Request, id 
 		}
 	}
 	if !found || !validFilename(name) {
+		request.mu.Unlock()
 		http.NotFound(w, r)
 		return
 	}
+	dir := request.dir
+	request.mu.Unlock()
 	rel := name
-	if request.dir != "" {
-		rel = path.Join(request.dir, name)
+	if dir != "" {
+		rel = path.Join(dir, name)
 	}
 	full, err := s.safePath(rel)
 	if err != nil {
@@ -801,6 +815,191 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, uploadResponse{Files: uploaded})
+}
+
+func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
+	destination, err := cleanRel(r.URL.Query().Get("path"))
+	if err != nil {
+		http.Error(w, "目录路径无效", http.StatusBadRequest)
+		return
+	}
+	destinationPath, err := s.safePath(destination)
+	if err != nil {
+		http.Error(w, "无法访问该目录", http.StatusBadRequest)
+		return
+	}
+	info, err := os.Stat(destinationPath)
+	if err != nil || !info.IsDir() {
+		http.Error(w, "目录不存在", http.StatusNotFound)
+		return
+	}
+	conflict := r.URL.Query().Get("conflict")
+	if conflict != "skip" && conflict != "rename" {
+		http.Error(w, "重名处理方式无效", http.StatusBadRequest)
+		return
+	}
+	mr, err := r.MultipartReader()
+	if err != nil {
+		http.Error(w, "请使用 multipart/form-data 上传文件夹", http.StatusBadRequest)
+		return
+	}
+
+	var results []folderUploadFile
+	var relativePath string
+	hasPath := false
+	for {
+		part, nextErr := mr.NextPart()
+		if errors.Is(nextErr, io.EOF) {
+			break
+		}
+		if nextErr != nil {
+			http.Error(w, "读取上传内容失败", http.StatusBadRequest)
+			return
+		}
+		switch part.FormName() {
+		case "paths":
+			if hasPath {
+				_ = part.Close()
+				http.Error(w, "文件路径与文件内容未成对提交", http.StatusBadRequest)
+				return
+			}
+			value, readErr := io.ReadAll(io.LimitReader(part, 4097))
+			closeErr := part.Close()
+			if readErr != nil || closeErr != nil || len(value) > 4096 {
+				http.Error(w, "文件相对路径无效", http.StatusBadRequest)
+				return
+			}
+			relativePath = string(value)
+			hasPath = true
+		case "files":
+			if !hasPath {
+				_ = part.Close()
+				http.Error(w, "文件缺少相对路径", http.StatusBadRequest)
+				return
+			}
+			result := s.saveFolderFile(destination, relativePath, conflict, part)
+			_ = part.Close()
+			results = append(results, result)
+			hasPath = false
+			relativePath = ""
+		default:
+			_ = part.Close()
+		}
+	}
+	if hasPath {
+		http.Error(w, "文件路径缺少对应文件内容", http.StatusBadRequest)
+		return
+	}
+	if len(results) == 0 {
+		http.Error(w, "没有收到文件", http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, folderUploadResponse{Files: results})
+}
+
+func (s *server) saveFolderFile(destination, relativePath, conflict string, part *multipart.Part) folderUploadFile {
+	result := folderUploadFile{RelativePath: relativePath, Status: "error"}
+	cleanPath, err := cleanFolderFilePath(relativePath)
+	if err != nil {
+		_, _ = io.Copy(io.Discard, part)
+		result.Error = "文件相对路径无效"
+		return result
+	}
+	fullRelative := path.Join(destination, cleanPath)
+	parentRelative := path.Dir(fullRelative)
+	if parentRelative == "." {
+		parentRelative = ""
+	}
+	parent, err := s.safePath(parentRelative)
+	if err != nil {
+		_, _ = io.Copy(io.Discard, part)
+		result.Error = "无法创建目标目录"
+		return result
+	}
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		_, _ = io.Copy(io.Discard, part)
+		result.Error = "无法创建目标目录"
+		return result
+	}
+	parent, err = s.safePath(parentRelative)
+	if err != nil {
+		_, _ = io.Copy(io.Discard, part)
+		result.Error = "目标目录路径无效"
+		return result
+	}
+
+	name := path.Base(cleanPath)
+	file, fullName, actualName, skipped, err := createFolderFile(parent, name, conflict)
+	if err != nil {
+		_, _ = io.Copy(io.Discard, part)
+		result.Error = "无法创建上传文件"
+		return result
+	}
+	if skipped {
+		_, _ = io.Copy(io.Discard, part)
+		result.Status = "skipped"
+		return result
+	}
+	written, copyErr := io.Copy(file, part)
+	closeErr := file.Close()
+	if copyErr != nil || closeErr != nil {
+		_ = os.Remove(fullName)
+		result.Error = "写入上传文件失败"
+		return result
+	}
+	result.Status = "uploaded"
+	result.Size = written
+	if actualName != name {
+		result.Name = actualName
+	}
+	return result
+}
+
+func cleanFolderFilePath(raw string) (string, error) {
+	clean, err := cleanRel(raw)
+	if err != nil || clean == "" || clean != raw || strings.HasSuffix(raw, "/") || (len(raw) >= 2 && raw[1] == ':') {
+		return "", errors.New("invalid folder file path")
+	}
+	for _, component := range strings.Split(clean, "/") {
+		if !validFilename(component) {
+			return "", errors.New("invalid folder path component")
+		}
+	}
+	return clean, nil
+}
+
+func createFolderFile(dir, name, conflict string) (*os.File, string, string, bool, error) {
+	ext := filepath.Ext(name)
+	base := strings.TrimSuffix(name, ext)
+	for index := 0; ; index++ {
+		candidate := name
+		if index > 0 {
+			if conflict == "skip" {
+				return nil, "", "", true, nil
+			}
+			candidate = fmt.Sprintf("%s (%d)%s", base, index, ext)
+		}
+		full := filepath.Join(dir, candidate)
+		file, err := os.OpenFile(full, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+		if err == nil {
+			return file, full, candidate, false, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, "", "", false, err
+		}
+	}
+}
+
+type folderUploadFile struct {
+	RelativePath string `json:"relativePath"`
+	Size         int64  `json:"size"`
+	Status       string `json:"status"`
+	Name         string `json:"name,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
+type folderUploadResponse struct {
+	Files []folderUploadFile `json:"files"`
 }
 
 type uploadedFile struct {
@@ -986,6 +1185,12 @@ func (s *server) collectDir(full, rel string, files *[]zipInput) error {
 		if walkErr != nil {
 			return walkErr
 		}
+		if isPrivateStoreComponent(d.Name()) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if d.Type()&os.ModeSymlink != 0 {
 			if d.IsDir() {
 				return filepath.SkipDir
@@ -1028,6 +1233,11 @@ func cleanRel(raw string) (string, error) {
 
 // safePath checks every existing component without following symlinks.
 func (s *server) safePath(rel string) (string, error) {
+	for _, component := range strings.Split(filepath.FromSlash(rel), string(filepath.Separator)) {
+		if isPrivateStoreComponent(component) {
+			return "", errors.New("private service data is not accessible")
+		}
+	}
 	full := s.root
 	if rel != "" {
 		if strings.Split(filepath.ToSlash(rel), "/")[0] == ".lanparcel" {
@@ -1057,6 +1267,10 @@ func (s *server) safePath(rel string) (string, error) {
 		}
 	}
 	return full, nil
+}
+
+func isPrivateStoreComponent(component string) bool {
+	return strings.EqualFold(component, ".lanparcel")
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
