@@ -5,7 +5,7 @@
   let entries = [];
   let searchTimer;
   let requestsLoading = false;
-  const selected = new Set();
+  const selected = new Map();
   const uploadJobs = new Map();
   let folderFiles = [];
   let folderDestination = '';
@@ -380,6 +380,32 @@
     const count = selected.size;
     $('#selection-bar').hidden = count === 0;
     $('#selected-count').textContent = count;
+    const selectedItems = Array.from(selected.values());
+    const totalSize = selectedItems.reduce((total, item) => total + item.size, 0);
+    $('#selected-size').textContent = totalSize ? formatSize(totalSize) : '0 B';
+    const list = $('#selected-files');
+    list.replaceChildren();
+    for (const item of selectedItems) {
+      const row = document.createElement('div');
+      row.className = 'selection-file';
+      const name = document.createElement('span');
+      name.className = 'selection-file-name';
+      name.textContent = item.path;
+      name.title = item.path;
+      const size = document.createElement('small');
+      size.textContent = formatSize(item.size);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'selection-remove';
+      remove.setAttribute('aria-label', `从队列移除 ${item.path}`);
+      remove.textContent = '移除';
+      remove.addEventListener('click', () => {
+        selected.delete(item.path);
+        updateSelection();
+      });
+      row.append(name, size, remove);
+      list.append(row);
+    }
     $('#download-zip').disabled = count < 2;
     $('#download-zip').title = count < 2 ? '请选择至少两个文件' : '';
     $('#zip-hint').hidden = count >= 2;
@@ -406,7 +432,7 @@
         checkbox.dataset.path = item.path;
         checkbox.checked = selected.has(item.path);
         checkbox.addEventListener('change', () => {
-          if (checkbox.checked) selected.add(item.path); else selected.delete(item.path);
+          if (checkbox.checked) selected.set(item.path, item); else selected.delete(item.path);
           updateSelection();
         });
         checkCell.append(checkbox);
@@ -469,8 +495,7 @@
     try {
       const data = await requestJSON(apiURL('/api/list', { path: currentPath, q: $('#search').value.trim() }));
       entries = (data.entries || data.items || data.files || []).map(normalizeEntry);
-      const present = new Set(entries.filter((item) => !item.isDir).map((item) => item.path));
-      for (const item of selected) if (!present.has(item)) selected.delete(item);
+      for (const item of entries) if (selected.has(item.path)) selected.set(item.path, item);
       renderBreadcrumbs();
       renderRows();
     } catch (error) {
@@ -486,7 +511,6 @@
   function navigate(path) {
     currentPath = cleanPath(path);
     if (!folderUploading) folderDestination = currentPath;
-    selected.clear();
     if (folderFiles.length) updateFolderSelection();
     loadFiles();
   }
@@ -911,7 +935,7 @@
     form.action = apiURL('/api/zip');
     form.target = '_self';
     form.hidden = true;
-    for (const path of selected) {
+    for (const path of selected.keys()) {
       const field = document.createElement('input');
       field.type = 'hidden';
       field.name = 'path';
