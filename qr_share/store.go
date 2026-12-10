@@ -4,6 +4,7 @@ package qr_share
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -25,11 +26,13 @@ type File struct {
 
 // Share is the persistent manifest behind a short link.
 type Share struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	Files     []File     `json:"files"`
-	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
-	CreatedAt time.Time  `json:"createdAt"`
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	Files      []File     `json:"files"`
+	OwnerToken string     `json:"ownerToken,omitempty"`
+	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
+	Closed     bool       `json:"closed,omitempty"`
+	CreatedAt  time.Time  `json:"createdAt"`
 }
 
 // Store reads and writes share manifests in the application's private data
@@ -63,7 +66,7 @@ func Open(root string) (*Store, error) {
 	return s, nil
 }
 
-// Create persists a share and returns its opaque, unguessable ID.
+// Create persists a share and returns its ID and one-time owner token.
 func (s *Store) Create(name string, files []File, expiresAt *time.Time) (Share, error) {
 	if len(files) == 0 {
 		return Share{}, errors.New("分享内容不能为空")
@@ -81,7 +84,11 @@ func (s *Store) Create(name string, files []File, expiresAt *time.Time) (Share, 
 			break
 		}
 	}
-	share := Share{ID: id, Name: name, Files: append([]File(nil), files...), CreatedAt: time.Now().UTC()}
+	ownerToken, err := newOwnerToken()
+	if err != nil {
+		return Share{}, err
+	}
+	share := Share{ID: id, Name: name, Files: append([]File(nil), files...), OwnerToken: ownerToken, CreatedAt: time.Now().UTC()}
 	if expiresAt != nil {
 		expires := expiresAt.UTC()
 		share.ExpiresAt = &expires
@@ -105,12 +112,85 @@ func (s *Store) Get(id string) (Share, bool) {
 	if !ok {
 		return Share{}, false
 	}
+	share.OwnerToken = ""
 	share.Files = append([]File(nil), share.Files...)
 	if share.ExpiresAt != nil {
 		expires := *share.ExpiresAt
 		share.ExpiresAt = &expires
 	}
 	return share, true
+}
+
+// VerifyOwner reports whether token is the creation credential for id.
+func (s *Store) VerifyOwner(id, token string) bool {
+	s.mu.RLock()
+	share, ok := s.entries[id]
+	s.mu.RUnlock()
+	return ok && token != "" && subtle.ConstantTimeCompare([]byte(share.OwnerToken), []byte(token)) == 1
+}
+
+// Extend moves a share's expiration forward, bounded by the earliest file
+// expiration when one is present.
+func (s *Store) Extend(id string, duration time.Duration, latest *time.Time, now time.Time) (Share, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	share, ok := s.entries[id]
+	if !ok {
+		return Share{}, errors.New("分享不存在")
+	}
+	if share.Closed {
+		return Share{}, errors.New("分享已结束")
+	}
+	if share.ExpiresAt == nil {
+		return Share{}, errors.New("不限期分享无需延长")
+	}
+	if !share.ExpiresAt.After(now) {
+		return Share{}, errors.New("分享已失效")
+	}
+	expiresAt := share.ExpiresAt.Add(duration)
+	if latest != nil && expiresAt.After(*latest) {
+		expiresAt = *latest
+	}
+	if !expiresAt.After(now) {
+		return Share{}, errors.New("文件有效期已结束，无法延长分享")
+	}
+	if share.ExpiresAt != nil && !expiresAt.After(*share.ExpiresAt) {
+		return Share{}, errors.New("文件有效期限制了分享延长")
+	}
+	expiresAt = expiresAt.UTC()
+	share.ExpiresAt = &expiresAt
+	entries := cloneEntries(s.entries)
+	entries[id] = share
+	if err := s.write(entries); err != nil {
+		return Share{}, err
+	}
+	share.Files = append([]File(nil), share.Files...)
+	share.OwnerToken = ""
+	share.ExpiresAt = copyTime(share.ExpiresAt)
+	return share, nil
+}
+
+// Close immediately disables a share while retaining its manifest for an
+// accurate expired response at the existing public URL.
+func (s *Store) Close(id string) (Share, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	share, ok := s.entries[id]
+	if !ok {
+		return Share{}, errors.New("分享不存在")
+	}
+	if !share.Closed {
+		share.Closed = true
+		entries := cloneEntries(s.entries)
+		entries[id] = share
+		if err := s.write(entries); err != nil {
+			return Share{}, err
+		}
+	}
+	share.Files = append([]File(nil), share.Files...)
+	share.OwnerToken = ""
+	share.ExpiresAt = copyTime(share.ExpiresAt)
+	return share, nil
 }
 
 // PNG encodes content as a scannable QR code.
@@ -124,6 +204,30 @@ func newID() (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(data), nil
+}
+
+func newOwnerToken() (string, error) {
+	data := make([]byte, 32)
+	if _, err := rand.Read(data); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(data), nil
+}
+
+func cloneEntries(entries map[string]Share) map[string]Share {
+	cloned := make(map[string]Share, len(entries))
+	for key, value := range entries {
+		cloned[key] = value
+	}
+	return cloned
+}
+
+func copyTime(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	copy := *value
+	return &copy
 }
 
 func (s *Store) write(entries map[string]Share) error {
