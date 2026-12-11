@@ -1,0 +1,10 @@
+# import config
+packagefile crypto/cipher=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b073/_pkg_.a
+packagefile crypto/internal/alias=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b074/_pkg_.a
+packagefile crypto/internal/boring=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b070/_pkg_.a
+packagefile crypto/subtle=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b075/_pkg_.a
+packagefile encoding/binary=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b076/_pkg_.a
+packagefile errors=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b004/_pkg_.a
+packagefile internal/cpu=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b012/_pkg_.a
+packagefile internal/goarch=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b007/_pkg_.a
+packagefile strconv=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b047/_pkg_.a

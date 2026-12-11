@@ -1,0 +1,5 @@
+# import config
+packagefile internal/godebug=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b030/_pkg_.a
+packagefile math=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b046/_pkg_.a
+packagefile sync=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b022/_pkg_.a
+packagefile sync/atomic=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b024/_pkg_.a
