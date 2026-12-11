@@ -213,7 +213,7 @@
         <div><p class="eyebrow">无需浏览目录</p><h2>限时上传请求</h2></div>
         <button id="refresh-requests" class="text-button" type="button">刷新</button>
       </div>
-      <p class="requests-intro">创建一个限时链接，访客可直接把文件上传到指定目录。</p>
+      <p class="requests-intro">创建一个限时链接，访客可直接把文件上传到分享目录中的指定位置。未创建的子目录会在创建链接时自动建立。</p>
       <form id="request-form" class="request-form">
         <label>有效期
           <select id="request-expiry" name="expiresIn">
@@ -225,13 +225,33 @@
           </select>
         </label>
         <label class="request-dir-field">接收目录
-          <input id="request-dir" name="dir" type="text" placeholder="留空表示分享目录根目录" autocomplete="off">
+          <div class="request-dir-input-row">
+            <input id="request-dir" name="dir" type="text" placeholder="留空表示分享目录根目录" autocomplete="off" aria-describedby="request-dir-help">
+            <button id="request-dir-browse" class="button button-secondary" type="button">浏览目录</button>
+          </div>
         </label>
         <button class="button button-primary" type="submit">创建上传请求</button>
       </form>
+      <p id="request-dir-help" class="request-dir-help">目录相对于 Lanparcel 分享目录；可以输入尚不存在的子目录。</p>
       <div id="request-error" class="notice notice-error" role="alert" hidden></div>
       <div id="request-list" class="request-list" aria-live="polite"></div>
     </section>
+
+    <div id="request-dir-picker" class="request-dir-picker" hidden>
+      <section class="request-dir-dialog" role="dialog" aria-modal="true" aria-labelledby="request-dir-title">
+        <div class="request-dir-dialog-heading">
+          <div><p class="eyebrow">选择接收位置</p><h2 id="request-dir-title">分享目录</h2></div>
+          <button id="request-dir-picker-close" class="icon-button" type="button" aria-label="关闭目录选择器">×</button>
+        </div>
+        <nav id="request-dir-breadcrumbs" class="request-dir-breadcrumbs" aria-label="接收目录路径"></nav>
+        <div id="request-dir-picker-error" class="notice notice-error" role="alert" hidden></div>
+        <div id="request-dir-list" class="request-dir-list" aria-live="polite"></div>
+        <div class="request-dir-dialog-footer">
+          <span id="request-dir-current" class="request-dir-current"></span>
+          <div><button id="request-dir-picker-cancel" class="button button-secondary" type="button">取消</button><button id="request-dir-picker-select" class="button button-primary" type="button">选择此目录</button></div>
+        </div>
+      </section>
+    </div>
 
     <section class="files-panel">
       <div class="file-toolbar">

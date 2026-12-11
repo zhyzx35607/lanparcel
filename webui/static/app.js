@@ -1,10 +1,12 @@
 (() => {
   const $ = (selector) => document.querySelector(selector);
   const token = new URLSearchParams(location.search).get('token');
-  let currentPath = '';
+  let currentPath = cleanPath(new URLSearchParams(location.search).get('path') || '');
   let entries = [];
   let searchTimer;
   let requestsLoading = false;
+  let requestPickerPath = '';
+  let requestPickerReturnFocus = null;
   const selected = new Map();
   const uploadJobs = new Map();
   const shareResults = new Map();
@@ -574,6 +576,13 @@
     return new URL(`/request/${encodeURIComponent(item.id || item.ID)}`, location.origin).href;
   }
 
+  function requestDirectoryURL(path) {
+    const url = new URL('/', location.origin);
+    if (token) url.searchParams.set('token', token);
+    if (path) url.searchParams.set('path', path);
+    return url.href;
+  }
+
   function requestFileURL(requestID, file, inline = false) {
     const name = file.name || file.Name || '';
     return apiURL(`/api/request-file/${encodeURIComponent(requestID)}`, { name, ...(inline ? { inline: '1' } : {}) });
@@ -677,6 +686,10 @@
       const meta = document.createElement('p');
       meta.className = 'request-meta';
       meta.textContent = `接收目录：${request.dir || request.directory || '分享目录根目录'} · ${request.files?.length || 0} 个文件`;
+      const destination = document.createElement('a');
+      destination.className = 'text-button request-open-directory';
+      destination.href = requestDirectoryURL(request.dir || request.directory || '');
+      destination.textContent = '打开接收目录';
       const files = document.createElement('div');
       files.className = 'request-files';
       renderRequestFiles(request, files);
@@ -690,7 +703,7 @@
       const filesTitle = document.createElement('strong');
       filesTitle.textContent = '收到的文件';
       filesHead.append(filesTitle, refresh);
-      card.append(heading, share, meta, filesHead, files);
+      card.append(heading, share, meta, destination, filesHead, files);
       list.append(card);
     });
   }
@@ -729,6 +742,89 @@
     } finally {
       button.disabled = false;
     }
+  }
+
+  function renderRequestPickerBreadcrumbs() {
+    const nav = $('#request-dir-breadcrumbs');
+    nav.replaceChildren();
+    const appendCrumb = (label, path, current) => {
+      if (nav.childElementCount) {
+        const separator = document.createElement('span');
+        separator.className = 'crumb-sep';
+        separator.textContent = '/';
+        nav.append(separator);
+      }
+      const crumb = document.createElement('button');
+      crumb.type = 'button';
+      crumb.className = `crumb${current ? ' current' : ''}`;
+      crumb.textContent = label;
+      crumb.disabled = current;
+      crumb.addEventListener('click', () => loadRequestPicker(path));
+      nav.append(crumb);
+    };
+    appendCrumb('分享目录', '', !requestPickerPath);
+    let built = '';
+    const segments = requestPickerPath.split('/').filter(Boolean);
+    segments.forEach((segment, index) => {
+      built = built ? `${built}/${segment}` : segment;
+      appendCrumb(segment, built, index === segments.length - 1);
+    });
+    $('#request-dir-current').textContent = requestPickerPath || '当前：分享目录根目录';
+  }
+
+  async function loadRequestPicker(path) {
+    requestPickerPath = cleanPath(path);
+    renderRequestPickerBreadcrumbs();
+    const list = $('#request-dir-list');
+    const error = $('#request-dir-picker-error');
+    error.hidden = true;
+    list.textContent = '正在读取目录…';
+    try {
+      const data = await requestJSON(apiURL('/api/list', { path: requestPickerPath }));
+      const directories = (data.entries || data.items || []).map(normalizeEntry).filter((item) => item.isDir);
+      list.replaceChildren();
+      if (!directories.length) {
+        const empty = document.createElement('p');
+        empty.className = 'request-dir-empty';
+        empty.textContent = '此目录下没有子目录。';
+        list.append(empty);
+        return;
+      }
+      directories.forEach((directory) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'request-dir-entry';
+        button.dataset.path = directory.path || (requestPickerPath ? `${requestPickerPath}/${directory.name}` : directory.name);
+        const icon = document.createElement('span');
+        icon.className = 'request-dir-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = '▰';
+        const name = document.createElement('span');
+        name.textContent = directory.name;
+        const action = document.createElement('span');
+        action.className = 'request-dir-entry-action';
+        action.textContent = '打开 ›';
+        button.append(icon, name, action);
+        list.append(button);
+      });
+    } catch (failure) {
+      list.replaceChildren();
+      error.textContent = `无法读取目录：${failure.message}`;
+      error.hidden = false;
+    }
+  }
+
+  function closeRequestPicker() {
+    $('#request-dir-picker').hidden = true;
+    if (requestPickerReturnFocus) requestPickerReturnFocus.focus();
+    requestPickerReturnFocus = null;
+  }
+
+  function openRequestPicker() {
+    requestPickerReturnFocus = document.activeElement;
+    $('#request-dir-picker').hidden = false;
+    loadRequestPicker($('#request-dir').value.trim());
+    $('#request-dir-picker-select').focus();
   }
 
   function cleanPath(path) {
@@ -1641,6 +1737,46 @@
     }
   });
   $('#refresh-requests').addEventListener('click', loadRequests);
+  $('#request-dir-browse').addEventListener('click', openRequestPicker);
+  $('#request-dir-picker-close').addEventListener('click', closeRequestPicker);
+  $('#request-dir-picker-cancel').addEventListener('click', closeRequestPicker);
+  $('#request-dir-picker-select').addEventListener('click', () => {
+    $('#request-dir').value = requestPickerPath;
+    closeRequestPicker();
+  });
+  $('#request-dir-list').addEventListener('click', (event) => {
+    const entry = event.target.closest('.request-dir-entry');
+    if (entry) loadRequestPicker(entry.dataset.path);
+  });
+  $('#request-dir-picker').addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeRequestPicker();
+  });
+  document.addEventListener('keydown', (event) => {
+    const picker = $('#request-dir-picker');
+    if (picker.hidden) return;
+    if (event.key === 'Escape') {
+      closeRequestPicker();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const dialog = picker.querySelector('.request-dir-dialog');
+    const focusable = [...dialog.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      .filter((element) => element.getClientRects().length);
+    if (!focusable.length) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
   $('#request-list').addEventListener('click', async (event) => {
     const copy = event.target.closest('.request-copy');
     if (copy) {

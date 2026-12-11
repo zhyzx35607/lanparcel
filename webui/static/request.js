@@ -63,12 +63,15 @@
     $('#visitor-files').value = '';
     $('#visitor-success').hidden = true;
     $('#visitor-error').hidden = true;
+    $('#visitor-progress').hidden = true;
+    $('#visitor-progress-track').setAttribute('aria-valuenow', '0');
   }
 
   function upload() {
     if (!selectedFiles.length) return;
     const button = $('#visitor-upload');
     const progress = $('#visitor-progress');
+    const track = $('#visitor-progress-track');
     const bar = $('#visitor-progress-bar');
     const label = $('#visitor-progress-label');
     const form = new FormData();
@@ -80,6 +83,7 @@
     progress.hidden = false;
     label.textContent = '正在上传…';
     bar.style.width = '0%';
+    track.setAttribute('aria-valuenow', '0');
 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/request-upload/${encodeURIComponent(requestID)}`);
@@ -89,6 +93,7 @@
         const percent = Math.min(99, Math.round(event.loaded / event.total * 100));
         bar.style.width = `${percent}%`;
         label.textContent = `正在上传… ${percent}%`;
+        track.setAttribute('aria-valuenow', String(percent));
       }
     });
     xhr.addEventListener('load', () => {
@@ -111,6 +116,7 @@
       $('#visitor-clear').disabled = false;
       $('#visitor-files').disabled = false;
       bar.style.width = '100%';
+      track.setAttribute('aria-valuenow', '100');
       label.textContent = '上传完成';
       $('#visitor-success').textContent = `已发送 ${uploaded} 个文件。`;
       $('#visitor-success').hidden = false;
@@ -127,7 +133,14 @@
   }
 
   $('#visitor-files').addEventListener('change', (event) => enqueue(event.target.files));
-  $('#visitor-clear').addEventListener('click', () => { selectedFiles = []; renderSelectedFiles(); });
+  $('#visitor-clear').addEventListener('click', () => {
+    selectedFiles = [];
+    renderSelectedFiles();
+    $('#visitor-success').hidden = true;
+    $('#visitor-error').hidden = true;
+    $('#visitor-progress').hidden = true;
+    $('#visitor-progress-track').setAttribute('aria-valuenow', '0');
+  });
   $('#visitor-upload').addEventListener('click', upload);
   const dropzone = $('#visitor-dropzone');
   dropzone.addEventListener('dragover', (event) => { event.preventDefault(); dropzone.classList.add('dragging'); });

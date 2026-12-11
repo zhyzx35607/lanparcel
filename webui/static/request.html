@@ -20,7 +20,7 @@
     <section class="visitor-intro">
       <p class="eyebrow">发送到 Lanparcel</p>
       <h1 id="request-title">上传文件</h1>
-      <p class="subline">选择一个或多个文件，上传后发起者即可查看。</p>
+      <p id="request-intro" class="subline">选择一个或多个文件，上传完成后，链接创建者即可在 Lanparcel 中查看并打开接收目录。</p>
     </section>
 
     <div id="visitor-error" class="notice notice-error visitor-notice" role="alert" hidden></div>
@@ -40,7 +40,7 @@
         <button id="visitor-upload" class="button button-primary visitor-upload-button" type="button">上传文件</button>
       </div>
       <div id="visitor-progress" class="visitor-progress" aria-live="polite" hidden>
-        <div class="progress-track"><div id="visitor-progress-bar" class="progress-bar"></div></div>
+        <div id="visitor-progress-track" class="progress-track" role="progressbar" aria-label="上传进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="visitor-progress-bar" class="progress-bar"></div></div>
         <span id="visitor-progress-label">准备上传…</span>
       </div>
       <div id="visitor-success" class="visitor-success" role="status" hidden></div>
