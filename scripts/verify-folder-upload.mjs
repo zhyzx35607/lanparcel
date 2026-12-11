@@ -97,6 +97,7 @@ const stopServer = async (server) => {
 
 let browser;
 let server;
+let fallbackPage;
 try {
   await prepareFixtures();
   const started = await startServer();
@@ -107,6 +108,37 @@ try {
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.goto(started.url, { waitUntil: 'networkidle' });
   assert.equal(await page.locator('#folder-choose').isVisible(), true, '页面未显示文件夹选择入口');
+
+  const token = new URL(started.url).searchParams.get('token');
+  const traversalResult = await page.evaluate(async (tokenValue) => {
+    const form = new FormData();
+    form.append('paths', '../越界.txt');
+    form.append('files', new Blob(['越界内容'], { type: 'text/plain' }), '越界.txt');
+    const query = new URLSearchParams({ conflict: 'rename', token: tokenValue });
+    const response = await fetch(`/api/folder-upload?${query}`, { method: 'POST', body: form });
+    return { httpStatus: response.status, body: await response.json() };
+  }, token);
+  assert.equal(traversalResult.httpStatus, 200, '目录越界请求未得到结构化处理结果');
+  assert.equal(traversalResult.body.files?.[0]?.status, 'error', '服务未拒绝越界相对路径');
+  assert.equal(traversalResult.body.files?.[0]?.error, '文件相对路径无效', '越界路径错误提示不正确');
+  await assert.rejects(fs.stat(path.join(temporaryDirectory, '越界.txt')), { code: 'ENOENT' }, '越界文件被写入上传目录之外');
+
+  fallbackPage = await browser.newPage();
+  await fallbackPage.addInitScript(() => {
+    let prototype = HTMLInputElement.prototype;
+    while (prototype) {
+      if (Object.prototype.hasOwnProperty.call(prototype, 'webkitdirectory')) {
+        delete prototype.webkitdirectory;
+        break;
+      }
+      prototype = Object.getPrototypeOf(prototype);
+    }
+  });
+  await fallbackPage.goto(started.url, { waitUntil: 'networkidle' });
+  assert.equal(await fallbackPage.locator('#folder-choose').isVisible(), false, '不支持文件夹选择时仍显示文件夹入口');
+  assert.equal(await fallbackPage.locator('#upload-help').textContent(), '此浏览器不支持选择文件夹，可使用“选择文件”一次多选文件。', '普通多文件降级提示不正确');
+  await fallbackPage.close();
+  fallbackPage = null;
 
   const chooseFolder = async () => {
     await page.locator('#folder-input').setInputFiles(sourceDirectory);
@@ -173,12 +205,16 @@ try {
   }, null, 2));
 } finally {
   try {
-    await browser?.close();
+    await fallbackPage?.close();
   } finally {
     try {
-      if (server) await stopServer(server);
+      await browser?.close();
     } finally {
-      await fs.rm(temporaryDirectory, { recursive: true, force: true });
+      try {
+        if (server) await stopServer(server);
+      } finally {
+        await fs.rm(temporaryDirectory, { recursive: true, force: true });
+      }
     }
   }
 }
