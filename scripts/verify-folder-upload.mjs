@@ -9,6 +9,9 @@ import { chromium } from 'playwright';
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const redactDiagnostics = (value) => value
+  .replace(/访问口令：[^\s]+/g, '访问口令：[已脱敏]')
+  .replace(/([?&]token=)[^\s&]*/g, '$1[已脱敏]');
 const temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'lanparcel-folder-upload-'));
 const sourceDirectory = path.join(temporaryDirectory, 'source', '资料');
 const shareDirectory = path.join(temporaryDirectory, 'share');
@@ -52,7 +55,7 @@ const startServer = async () => {
   let url;
   try {
     url = await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error(`服务启动超时：${output}\n${errorOutput}`)), 15_000);
+      const timeout = setTimeout(() => reject(new Error(`服务启动超时：${redactDiagnostics(`${output}\n${errorOutput}`)}`)), 15_000);
       const checkOutput = () => {
         const match = output.match(/访问地址：(http:\/\/127\.0\.0\.1:\d+\?token=[^\s]+)/);
         if (match) {
@@ -67,7 +70,7 @@ const startServer = async () => {
       });
       server.once('exit', (code, signal) => {
         clearTimeout(timeout);
-        reject(new Error(`服务提前退出 (${code ?? signal})：${output}\n${errorOutput}`));
+        reject(new Error(`服务提前退出 (${code ?? signal})：${redactDiagnostics(`${output}\n${errorOutput}`)}`));
       });
       checkOutput();
     });
