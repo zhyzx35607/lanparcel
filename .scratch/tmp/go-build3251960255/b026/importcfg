@@ -1,0 +1,9 @@
+# import config
+packagefile errors=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b004/_pkg_.a
+packagefile internal/bytealg=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b011/_pkg_.a
+packagefile internal/itoa=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b027/_pkg_.a
+packagefile internal/oserror=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b028/_pkg_.a
+packagefile internal/race=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b023/_pkg_.a
+packagefile runtime=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b010/_pkg_.a
+packagefile sync=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b022/_pkg_.a
+packagefile sync/atomic=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b024/_pkg_.a

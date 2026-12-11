@@ -1,0 +1,6 @@
+def crypto/internal/bigmod.addMulVVW1024 ABI0
+ref crypto/internal/bigmod.supportADX ABI0
+def crypto/internal/bigmod.addMulVVW1536 ABI0
+ref crypto/internal/bigmod.supportADX ABI0
+def crypto/internal/bigmod.addMulVVW2048 ABI0
+ref crypto/internal/bigmod.supportADX ABI0

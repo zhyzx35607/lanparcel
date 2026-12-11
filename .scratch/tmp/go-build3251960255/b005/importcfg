@@ -1,0 +1,5 @@
+# import config
+packagefile internal/abi=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b006/_pkg_.a
+packagefile internal/goarch=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b007/_pkg_.a
+packagefile internal/unsafeheader=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b009/_pkg_.a
+packagefile runtime=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b010/_pkg_.a
