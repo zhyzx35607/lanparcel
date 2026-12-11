@@ -1,0 +1,5 @@
+# import config
+packagefile crypto/internal/randutil=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b045/_pkg_.a
+packagefile errors=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b003/_pkg_.a
+packagefile io=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b021/_pkg_.a
+packagefile math/big=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b047/_pkg_.a

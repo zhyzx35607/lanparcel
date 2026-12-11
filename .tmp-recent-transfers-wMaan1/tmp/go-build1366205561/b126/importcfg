@@ -1,0 +1,9 @@
+# import config
+packagefile cmp=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b052/_pkg_.a
+packagefile errors=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b003/_pkg_.a
+packagefile internal/bytealg=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b010/_pkg_.a
+packagefile internal/intern=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b127/_pkg_.a
+packagefile internal/itoa=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b030/_pkg_.a
+packagefile math=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b037/_pkg_.a
+packagefile math/bits=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b038/_pkg_.a
+packagefile strconv=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b036/_pkg_.a

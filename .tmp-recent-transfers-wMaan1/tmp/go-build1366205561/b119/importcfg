@@ -1,0 +1,6 @@
+# import config
+packagefile encoding/asn1=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b107/_pkg_.a
+packagefile encoding/hex=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b120/_pkg_.a
+packagefile fmt=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b048/_pkg_.a
+packagefile math/big=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b047/_pkg_.a
+packagefile time=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b028/_pkg_.a

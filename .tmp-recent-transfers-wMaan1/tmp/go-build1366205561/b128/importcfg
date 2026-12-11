@@ -1,0 +1,4 @@
+# import config
+packagefile runtime/internal/sys=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b019/_pkg_.a
+packagefile sync=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b022/_pkg_.a
+packagefile sync/atomic=/data/factory-workspaces/auto-20261210-lanparcel-recent-transfers/.tmp-recent-transfers-wMaan1/tmp/go-build1366205561/b024/_pkg_.a

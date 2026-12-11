@@ -226,6 +226,7 @@
       share.dataset.recentId = item.id;
       share.dataset.recentAction = 'share';
       share.textContent = '再次分享';
+      share.setAttribute('aria-label', `再次分享 ${item.name}`);
       share.disabled = !item.exists;
       const remove = document.createElement('button');
       remove.type = 'button';
@@ -233,6 +234,7 @@
       remove.dataset.recentId = item.id;
       remove.dataset.recentAction = 'delete';
       remove.textContent = '删除记录';
+      remove.setAttribute('aria-label', `删除 ${item.name} 的记录`);
       actions.append(share, remove);
       card.append(info, actions);
       list.append(card);

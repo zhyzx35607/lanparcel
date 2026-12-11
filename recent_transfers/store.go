@@ -171,7 +171,7 @@ func (s *Store) Clear() error {
 
 func cleanPath(path string) (string, error) {
 	path = filepath.ToSlash(filepath.Clean(filepath.FromSlash(path)))
-	if path == "" || path == "." || filepath.IsAbs(path) || strings.HasPrefix(path, "../") || strings.ContainsRune(path, '\x00') {
+	if path == "" || path == "." || path == ".." || filepath.IsAbs(path) || strings.HasPrefix(path, "../") || strings.ContainsRune(path, '\x00') {
 		return "", errors.New("最近传输路径必须位于分享目录内")
 	}
 	return path, nil

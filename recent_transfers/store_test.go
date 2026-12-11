@@ -96,6 +96,9 @@ func TestDeleteClearAndRejectPathEscape(t *testing.T) {
 	if _, err := store.Record("../outside.txt", "outside.txt", 1, time.Now()); err == nil {
 		t.Fatal("不应记录逃逸分享目录的路径")
 	}
+	if _, err := store.Record("..", "上级目录", 1, time.Now()); err == nil {
+		t.Fatal("不应记录上级目录路径")
+	}
 	one, err := store.Record("one.txt", "one.txt", 1, time.Now())
 	if err != nil {
 		t.Fatal(err)

@@ -10,8 +10,8 @@
 .recent-transfer-card:hover{border-color:#d6e4da}
 .recent-transfer-info{display:grid;gap:5px;min-width:0;flex:1}
 .recent-transfer-info strong,.recent-transfer-info .recent-transfer-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#33473a;font-size:12px;font-weight:600}
-.recent-transfer-info small,.recent-transfer-info time{color:#89958d;font-size:10px;font-weight:400}
-.recent-transfer-info .recent-transfer-meta{display:flex;flex-wrap:wrap;gap:4px 12px;color:#89958d;font-size:10px}
+.recent-transfer-info small,.recent-transfer-info time{color:#68756c;font-size:10px;font-weight:400}
+.recent-transfer-info .recent-transfer-meta{display:flex;flex-wrap:wrap;gap:4px 12px;color:#68756c;font-size:10px}
 .recent-transfer-status{color:#39815d;font-size:10px}
 .recent-transfer-status.is-missing,.recent-transfer-card.is-missing .recent-transfer-status{color:#b63c3c}
 .recent-transfer-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex:none}
@@ -19,7 +19,7 @@
 .recent-transfer-share:hover,.recent-transfer-delete:hover{text-decoration:underline}
 .recent-transfer-share:disabled{cursor:not-allowed;opacity:.5}
 .recent-transfer-delete{color:#a35b56}
-.recent-transfers-empty{margin:12px 0 0;padding:16px;color:#89958d;text-align:center;font-size:11px;background:#fbfcfb;border:1px dashed #e0e8e2;border-radius:9px}
+.recent-transfers-empty{margin:12px 0 0;padding:16px;color:#68756c;text-align:center;font-size:11px;background:#fbfcfb;border:1px dashed #e0e8e2;border-radius:9px}
 .recent-transfers-empty[hidden]{display:none}
 #recent-transfers :focus-visible{outline:2px solid #16835c66;outline-offset:2px}
 
