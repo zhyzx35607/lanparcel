@@ -149,9 +149,9 @@
   }
 
   function formatSize(bytes) {
-    if (!bytes) return '—';
+    if (!Number.isFinite(Number(bytes)) || Number(bytes) < 0) return '—';
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let value = bytes;
+    let value = Number(bytes);
     let unit = 0;
     while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
     return `${unit ? value.toFixed(value >= 10 ? 1 : 2) : value} ${units[unit]}`;
