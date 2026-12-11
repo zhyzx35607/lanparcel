@@ -15,9 +15,6 @@ const shareDirectory = path.join(temporaryDirectory, 'share');
 const binaryPath = path.join(temporaryDirectory, 'lanparcel');
 const goEnvironment = {
   ...process.env,
-  GOCACHE: path.join(temporaryDirectory, 'go-build'),
-  GOPATH: path.join(temporaryDirectory, 'go-path'),
-  GOMODCACHE: path.join(temporaryDirectory, 'go-mod'),
   TMPDIR: temporaryDirectory,
   GOTOOLCHAIN: 'local',
 };
@@ -146,7 +143,7 @@ try {
   assert.equal(await destinationPage.locator('#breadcrumbs .crumb.current').textContent(), receiveDirectory, '打开接收目录后路径导航位置错误');
 
   const savedPath = path.join(shareDirectory, receiveDirectory, fileName);
-  assert.equal(await fs.readFile(savedPath, 'utf8'), fileContents, '落盘文件内容错误');
+  assert.deepEqual(await fs.readFile(savedPath), Buffer.from(fileContents), '落盘文件字节与上传内容不一致');
   assert.deepEqual(pageErrors, [], `网页运行时发生错误：${pageErrors.join('；')}`);
   console.log('收集链接冒烟验证通过：网页创建、上传、创建者查看和落盘内容均正确。');
 } finally {
