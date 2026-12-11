@@ -9,6 +9,9 @@ import { chromium } from 'playwright';
 const execFileAsync = promisify(execFile);
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const temporaryRoot = path.join(repositoryRoot, '.tmp-browser');
+const redactDiagnostics = (value) => value
+  .replace(/访问口令：[^\s]+/g, '访问口令：[已脱敏]')
+  .replace(/([?&]token=)[^\s&]*/g, '$1[已脱敏]');
 await fs.mkdir(temporaryRoot, { recursive: true });
 const temporaryDirectory = await fs.mkdtemp(path.join(temporaryRoot, 'download-queue-'));
 const shareDirectory = path.join(temporaryDirectory, 'share');
@@ -35,7 +38,7 @@ const startServer = async () => {
 
   try {
     const url = await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error(`服务启动超时：${output}\n${errorOutput}`)), 15_000);
+      const timeout = setTimeout(() => reject(new Error(`服务启动超时：${redactDiagnostics(`${output}\n${errorOutput}`)}`)), 15_000);
       const checkOutput = () => {
         const match = output.match(/访问地址：(http:\/\/127\.0\.0\.1:\d+\?token=[^\s]+)/);
         if (match) {
@@ -47,7 +50,7 @@ const startServer = async () => {
       process.once('error', (error) => { clearTimeout(timeout); reject(error); });
       process.once('exit', (code, signal) => {
         clearTimeout(timeout);
-        reject(new Error(`服务提前退出 (${code ?? signal})：${output}\n${errorOutput}`));
+        reject(new Error(`服务提前退出 (${code ?? signal})：${redactDiagnostics(`${output}\n${errorOutput}`)}`));
       });
       checkOutput();
     });
@@ -90,7 +93,7 @@ try {
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ acceptDownloads: true });
   const pageErrors = [];
-  page.on('pageerror', (error) => pageErrors.push(error.message));
+  page.on('pageerror', (error) => pageErrors.push(redactDiagnostics(error.message)));
   await page.goto(started.url, { waitUntil: 'networkidle' });
 
   await page.locator('#file-input').setInputFiles(fixturePaths);
@@ -146,7 +149,7 @@ try {
   assert.ok(shareURL, '没有为多项文件生成公开分享链接');
 
   const visitorPage = await browser.newPage({ acceptDownloads: true });
-  visitorPage.on('pageerror', (error) => pageErrors.push(error.message));
+  visitorPage.on('pageerror', (error) => pageErrors.push(redactDiagnostics(error.message)));
   await visitorPage.goto(shareURL, { waitUntil: 'networkidle' });
   const shareRows = visitorPage.locator('#public-share-files .public-share-file');
   await shareRows.first().waitFor({ state: 'visible' });
@@ -200,6 +203,10 @@ try {
     publicShareOriginalDownload: singleDownload.suggestedFilename(),
     originalLinksStillWork: true,
   }, null, 2));
+} catch (error) {
+  const safeError = new Error(redactDiagnostics(error instanceof Error ? error.message : String(error)));
+  if (error instanceof Error && error.stack) safeError.stack = redactDiagnostics(error.stack);
+  throw safeError;
 } finally {
   try {
     await browser?.close();
