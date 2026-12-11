@@ -1,9 +1,0 @@
-# import config
-importmap golang.org/x/crypto/cryptobyte/asn1=vendor/golang.org/x/crypto/cryptobyte/asn1
-packagefile encoding/asn1=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b119/_pkg_.a
-packagefile errors=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b004/_pkg_.a
-packagefile fmt=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b054/_pkg_.a
-packagefile vendor/golang.org/x/crypto/cryptobyte/asn1=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b120/_pkg_.a
-packagefile math/big=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b079/_pkg_.a
-packagefile reflect=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b056/_pkg_.a
-packagefile time=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b025/_pkg_.a

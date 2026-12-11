@@ -1,8 +1,0 @@
-# import config
-packagefile context=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b003/_pkg_.a
-packagefile crypto/tls=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b105/_pkg_.a
-packagefile internal/nettrace=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b032/_pkg_.a
-packagefile net=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b002/_pkg_.a
-packagefile net/textproto=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b146/_pkg_.a
-packagefile reflect=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b056/_pkg_.a
-packagefile time=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b025/_pkg_.a

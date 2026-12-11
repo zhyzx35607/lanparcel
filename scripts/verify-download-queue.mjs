@@ -111,10 +111,14 @@ try {
   assert.ok((await page.locator('#selected-size').textContent()).includes(`${totalBytes} B`), '队列总大小错误');
   assert.equal(await page.locator('#download-zip').isEnabled(), true, '有多个文件时打包按钮未启用');
 
+  const archiveName = '下载队列-旅行与项目.zip';
+  await page.locator('#archive-name').fill(archiveName);
+
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.locator('#download-zip').click(),
   ]);
+  assert.equal(download.suggestedFilename(), archiveName, '下载的压缩包名称错误');
   const archivePath = path.join(temporaryDirectory, 'queue.zip');
   await download.saveAs(archivePath);
   const { stdout: namesOutput } = await execFileAsync('unzip', ['-Z1', archivePath]);
@@ -133,12 +137,67 @@ try {
     assert.deepEqual(await response.body(), Buffer.from(content), `原分享文件内容改变：${name}`);
   }
 
+  const shareResultCount = await page.locator('.share-result-card[data-share-key]').count();
+  await page.locator('#create-share').click();
+  await page.waitForFunction((previousCount) =>
+    document.querySelectorAll('.share-result-card[data-share-key]').length > previousCount,
+  shareResultCount, { timeout: 15_000 });
+  const shareURL = await page.locator('.share-result-card[data-share-key] .share-link-input').last().inputValue();
+  assert.ok(shareURL, '没有为多项文件生成公开分享链接');
+
+  const visitorPage = await browser.newPage({ acceptDownloads: true });
+  visitorPage.on('pageerror', (error) => pageErrors.push(error.message));
+  await visitorPage.goto(shareURL, { waitUntil: 'networkidle' });
+  const shareRows = visitorPage.locator('#public-share-files .public-share-file');
+  await shareRows.first().waitFor({ state: 'visible' });
+  assert.equal(await shareRows.count(), fixtures.size, '公开分享页文件数量错误');
+  for (const name of fixtures.keys()) {
+    assert.equal(await shareRows.filter({ hasText: name }).count(), 1, `公开分享页缺少 ${name}`);
+  }
+
+  const queuedIndices = [0, 2];
+  const queuedFiles = queuedIndices.map((index) => [...fixtures.entries()][index]);
+  const queuedBytes = queuedFiles.reduce((total, [, content]) => total + Buffer.byteLength(content), 0);
+  for (const index of queuedIndices) {
+    await visitorPage.locator(`[data-share-file-index="${index}"]`).check();
+  }
+  assert.ok((await visitorPage.locator('#share-queue-summary').textContent()).includes(`2 个文件 · ${queuedBytes} B`), '公开分享队列数量或大小错误');
+  const queuedNames = await visitorPage.locator('#share-queue-list .share-queue-item strong').allTextContents();
+  assert.deepEqual(queuedNames, queuedFiles.map(([name]) => name), '公开分享队列内容错误');
+
+  const publicArchiveName = '公开分享-选中项.zip';
+  await visitorPage.locator('#share-archive-name').fill(publicArchiveName);
+  const [publicDownload] = await Promise.all([
+    visitorPage.waitForEvent('download'),
+    visitorPage.locator('#download-share-queue').click(),
+  ]);
+  assert.equal(publicDownload.suggestedFilename(), publicArchiveName, '公开分享压缩包名称错误');
+  const publicArchivePath = path.join(temporaryDirectory, 'public-share-queue.zip');
+  await publicDownload.saveAs(publicArchivePath);
+  const { stdout: publicNamesOutput } = await execFileAsync('unzip', ['-Z1', publicArchivePath]);
+  const publicArchivedNames = publicNamesOutput.trim().split(/\r?\n/).filter(Boolean).sort();
+  assert.deepEqual(publicArchivedNames, queuedFiles.map(([name]) => name).sort(), '公开分享 ZIP 内容与队列不一致');
+  for (const [name, content] of queuedFiles) {
+    const { stdout } = await execFileAsync('unzip', ['-p', publicArchivePath, name], { encoding: 'buffer' });
+    assert.deepEqual(Buffer.from(stdout), Buffer.from(content), `公开分享 ZIP 中的文件内容错误：${name}`);
+  }
+
+  const [singleDownload] = await Promise.all([
+    visitorPage.waitForEvent('download'),
+    shareRows.nth(queuedIndices[0]).locator('a').click(),
+  ]);
+  assert.equal(singleDownload.suggestedFilename(), queuedFiles[0][0], '公开分享原文件下载名称错误');
+  assert.deepEqual(await fs.readFile(await singleDownload.path()), Buffer.from(queuedFiles[0][1]), '公开分享原文件无法单独下载');
+
   assert.deepEqual(pageErrors, [], `浏览器页面报错：${pageErrors.join('; ')}`);
   console.log(JSON.stringify({
     uploaded: fixtures.size,
     selected: fixtures.size,
     totalBytes,
     archiveEntries: archivedNames,
+    publicShareQueued: queuedFiles.map(([name]) => name),
+    publicShareArchiveEntries: publicArchivedNames,
+    publicShareOriginalDownload: singleDownload.suggestedFilename(),
     originalLinksStillWork: true,
   }, null, 2));
 } finally {

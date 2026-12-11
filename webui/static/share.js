@@ -3,6 +3,8 @@
   const shareID = decodeURIComponent(location.pathname.replace(/\/$/, '').split('/').pop() || '');
   const pageError = $('#share-page-error');
   let expiryTimer = 0;
+  let shareFiles = [];
+  const queuedIndices = new Set();
 
   function absoluteURL(value, fallback = '') {
     try { return new URL(value || fallback, location.origin).href; }
@@ -10,12 +12,146 @@
   }
 
   function formatSize(bytes) {
-    if (!bytes) return '—';
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
     let value = Number(bytes);
+    if (!Number.isFinite(value) || value < 0) return '—';
     let unit = 0;
     while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
     return `${unit ? value.toFixed(value >= 10 ? 1 : 2) : value} ${units[unit]}`;
+  }
+
+  function fileName(file) {
+    return file.name || '未命名文件';
+  }
+
+  function fileSize(file) {
+    const size = Number(file.size);
+    return Number.isFinite(size) && size > 0 ? size : 0;
+  }
+
+  function fileURL(file) {
+    const value = file.downloadURL || file.downloadUrl || file.download_url;
+    return value ? absoluteURL(value) : '';
+  }
+
+  function updateQueue() {
+    const queue = $('#share-download-queue');
+    queue.hidden = !shareFiles.length;
+    const selected = [...queuedIndices].filter((index) => shareFiles[index]);
+    const totalSize = selected.reduce((total, index) => total + fileSize(shareFiles[index]), 0);
+    $('#share-queue-summary').textContent = `${selected.length} 个文件 · ${formatSize(totalSize)}`;
+    $('#share-queue-empty').hidden = selected.length > 0;
+    $('#share-archive-name-wrap').hidden = selected.length < 2;
+
+    const selectAll = $('#share-select-all');
+    selectAll.disabled = !shareFiles.length;
+    selectAll.checked = shareFiles.length > 0 && selected.length === shareFiles.length;
+    selectAll.indeterminate = selected.length > 0 && selected.length < shareFiles.length;
+    $('#clear-share-queue').disabled = selected.length === 0;
+    const download = $('#download-share-queue');
+    download.disabled = selected.length === 0 || download.dataset.busy === 'true';
+    download.textContent = selected.length > 1 ? `打包下载所选文件（${selected.length}）` : '下载所选文件';
+
+    const list = $('#share-queue-list');
+    list.replaceChildren();
+    for (const index of selected) {
+      const file = shareFiles[index];
+      const row = document.createElement('div');
+      row.className = 'share-queue-item';
+      const info = document.createElement('div');
+      info.className = 'share-queue-item-info';
+      const name = document.createElement('strong');
+      name.textContent = fileName(file);
+      name.title = name.textContent;
+      const size = document.createElement('span');
+      size.textContent = formatSize(fileSize(file));
+      info.append(name, size);
+      const remove = document.createElement('button');
+      remove.className = 'text-button';
+      remove.type = 'button';
+      remove.textContent = '移除';
+      remove.setAttribute('aria-label', `从队列移除 ${name.textContent}`);
+      remove.addEventListener('click', () => setQueued(index, false));
+      row.append(info, remove);
+      list.append(row);
+    }
+  }
+
+  function setQueued(index, queued) {
+    if (queued) queuedIndices.add(index);
+    else queuedIndices.delete(index);
+    const checkbox = document.querySelector(`[data-share-file-index="${index}"]`);
+    if (checkbox) checkbox.checked = queued;
+    updateQueue();
+  }
+
+  function setQueueStatus(message, isError = false) {
+    const status = $('#share-queue-status');
+    status.textContent = message;
+    status.classList.toggle('is-error', isError);
+  }
+
+  function responseFileName(response, fallback) {
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+    if (encoded) {
+      try { return decodeURIComponent(encoded[1].replace(/^"|"$/g, '')); } catch (_) { /* use fallback */ }
+    }
+    const plain = disposition.match(/filename="?([^";]+)"?/i);
+    return plain ? plain[1] : fallback;
+  }
+
+  function saveBlob(blob, name) {
+    const href = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+  }
+
+  async function downloadQueuedFiles() {
+    const indices = [...queuedIndices].filter((index) => shareFiles[index]).sort((a, b) => a - b);
+    if (!indices.length) return;
+    const button = $('#download-share-queue');
+    button.dataset.busy = 'true';
+    updateQueue();
+    setQueueStatus(indices.length === 1 ? '正在准备下载…' : '正在生成压缩包…');
+    try {
+      if (indices.length === 1) {
+        const url = fileURL(shareFiles[indices[0]]);
+        if (!url) throw new Error('此文件暂时没有可用的下载地址');
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = fileName(shareFiles[indices[0]]);
+        document.body.append(link);
+        link.click();
+        link.remove();
+      } else {
+        const requestedName = $('#share-archive-name').value.trim() || '局域网分享文件包';
+        const archiveName = /\.zip$/i.test(requestedName) ? requestedName : `${requestedName}.zip`;
+        const response = await fetch(`/api/public-share/${encodeURIComponent(shareID)}/zip`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ indices, name: requestedName }),
+        });
+        if (response.status === 410) {
+          showExpiredState();
+          return;
+        }
+        if (!response.ok) throw new Error(await errorMessage(response));
+        saveBlob(await response.blob(), responseFileName(response, archiveName));
+      }
+      setQueueStatus(indices.length === 1 ? '已开始下载' : '压缩包已生成并开始下载');
+    } catch (error) {
+      setQueueStatus(error.message || '下载失败，请稍后重试。', true);
+    } finally {
+      button.dataset.busy = 'false';
+      updateQueue();
+    }
   }
 
   function formatDate(value) {
@@ -184,6 +320,9 @@
         : '此分享已到期';
     $('#share-countdown').textContent = closed ? '分享状态：已结束' : '剩余有效时间：已到期';
     $('#download-all').hidden = true;
+    queuedIndices.clear();
+    $('#share-download-queue').hidden = true;
+    setQueueStatus(closed ? '分享已结束，队列下载已关闭。' : '分享已到期，队列下载已关闭。', true);
     $('#print-card-panel').hidden = true;
     $('#public-share-text').textContent = '';
     $('#public-share-text').hidden = true;
@@ -206,26 +345,36 @@
 
   function renderFiles(files, emptyMessage = '此分享中没有可下载的文件。') {
     const list = $('#public-share-files');
+    shareFiles = files;
+    queuedIndices.clear();
     list.replaceChildren();
-    for (const file of files) {
+    files.forEach((file, index) => {
       const row = document.createElement('article');
       row.className = 'public-share-file';
       const heading = document.createElement('div');
       heading.className = 'public-share-file-heading';
+      const select = document.createElement('label');
+      select.className = 'public-share-file-select';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.dataset.shareFileIndex = String(index);
+      checkbox.setAttribute('aria-label', `将 ${fileName(file)} 加入下载队列`);
+      checkbox.addEventListener('change', () => setQueued(index, checkbox.checked));
+      select.append(checkbox);
       const info = document.createElement('div');
       info.className = 'public-share-file-info';
       const name = document.createElement('strong');
-      name.textContent = file.name || '未命名文件';
+      name.textContent = fileName(file);
       name.title = name.textContent;
       const size = document.createElement('span');
-      size.textContent = formatSize(Number(file.size || 0));
+      size.textContent = formatSize(fileSize(file));
       info.append(name, size);
       const download = document.createElement('a');
       download.className = 'button button-secondary';
-      download.href = absoluteURL(file.downloadURL || file.downloadUrl || file.download_url);
+      download.href = fileURL(file);
       download.textContent = '下载';
       download.setAttribute('aria-label', `下载 ${name.textContent}`);
-      heading.append(info, download);
+      heading.append(select, info, download);
       row.append(heading);
 
       const kind = mediaKind(file);
@@ -275,13 +424,14 @@
         row.append(preview);
       }
       list.append(row);
-    }
+    });
     if (!files.length && emptyMessage) {
       const empty = document.createElement('p');
       empty.className = 'public-share-empty';
       empty.textContent = emptyMessage;
       list.append(empty);
     }
+    updateQueue();
   }
 
   function getTextShare(share) {
@@ -426,6 +576,22 @@
   if (copySharedTextButton) copySharedTextButton.addEventListener('click', copySharedText);
   $('#print-share-card').addEventListener('click', printCard);
   $('#download-share-card').addEventListener('click', downloadPrintCard);
+  $('#share-select-all').addEventListener('change', (event) => {
+    if (event.currentTarget.checked) shareFiles.forEach((_, index) => queuedIndices.add(index));
+    else queuedIndices.clear();
+    shareFiles.forEach((_, index) => {
+      const checkbox = document.querySelector(`[data-share-file-index="${index}"]`);
+      if (checkbox) checkbox.checked = event.currentTarget.checked;
+    });
+    updateQueue();
+  });
+  $('#clear-share-queue').addEventListener('click', () => {
+    queuedIndices.clear();
+    document.querySelectorAll('[data-share-file-index]').forEach((checkbox) => { checkbox.checked = false; });
+    updateQueue();
+    setQueueStatus('队列已清空');
+  });
+  $('#download-share-queue').addEventListener('click', downloadQueuedFiles);
   loadShare().catch((error) => {
     $('#share-title').textContent = '无法打开此分享';
     $('#share-summary').textContent = '';

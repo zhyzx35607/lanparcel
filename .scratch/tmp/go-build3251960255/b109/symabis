@@ -1,2 +1,0 @@
-def crypto/internal/edwards25519/field.feMul ABI0
-def crypto/internal/edwards25519/field.feSquare ABI0

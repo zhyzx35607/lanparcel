@@ -1,7 +1,0 @@
-# import config
-importmap golang.org/x/text/transform=vendor/golang.org/x/text/transform
-importmap golang.org/x/text/unicode/bidi=vendor/golang.org/x/text/unicode/bidi
-packagefile errors=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b004/_pkg_.a
-packagefile vendor/golang.org/x/text/transform=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b143/_pkg_.a
-packagefile vendor/golang.org/x/text/unicode/bidi=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b144/_pkg_.a
-packagefile unicode/utf8=/data/factory-workspaces/auto-20270829-lanparcel-folder-upload/.scratch/tmp/go-build3251960255/b039/_pkg_.a

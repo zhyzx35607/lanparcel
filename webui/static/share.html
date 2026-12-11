@@ -76,6 +76,28 @@
         <a id="download-all" class="button button-secondary" href="#" hidden>打包下载全部文件</a>
       </div>
       <pre id="public-share-text" class="public-share-text" hidden></pre>
+      <section id="share-download-queue" class="share-download-queue" aria-labelledby="share-queue-heading" hidden>
+        <div class="share-queue-heading">
+          <div>
+            <h3 id="share-queue-heading">下载队列</h3>
+            <p id="share-queue-summary" class="share-queue-summary">0 个文件 · 0 B</p>
+          </div>
+          <div class="share-queue-toolbar">
+            <label class="share-select-all"><input id="share-select-all" type="checkbox"> 全选</label>
+            <button id="clear-share-queue" class="text-button" type="button" disabled>清空队列</button>
+          </div>
+        </div>
+        <p id="share-queue-empty" class="share-queue-empty">勾选下方文件即可加入队列。</p>
+        <div id="share-queue-list" class="share-queue-list" aria-label="队列中的文件"></div>
+        <div class="share-queue-download-row">
+          <label id="share-archive-name-wrap" class="share-archive-name-wrap" for="share-archive-name" hidden>
+            压缩包名称
+            <input id="share-archive-name" type="text" value="局域网分享文件包" maxlength="120" autocomplete="off">
+          </label>
+          <button id="download-share-queue" class="button button-primary" type="button" disabled>下载所选文件</button>
+        </div>
+        <p id="share-queue-status" class="share-queue-status" role="status" aria-live="polite"></p>
+      </section>
       <div id="public-share-files" class="public-share-files"></div>
     </section>
 

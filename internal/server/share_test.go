@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"image/png"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -463,6 +464,56 @@ func TestFolderUploadCreatesOneShareWithBatchDownload(t *testing.T) {
 	}
 	if !reflect.DeepEqual(gotFiles, wantContents) {
 		t.Fatalf("批量下载内容不匹配：%v", gotFiles)
+	}
+
+	selectedIndices := make([]int, 0, len(want))
+	wantSelected := make(map[string][]byte, len(want))
+	for i, file := range metadata.Files {
+		if contents, ok := want[file.Name]; ok {
+			selectedIndices = append(selectedIndices, i)
+			wantSelected[file.Name] = contents
+		}
+	}
+	if len(selectedIndices) != 2 {
+		t.Fatalf("分享元数据中未找到两个待选文件：indices=%v files=%+v", selectedIndices, metadata.Files)
+	}
+	requestBody, err := json.Marshal(struct {
+		Indices []int  `json:"indices"`
+		Name    string `json:"name"`
+	}{Indices: selectedIndices, Name: "挑选内容包"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := call(handler, http.MethodPost, "/api/public-share/"+url.PathEscape(share.ShareID)+"/zip", bytes.NewReader(requestBody), "application/json", false)
+	if selected.Code != http.StatusOK {
+		t.Fatalf("下载选中分享文件失败：HTTP %d，%s", selected.Code, selected.Body.String())
+	}
+	_, disposition, err := mime.ParseMediaType(selected.Header().Get("Content-Disposition"))
+	if err != nil || disposition["filename"] != "挑选内容包.zip" {
+		t.Fatalf("选中项压缩包名称错误：filename=%q，err=%v", disposition["filename"], err)
+	}
+	selectedZIP, err := zip.NewReader(bytes.NewReader(selected.Body.Bytes()), int64(selected.Body.Len()))
+	if err != nil {
+		t.Fatalf("选中项不是有效 ZIP：%v", err)
+	}
+	if len(selectedZIP.File) != len(wantSelected) {
+		t.Fatalf("选中项压缩包文件数错误：entries=%d want=%d", len(selectedZIP.File), len(wantSelected))
+	}
+	gotSelected := make(map[string][]byte, len(selectedZIP.File))
+	for _, item := range selectedZIP.File {
+		selectedFile, err := item.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		contents, readErr := io.ReadAll(selectedFile)
+		closeErr := selectedFile.Close()
+		if readErr != nil || closeErr != nil {
+			t.Fatalf("读取选中项 %q 失败：read err=%v，close err=%v", item.Name, readErr, closeErr)
+		}
+		gotSelected[item.Name] = contents
+	}
+	if !reflect.DeepEqual(gotSelected, wantSelected) {
+		t.Fatalf("选中项压缩内容不匹配：got=%q want=%q", gotSelected, wantSelected)
 	}
 }
 

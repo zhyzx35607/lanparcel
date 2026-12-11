@@ -3,5 +3,7 @@
 .scratch/
 .tmp-media-preview-*/
 .tmp-playwright-browsers/
+.tmp-go-cache/
+.tmp-go-modcache/
 /lanparcel
 /node_modules/

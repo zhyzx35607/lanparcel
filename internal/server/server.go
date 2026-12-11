@@ -466,7 +466,7 @@ func (s *server) publicShortLink(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost {
 		methodNotAllowed(w)
 		return
 	}
@@ -487,6 +487,10 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) == 3 && parts[1] == "download" && validRequestID(parts[0]) {
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w)
+			return
+		}
 		index, err := strconv.Atoi(parts[2])
 		if err != nil || index < 0 {
 			http.NotFound(w, r)
@@ -496,6 +500,10 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) == 3 && parts[1] == "preview" && validRequestID(parts[0]) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			methodNotAllowed(w)
+			return
+		}
 		index, err := strconv.Atoi(parts[2])
 		if err != nil || index < 0 {
 			http.NotFound(w, r)
@@ -505,7 +513,7 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) == 2 && parts[1] == "zip" && validRequestID(parts[0]) {
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodPost {
 			methodNotAllowed(w)
 			return
 		}
@@ -626,23 +634,70 @@ func sharePreviewContentType(name string) (string, bool) {
 }
 
 func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
 	share, ok := s.shares.Get(id)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
+	indices := make([]int, 0, len(share.Files))
+	archiveName := "lanparcel.zip"
+	if r.Method == http.MethodGet {
+		for i := range share.Files {
+			indices = append(indices, i)
+		}
+	} else {
+		var request struct {
+			Indices []int  `json:"indices"`
+			Name    string `json:"name"`
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		decoder := json.NewDecoder(r.Body)
+		if err := decoder.Decode(&request); err != nil {
+			http.Error(w, "打包请求格式无效", http.StatusBadRequest)
+			return
+		}
+		var extra any
+		if err := decoder.Decode(&extra); err != io.EOF {
+			http.Error(w, "打包请求格式无效", http.StatusBadRequest)
+			return
+		}
+		if len(request.Indices) == 0 {
+			http.Error(w, "请选择至少一个分享文件", http.StatusBadRequest)
+			return
+		}
+		seen := make(map[int]bool, len(request.Indices))
+		for _, index := range request.Indices {
+			if index < 0 || index >= len(share.Files) || seen[index] {
+				http.Error(w, "所选分享文件无效", http.StatusBadRequest)
+				return
+			}
+			seen[index] = true
+			indices = append(indices, index)
+		}
+		name, err := zipArchiveName(request.Name)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		archiveName = name
+	}
 	if !s.shareAvailable(share, time.Now()) {
 		shareExpired(w)
 		return
 	}
-	files := make([]*os.File, 0, len(share.Files))
-	infos := make([]os.FileInfo, 0, len(share.Files))
+	files := make([]*os.File, 0, len(indices))
+	infos := make([]os.FileInfo, 0, len(indices))
 	cleanup := func() {
 		for _, file := range files {
 			_ = file.Close()
 		}
 	}
-	for _, member := range share.Files {
+	for _, index := range indices {
+		member := share.Files[index]
 		file, err := s.openShareFile(member)
 		if err != nil {
 			cleanup()
@@ -669,10 +724,11 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="lanparcel.zip"`)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": archiveName}))
 	response := expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
 	archive := zip.NewWriter(response)
-	for i, member := range share.Files {
+	for i, index := range indices {
+		member := share.Files[index]
 		name, err := cleanRel(member.Name)
 		if err != nil || name == "" || name != member.Name {
 			_ = archive.Close()
@@ -2695,7 +2751,7 @@ func zipArchiveName(raw string) (string, error) {
 	if name == "" {
 		return "lanparcel.zip", nil
 	}
-	if len(name) > 180 || !validFilename(name) {
+	if len(name) > 180 || !utf8.ValidString(name) || !validFilename(name) {
 		return "", errors.New("压缩包名称无效")
 	}
 	if !strings.EqualFold(filepath.Ext(name), ".zip") {
