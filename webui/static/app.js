@@ -1677,7 +1677,7 @@
   $('#create-share').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     if (!selected.size) return;
-    const paths = [...selected];
+    const paths = [...selected.keys()];
     button.disabled = true;
     button.textContent = '正在生成…';
     $('#share-error').hidden = true;

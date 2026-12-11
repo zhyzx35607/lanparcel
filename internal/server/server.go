@@ -361,6 +361,7 @@ type publicShareFile struct {
 	Name        string `json:"name"`
 	Size        int64  `json:"size"`
 	DownloadURL string `json:"downloadURL"`
+	PreviewURL  string `json:"previewURL,omitempty"`
 }
 
 type publicShareResponse struct {
@@ -465,7 +466,7 @@ func (s *server) publicShortLink(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		methodNotAllowed(w)
 		return
 	}
@@ -473,6 +474,10 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/api/public-share/")
 	parts := strings.Split(rest, "/")
 	if len(parts) == 1 && validRequestID(parts[0]) {
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w)
+			return
+		}
 		share, ok := s.shares.Get(parts[0])
 		if !ok {
 			http.NotFound(w, r)
@@ -490,7 +495,20 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 		s.publicShareDownload(w, r, parts[0], index)
 		return
 	}
+	if len(parts) == 3 && parts[1] == "preview" && validRequestID(parts[0]) {
+		index, err := strconv.Atoi(parts[2])
+		if err != nil || index < 0 {
+			http.NotFound(w, r)
+			return
+		}
+		s.publicSharePreview(w, r, parts[0], index)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "zip" && validRequestID(parts[0]) {
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w)
+			return
+		}
 		s.publicShareZIP(w, r, parts[0])
 		return
 	}
@@ -555,6 +573,56 @@ func (s *server) publicShareDownload(w http.ResponseWriter, r *http.Request, id 
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name()}))
 	response := expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
 	http.ServeContent(response, r, info.Name(), info.ModTime(), file)
+}
+
+func (s *server) publicSharePreview(w http.ResponseWriter, r *http.Request, id string, index int) {
+	share, ok := s.shares.Get(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.shareAvailable(share, time.Now()) {
+		shareExpired(w)
+		return
+	}
+	if index >= len(share.Files) {
+		http.NotFound(w, r)
+		return
+	}
+	contentType, supported := sharePreviewContentType(share.Files[index].Name)
+	if !supported {
+		http.NotFound(w, r)
+		return
+	}
+	file, err := s.openShareFile(share.Files[index])
+	if err != nil {
+		if errors.Is(err, errShareExpired) {
+			shareExpired(w)
+		} else {
+			http.NotFound(w, r)
+		}
+		return
+	}
+	defer file.Close()
+	info, _ := file.Stat()
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": info.Name()}))
+	response := expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
+	http.ServeContent(response, r, info.Name(), info.ModTime(), file)
+}
+
+func sharePreviewContentType(name string) (string, bool) {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".jpg", ".jpeg":
+		return "image/jpeg", true
+	case ".png":
+		return "image/png", true
+	case ".mp3":
+		return "audio/mpeg", true
+	default:
+		return "", false
+	}
 }
 
 func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id string) {
@@ -732,10 +800,14 @@ func (s *server) shareResponse(r *http.Request, share qr_share.Share) publicShar
 	}
 	if available {
 		for i, file := range share.Files {
-			response.Files = append(response.Files, publicShareFile{
+			entry := publicShareFile{
 				Name: file.Name, Size: file.Size,
 				DownloadURL: "/api/public-share/" + share.ID + "/download/" + strconv.Itoa(i),
-			})
+			}
+			if _, supported := sharePreviewContentType(file.Name); supported {
+				entry.PreviewURL = "/api/public-share/" + share.ID + "/preview/" + strconv.Itoa(i)
+			}
+			response.Files = append(response.Files, entry)
 		}
 	}
 	return response

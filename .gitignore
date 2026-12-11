@@ -1,5 +1,7 @@
 .factory-workers/
 .tmp-browser/
 .scratch/
+.tmp-media-preview-*/
+.tmp-playwright-browsers/
 /lanparcel
 /node_modules/

@@ -47,6 +47,18 @@
     link.setAttribute('tabindex', '-1');
   }
 
+  function mediaKind(file) {
+    const name = String(file.name || '');
+    const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+    if (['jpg', 'jpeg', 'png'].includes(extension)) return 'image';
+    if (extension === 'mp3') return 'audio';
+    return '';
+  }
+
+  function previewURL(file) {
+    return absoluteURL(file.previewURL || file.previewUrl || file.preview_url);
+  }
+
   function setPrintCard(title, address, qrURL) {
     $('#print-card-title').textContent = title || '文件分享';
     $('#print-card-address').textContent = address || '';
@@ -198,6 +210,8 @@
     for (const file of files) {
       const row = document.createElement('article');
       row.className = 'public-share-file';
+      const heading = document.createElement('div');
+      heading.className = 'public-share-file-heading';
       const info = document.createElement('div');
       info.className = 'public-share-file-info';
       const name = document.createElement('strong');
@@ -211,7 +225,55 @@
       download.href = absoluteURL(file.downloadURL || file.downloadUrl || file.download_url);
       download.textContent = '下载';
       download.setAttribute('aria-label', `下载 ${name.textContent}`);
-      row.append(info, download);
+      heading.append(info, download);
+      row.append(heading);
+
+      const kind = mediaKind(file);
+      const mediaURL = previewURL(file);
+      if (kind === 'image' && mediaURL) {
+        const preview = document.createElement('div');
+        preview.className = 'public-share-media-preview';
+        const image = document.createElement('img');
+        image.className = 'public-share-image-preview';
+        image.alt = `${name.textContent} 预览`;
+        image.loading = 'lazy';
+        image.decoding = 'async';
+        image.src = mediaURL;
+        image.addEventListener('error', () => {
+          const message = document.createElement('p');
+          message.className = 'public-share-preview-error';
+          message.textContent = '图片预览无法加载，请下载文件查看。';
+          preview.replaceChildren(message);
+        }, { once: true });
+        preview.append(image);
+        row.append(preview);
+      } else if (kind === 'audio' && mediaURL) {
+        const preview = document.createElement('div');
+        preview.className = 'public-share-audio-preview';
+        const button = document.createElement('button');
+        button.className = 'button button-secondary';
+        button.type = 'button';
+        button.textContent = '加载音频播放器';
+        button.setAttribute('aria-label', `加载 ${name.textContent} 的音频播放器`);
+        const hint = document.createElement('span');
+        hint.className = 'public-share-audio-hint';
+        hint.textContent = '加载后可播放并拖动进度条跳转';
+        button.addEventListener('click', () => {
+          const audio = document.createElement('audio');
+          audio.className = 'public-share-audio-player';
+          audio.controls = true;
+          audio.preload = 'metadata';
+          audio.src = mediaURL;
+          audio.setAttribute('aria-label', `${name.textContent} 音频播放器`);
+          audio.addEventListener('error', () => {
+            hint.textContent = '音频无法播放，请下载文件后再试。';
+          }, { once: true });
+          button.replaceWith(audio);
+          audio.load();
+        }, { once: true });
+        preview.append(button, hint);
+        row.append(preview);
+      }
       list.append(row);
     }
     if (!files.length && emptyMessage) {
@@ -304,7 +366,7 @@
     const isTextShare = share.type === 'text';
     $('#share-summary').textContent = isTextShare
       ? '文字分享 · 可用手机扫码打开并查看内容'
-      : `共 ${count} 项 · 可用手机扫码打开，也可点击下方链接下载`;
+      : `共 ${count} 项 · 可先预览照片、试听音频，再选择文件下载`;
     $('#public-share-url').value = shortURL;
     const expiresAt = share.expiresAt || share.expires_at;
     const expiry = expiresAt ? new Date(expiresAt) : null;

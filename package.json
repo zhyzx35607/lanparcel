@@ -7,7 +7,8 @@
     "test:recent-transfers": "node scripts/verify-recent-transfers.mjs",
     "test:text-share": "node scripts/verify-text-share.mjs",
     "test:print-card": "node scripts/verify-print-card.mjs",
-    "test:upload-request": "node scripts/verify-upload-request.mjs"
+    "test:upload-request": "node scripts/verify-upload-request.mjs",
+    "test:media-preview": "node scripts/verify-media-preview.mjs"
   },
   "devDependencies": {
     "playwright": "1.65.2"

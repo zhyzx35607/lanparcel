@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +66,83 @@ func TestUploadCreatesPublicShareAndQRCode(t *testing.T) {
 	config, err := png.DecodeConfig(bytes.NewReader(qr.Body.Bytes()))
 	if err != nil || config.Width < 64 || config.Height < 64 {
 		t.Fatalf("二维码响应不是有效 PNG：尺寸=%dx%d err=%v", config.Width, config.Height, err)
+	}
+}
+
+func TestPublicMediaPreviewsSupportRangesAndKeepTextAsDownload(t *testing.T) {
+	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	media := []struct {
+		name        string
+		contentType string
+		content     []byte
+	}{
+		{name: "照片.jpg", contentType: "image/jpeg", content: []byte{0xff, 0xd8, 0xff, 0x10, 0x20, 0x30, 0xff, 0xd9}},
+		{name: "图片.png", contentType: "image/png", content: []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4}},
+		{name: "试听.mp3", contentType: "audio/mpeg", content: []byte("ID3\x04\x00\x00\x00\x00\x00\x00\x10\x11\x12\x13\x14\x15\x16\x17")},
+	}
+	for _, sample := range media {
+		t.Run(sample.name, func(t *testing.T) {
+			share := uploadForShare(t, handler, sample.name, sample.content, "24h")
+			metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID), nil, "", false)
+			if metadata.Code != http.StatusOK {
+				t.Fatalf("分享详情读取失败：HTTP %d，%s", metadata.Code, metadata.Body.String())
+			}
+			var detail publicShareMetadata
+			if err := json.Unmarshal(metadata.Body.Bytes(), &detail); err != nil {
+				t.Fatal(err)
+			}
+			if len(detail.Files) != 1 || detail.Files[0].PreviewURL == "" {
+				t.Fatalf("%s 缺少预览地址：%+v", sample.name, detail.Files)
+			}
+
+			previewPath := routePath(t, detail.Files[0].PreviewURL)
+			preview := call(handler, http.MethodGet, previewPath, nil, "", false)
+			if preview.Code != http.StatusOK || preview.Header().Get("Content-Type") != sample.contentType || !strings.HasPrefix(preview.Header().Get("Content-Disposition"), "inline") || preview.Header().Get("X-Content-Type-Options") != "nosniff" || !bytes.Equal(preview.Body.Bytes(), sample.content) {
+				t.Fatalf("%s 预览响应不匹配：HTTP %d，头=%v，内容=%x", sample.name, preview.Code, preview.Header(), preview.Body.Bytes())
+			}
+
+			request := httptest.NewRequest(http.MethodGet, previewPath, nil)
+			rangeHeader := "bytes=2-5"
+			rangeStart, rangeEnd := 2, 6
+			if strings.HasSuffix(sample.name, ".mp3") {
+				// 浏览器跳播音频时会请求目标偏移到文件末尾的字节范围。
+				rangeHeader = "bytes=8-"
+				rangeStart, rangeEnd = 8, len(sample.content)
+			}
+			request.Header.Set("Range", rangeHeader)
+			ranged := httptest.NewRecorder()
+			handler.ServeHTTP(ranged, request)
+			wantContentRange := "bytes " + strconv.Itoa(rangeStart) + "-" + strconv.Itoa(rangeEnd-1) + "/" + strconv.Itoa(len(sample.content))
+			if ranged.Code != http.StatusPartialContent || ranged.Header().Get("Content-Range") != wantContentRange || !bytes.Equal(ranged.Body.Bytes(), sample.content[rangeStart:rangeEnd]) {
+				t.Fatalf("%s Range 响应不匹配：HTTP %d，Content-Range=%q，内容=%x", sample.name, ranged.Code, ranged.Header().Get("Content-Range"), ranged.Body.Bytes())
+			}
+		})
+	}
+
+	textContent := []byte("文本内容保持原样。\n")
+	textShare := uploadForShare(t, handler, "说明.txt", textContent, "24h")
+	metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(textShare.ShareID), nil, "", false)
+	if metadata.Code != http.StatusOK {
+		t.Fatalf("文本分享详情读取失败：HTTP %d，%s", metadata.Code, metadata.Body.String())
+	}
+	var detail publicShareMetadata
+	if err := json.Unmarshal(metadata.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Files) != 1 || detail.Files[0].PreviewURL != "" {
+		t.Fatalf("文本文件不应提供预览地址：%+v", detail.Files)
+	}
+	unsupportedPreview := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(textShare.ShareID)+"/preview/0", nil, "", false)
+	if unsupportedPreview.Code != http.StatusNotFound {
+		t.Fatalf("文本文件不应通过预览接口返回：HTTP %d，%s", unsupportedPreview.Code, unsupportedPreview.Body.String())
+	}
+	download := call(handler, http.MethodGet, routePath(t, detail.Files[0].DownloadURL), nil, "", false)
+	if download.Code != http.StatusOK || !strings.HasPrefix(download.Header().Get("Content-Disposition"), "attachment") || !bytes.Equal(download.Body.Bytes(), textContent) {
+		t.Fatalf("文本文件应保持原下载行为：HTTP %d，头=%v，内容=%q", download.Code, download.Header(), download.Body.Bytes())
 	}
 }
 
@@ -448,6 +526,7 @@ type publicShareMetadata struct {
 		Name        string `json:"name"`
 		Size        int64  `json:"size"`
 		DownloadURL string `json:"downloadURL"`
+		PreviewURL  string `json:"previewURL"`
 	} `json:"files"`
 }
 
