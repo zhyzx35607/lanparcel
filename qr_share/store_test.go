@@ -1,8 +1,10 @@
 package qr_share
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -94,13 +96,97 @@ func TestOpenLegacyShareWithoutExpiration(t *testing.T) {
 	}
 }
 
+func TestCleanupExpiredPersistsRedactedTombstoneAndIsIdempotent(t *testing.T) {
+	root := t.TempDir()
+	store, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	expiredAt := now.Add(-time.Second)
+	activeExpiry := now.Add(time.Hour)
+	expired := Share{
+		ID: "expired-share", Name: "Private name", Type: "text", Text: "Legacy secret",
+		Files:   []File{{Path: "private/path", Name: "private.txt", Size: 42}},
+		Content: "Private content", OwnerToken: "private-owner-token", ExpiresAt: &expiredAt,
+		Closed: true, CreatedAt: now.Add(-time.Hour),
+	}
+	active := Share{
+		ID: "active-share", Name: "Active name", Type: "text", Text: "Active text",
+		Files:   []File{{Path: "public/path", Name: "public.txt", Size: 7}},
+		Content: "Active content", OwnerToken: "active-owner-token", ExpiresAt: &activeExpiry,
+		CreatedAt: now.Add(-time.Minute),
+	}
+	if err := store.write(map[string]Share{expired.ID: expired, active.ID: active}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.CleanupExpired(now); err != nil {
+		t.Fatal(err)
+	}
+	gotExpired := store.entries[expired.ID]
+	if gotExpired.ID != expired.ID || gotExpired.Name != "" || gotExpired.Type != "" ||
+		gotExpired.Text != "" || gotExpired.Files != nil || gotExpired.Content != "" ||
+		gotExpired.OwnerToken != "" || gotExpired.Closed || !gotExpired.CreatedAt.IsZero() ||
+		gotExpired.ExpiresAt == nil || !gotExpired.ExpiresAt.Equal(expiredAt) {
+		t.Fatalf("expired share was not reduced to an ID/expiry tombstone: %+v", gotExpired)
+	}
+	if !reflect.DeepEqual(store.entries[active.ID], active) {
+		t.Fatalf("unexpired share changed during cleanup: got %+v, want %+v", store.entries[active.ID], active)
+	}
+	if store.VerifyOwner(expired.ID, expired.OwnerToken) {
+		t.Fatal("expired share owner token still verifies")
+	}
+	public, ok := store.Get(expired.ID)
+	if !ok || public.ID != expired.ID || public.ExpiresAt == nil || !public.ExpiresAt.Equal(expiredAt) ||
+		public.Name != "" || public.Type != "" || public.Text != "" || len(public.Files) != 0 ||
+		public.Content != "" || public.OwnerToken != "" || public.Closed || !public.CreatedAt.IsZero() {
+		t.Fatalf("expired lookup did not return a redacted tombstone: share=%+v exists=%t", public, ok)
+	}
+
+	manifest := filepath.Join(root, ".lanparcel", "qr-shares.json")
+	firstWrite, err := os.Stat(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CleanupExpired(now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	secondWrite, err := os.Stat(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(firstWrite, secondWrite) {
+		t.Fatal("repeated cleanup rewrote an already-redacted tombstone")
+	}
+
+	reopened, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted map[string]Share
+	if err := json.Unmarshal(data, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if got := persisted[expired.ID]; !isExpiredTombstone(expired.ID, got) || got.ExpiresAt == nil || !got.ExpiresAt.Equal(expiredAt) {
+		t.Fatalf("manifest did not persist the expired tombstone: %+v", got)
+	}
+	if !reflect.DeepEqual(reopened.entries[active.ID], active) {
+		t.Fatalf("reopening changed unexpired share: got %+v, want %+v", reopened.entries[active.ID], active)
+	}
+}
+
 func TestExtendAndCloseShareLifecycle(t *testing.T) {
 	root := t.TempDir()
 	store, err := Open(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	now := time.Now().UTC()
 	initialExpiry := now.Add(time.Hour)
 	share, err := store.Create("临时分享", []File{{Path: "docs/file.txt", Name: "file.txt", Size: 4}}, &initialExpiry)
 	if err != nil {

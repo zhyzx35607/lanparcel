@@ -90,6 +90,9 @@ func Open(root string) (*Store, error) {
 	if s.entries == nil {
 		s.entries = make(map[string]Share)
 	}
+	if err := s.CleanupExpired(time.Now()); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -150,7 +153,8 @@ func (s *Store) create(share Share, expiresAt *time.Time) (Share, error) {
 
 // RecentText returns the newest available text shares without owner tokens.
 func (s *Store) RecentText(now time.Time, limit int) []Share {
-	s.mu.RLock()
+	s.mu.Lock()
+	_ = s.cleanupExpiredLocked(now)
 	shares := make([]Share, 0, len(s.entries))
 	for _, share := range s.entries {
 		if share.Type == "" || share.Closed || (share.ExpiresAt != nil && !share.ExpiresAt.After(now)) {
@@ -159,7 +163,7 @@ func (s *Store) RecentText(now time.Time, limit int) []Share {
 		share.OwnerToken = ""
 		shares = append(shares, share)
 	}
-	s.mu.RUnlock()
+	s.mu.Unlock()
 	sort.Slice(shares, func(i, j int) bool { return shares[i].CreatedAt.After(shares[j].CreatedAt) })
 	if limit > 0 && len(shares) > limit {
 		shares = shares[:limit]
@@ -169,9 +173,14 @@ func (s *Store) RecentText(now time.Time, limit int) []Share {
 
 // Get returns a stored share by its public ID.
 func (s *Store) Get(id string) (Share, bool) {
-	s.mu.RLock()
+	now := time.Now()
+	s.mu.Lock()
+	_ = s.cleanupExpiredLocked(now)
 	share, ok := s.entries[id]
-	s.mu.RUnlock()
+	if ok && expiredAt(share, now) {
+		share = expiredTombstone(id, share)
+	}
+	s.mu.Unlock()
 	if !ok {
 		return Share{}, false
 	}
@@ -186,10 +195,12 @@ func (s *Store) Get(id string) (Share, bool) {
 
 // VerifyOwner reports whether token is the creation credential for id.
 func (s *Store) VerifyOwner(id, token string) bool {
-	s.mu.RLock()
+	now := time.Now()
+	s.mu.Lock()
+	_ = s.cleanupExpiredLocked(now)
 	share, ok := s.entries[id]
-	s.mu.RUnlock()
-	return ok && token != "" && subtle.ConstantTimeCompare([]byte(share.OwnerToken), []byte(token)) == 1
+	s.mu.Unlock()
+	return ok && !expiredAt(share, now) && token != "" && subtle.ConstantTimeCompare([]byte(share.OwnerToken), []byte(token)) == 1
 }
 
 // Extend moves a share's expiration forward, bounded by the earliest file
@@ -197,6 +208,9 @@ func (s *Store) VerifyOwner(id, token string) bool {
 func (s *Store) Extend(id string, duration time.Duration, latest *time.Time, now time.Time) (Share, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.cleanupExpiredLocked(now); err != nil {
+		return Share{}, err
+	}
 	share, ok := s.entries[id]
 	if !ok {
 		return Share{}, errors.New("分享不存在")
@@ -238,9 +252,18 @@ func (s *Store) Extend(id string, duration time.Duration, latest *time.Time, now
 func (s *Store) Close(id string) (Share, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := time.Now()
+	if err := s.cleanupExpiredLocked(now); err != nil {
+		return Share{}, err
+	}
 	share, ok := s.entries[id]
 	if !ok {
 		return Share{}, errors.New("分享不存在")
+	}
+	if expiredAt(share, now) {
+		share.Files = append([]File(nil), share.Files...)
+		share.ExpiresAt = copyTime(share.ExpiresAt)
+		return share, nil
 	}
 	if !share.Closed {
 		share.Closed = true
@@ -254,6 +277,45 @@ func (s *Store) Close(id string) (Share, error) {
 	share.OwnerToken = ""
 	share.ExpiresAt = copyTime(share.ExpiresAt)
 	return share, nil
+}
+
+// CleanupExpired removes sensitive data from expired shares while retaining
+// their IDs and expiration timestamps for expired-link responses.
+func (s *Store) CleanupExpired(now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cleanupExpiredLocked(now)
+}
+
+func (s *Store) cleanupExpiredLocked(now time.Time) error {
+	var entries map[string]Share
+	for id, share := range s.entries {
+		if !expiredAt(share, now) || isExpiredTombstone(id, share) {
+			continue
+		}
+		if entries == nil {
+			entries = cloneEntries(s.entries)
+		}
+		entries[id] = expiredTombstone(id, share)
+	}
+	if entries == nil {
+		return nil
+	}
+	return s.write(entries)
+}
+
+func expiredAt(share Share, now time.Time) bool {
+	return share.ExpiresAt != nil && !share.ExpiresAt.After(now)
+}
+
+func expiredTombstone(id string, share Share) Share {
+	return Share{ID: id, ExpiresAt: copyTime(share.ExpiresAt)}
+}
+
+func isExpiredTombstone(id string, share Share) bool {
+	return share.ID == id && share.Name == "" && share.Type == "" && share.Text == "" &&
+		share.Files == nil && share.Content == "" && share.OwnerToken == "" &&
+		!share.Closed && share.CreatedAt.IsZero()
 }
 
 // PNG encodes content as a scannable QR code.

@@ -326,7 +326,12 @@
       mobileHint.textContent = '用手机扫码即可打开分享页面';
       const expiry = document.createElement('small');
       expiry.className = 'share-expiration';
-      expiry.textContent = share.expiresAt ? expirationText(share.expiresAt) : '不限期';
+      if (share.expiresAt) {
+        expiry.dataset.expiresAt = share.expiresAt;
+        expiry.textContent = expirationText(share.expiresAt);
+      } else {
+        expiry.textContent = '不限期';
+      }
       details.append(title, mobileHint, expiry);
 
       const linkRow = document.createElement('div');
@@ -436,6 +441,18 @@
     document.querySelectorAll('[data-expires-at]').forEach((element) => {
       element.textContent = expirationText(element.dataset.expiresAt);
     });
+    let removedExpiredShare = false;
+    for (const [key, share] of shareResults) {
+      const expiresAt = share.expiresAt ? new Date(share.expiresAt).getTime() : NaN;
+      if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) {
+        shareResults.delete(key);
+        removedExpiredShare = true;
+      }
+    }
+    if (removedExpiredShare) {
+      renderShareResults();
+      return;
+    }
     for (const card of document.querySelectorAll('.share-result-card[data-share-key]')) {
       const share = shareResults.get(card.dataset.shareKey);
       if (!share) continue;
