@@ -1,0 +1,6 @@
+# import config
+packagefile errors=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b003/_pkg_.a
+packagefile internal/reflectlite=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b004/_pkg_.a
+packagefile sync=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b022/_pkg_.a
+packagefile sync/atomic=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b024/_pkg_.a
+packagefile time=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b028/_pkg_.a
