@@ -105,6 +105,10 @@ func TestPublicShareExpiresWithUploadedFile(t *testing.T) {
 	if download.Code != http.StatusGone {
 		t.Fatalf("到期后的文件下载应停止提供：HTTP %d，%s", download.Code, download.Body.String())
 	}
+	alias := call(handler, http.MethodGet, "/api/share/"+url.PathEscape(share.ShareID), nil, "", false)
+	if alias.Code != http.StatusGone {
+		t.Fatalf("到期后的分享详情别名应返回 410：HTTP %d，%s", alias.Code, alias.Body.String())
+	}
 	qr := call(handler, http.MethodGet, "/api/share/"+url.PathEscape(share.ShareID)+"/qr.png", nil, "", false)
 	if qr.Code != http.StatusGone {
 		t.Fatalf("到期后的二维码应停止提供：HTTP %d，%s", qr.Code, qr.Body.String())

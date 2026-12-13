@@ -302,7 +302,7 @@ async def verify_mobile_address(
             image.complete && image.naturalWidth > 0 && image.naturalHeight > 0 &&
             (!previousQRSource || image.currentSrc !== previousQRSource);
         }""",
-        {"expectedURL": expected_url, "previousQRSource": previous_qr_src},
+        arg={"expectedURL": expected_url, "previousQRSource": previous_qr_src},
         timeout=20_000,
     )
 
@@ -344,7 +344,7 @@ async def verify_mobile_address(
           try { return await navigator.clipboard.readText() === expectedURL; }
           catch (_) { return false; }
         }""",
-        expected_url,
+        arg=expected_url,
         timeout=5_000,
     )
     copied_url = await page.evaluate("navigator.clipboard.readText()")

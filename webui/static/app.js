@@ -1606,7 +1606,7 @@
   });
   $('#mobile-share-copy').addEventListener('click', copyMobileShareAddress);
   $('#text-note-refresh').addEventListener('click', loadTextNotes);
-  $('#create-text-share').addEventListener('click', async (event) => {
+  $('#create-text-note-share').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     const text = $('#text-body').value;
     if (!text.trim()) {
@@ -1619,7 +1619,7 @@
     try {
       await createShare([], '文字分享', `text-${Date.now()}`, {
         text,
-        ...readShareExpiry('text'),
+        ...readShareExpiry('text-note'),
       });
     } catch (failure) {
       $('#share-error').textContent = `创建文字分享失败：${failure.message}`;

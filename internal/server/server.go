@@ -440,6 +440,10 @@ func (s *server) publicShareAlias(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if !s.shareAvailable(share, time.Now()) {
+		shareExpired(w)
+		return
+	}
 	if r.Method == http.MethodHead {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
@@ -787,21 +791,6 @@ func (s *server) absoluteURL(r *http.Request, route string) string {
 }
 
 func (s *server) shareAddresses(w http.ResponseWriter, r *http.Request) {
-	shareID := r.URL.Query().Get("shareId")
-	if !validRequestID(shareID) {
-		http.Error(w, "分享编号无效", http.StatusBadRequest)
-		return
-	}
-	share, ok := s.shares.Get(shareID)
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	if !s.shareAvailable(share, time.Now()) {
-		shareExpired(w)
-		return
-	}
-
 	localAddresses, err := share_address.LocalIPv4Addresses()
 	if err != nil {
 		http.Error(w, "获取本机局域网地址失败", http.StatusInternalServerError)
@@ -815,7 +804,7 @@ func (s *server) shareAddresses(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		shareURL := s.localAddressURL(r, address.IPv4, share.ID)
+		shareURL := s.localAddressURL(r, address.IPv4)
 		pngData, err := qrcode.Encode(shareURL, qrcode.Medium, 256)
 		if err != nil {
 			http.Error(w, "生成局域网二维码失败", http.StatusInternalServerError)
@@ -839,7 +828,7 @@ func (s *server) shareAddresses(w http.ResponseWriter, r *http.Request) {
 
 func configuredListenIPv4(address string) (net.IP, bool) {
 	address = strings.TrimSpace(address)
-	if address == "" || address == "0.0.0.0" {
+	if address == "" {
 		return nil, true
 	}
 	if strings.HasPrefix(address, "[") && strings.HasSuffix(address, "]") {
@@ -849,17 +838,17 @@ func configuredListenIPv4(address string) (net.IP, bool) {
 	if ip == nil {
 		return nil, false
 	}
+	if ip.IsUnspecified() {
+		return nil, true
+	}
 	ip = ip.To4()
 	if ip == nil {
 		return nil, false
 	}
-	if ip.IsUnspecified() {
-		return nil, true
-	}
 	return ip, false
 }
 
-func (s *server) localAddressURL(r *http.Request, address net.IP, shareID string) string {
+func (s *server) localAddressURL(r *http.Request, address net.IP) string {
 	host := r.Host
 	if host == "" {
 		host = r.URL.Host
@@ -873,7 +862,10 @@ func (s *server) localAddressURL(r *http.Request, address net.IP, shareID string
 	return (&url.URL{
 		Scheme: requestScheme(r),
 		Host:   host,
-		Path:   "/s/" + shareID,
+		Path:   "/",
+		RawQuery: url.Values{
+			"token": {s.token},
+		}.Encode(),
 	}).String()
 }
 

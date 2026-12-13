@@ -62,6 +62,7 @@ func TestConfiguredListenIPv4(t *testing.T) {
 		{address: "", wildcard: true},
 		{address: "0.0.0.0", wildcard: true},
 		{address: "::", wildcard: true},
+		{address: "[::]", wildcard: true},
 		{address: "192.168.1.23", wantIP: "192.168.1.23"},
 		{address: "127.0.0.1", wantIP: "127.0.0.1"},
 		{address: "localhost"},

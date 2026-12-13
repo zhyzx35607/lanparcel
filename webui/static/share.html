@@ -75,7 +75,14 @@
         <h2 id="public-share-content-heading">分享内容</h2>
         <a id="download-all" class="button button-secondary" href="#" hidden>打包下载全部文件</a>
       </div>
-      <pre id="public-share-text" class="public-share-text" hidden></pre>
+      <section id="public-share-text-panel" class="public-share-text-panel" hidden>
+        <div class="public-share-text-toolbar">
+          <span>分享文字内容</span>
+          <button id="copy-shared-text" class="button button-secondary" type="button">复制内容</button>
+        </div>
+        <pre id="public-share-text" class="public-share-text" hidden></pre>
+        <p id="copy-shared-text-status" class="public-share-text-status" role="status" aria-live="polite"></p>
+      </section>
       <div id="public-share-files" class="public-share-files"></div>
     </section>
 
