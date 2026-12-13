@@ -10,12 +10,32 @@
   }
 
   function formatSize(bytes) {
-    if (!bytes) return '—';
+    if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return '大小未知';
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
     let value = Number(bytes);
     let unit = 0;
     while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
     return `${unit ? value.toFixed(value >= 10 ? 1 : 2) : value} ${units[unit]}`;
+  }
+
+  function fileSizeBytes(file) {
+    if (file.size === null || file.size === undefined) return null;
+    const bytes = Number(file.size);
+    return Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
+  }
+
+  function exactSize(bytes) {
+    return `${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format(bytes)} 字节`;
+  }
+
+  function totalFileSize(files) {
+    let total = 0;
+    for (const file of files) {
+      const bytes = fileSizeBytes(file);
+      if (bytes === null || !Number.isSafeInteger(total + bytes)) return null;
+      total += bytes;
+    }
+    return total;
   }
 
   function formatDate(value) {
@@ -172,6 +192,7 @@
         : '此分享已到期';
     $('#share-countdown').textContent = closed ? '分享状态：已结束' : '剩余有效时间：已到期';
     $('#download-all').hidden = true;
+    $('#share-download-guidance').hidden = true;
     $('#print-card-panel').hidden = true;
     $('#public-share-text').textContent = '';
     $('#public-share-text').hidden = true;
@@ -204,14 +225,60 @@
       name.textContent = file.name || '未命名文件';
       name.title = name.textContent;
       const size = document.createElement('span');
-      size.textContent = formatSize(Number(file.size || 0));
-      info.append(name, size);
+      const bytes = fileSizeBytes(file);
+      size.textContent = bytes === null ? '大小未知' : `${formatSize(bytes)}（${exactSize(bytes)}）`;
+      const resumeStatus = document.createElement('span');
+      resumeStatus.className = 'public-share-resume-status';
+      resumeStatus.textContent = file.resumable === true ? '支持安全续传' : '不支持安全续传';
+      info.append(name, size, resumeStatus);
+      const actions = document.createElement('div');
+      actions.className = 'public-share-file-actions';
       const download = document.createElement('a');
       download.className = 'button button-secondary';
-      download.href = absoluteURL(file.downloadURL || file.downloadUrl || file.download_url);
+      const downloadURL = absoluteURL(file.downloadURL || file.downloadUrl || file.download_url);
+      if (downloadURL) download.href = downloadURL;
+      else {
+        download.setAttribute('aria-disabled', 'true');
+        download.setAttribute('tabindex', '-1');
+      }
       download.textContent = '下载';
       download.setAttribute('aria-label', `下载 ${name.textContent}`);
-      row.append(info, download);
+      actions.append(download);
+
+      const copy = document.createElement('button');
+      copy.className = 'button button-secondary public-share-copy-download';
+      copy.type = 'button';
+      copy.textContent = '复制直链';
+      copy.disabled = !downloadURL;
+      copy.setAttribute('aria-label', `复制 ${name.textContent} 的下载直链`);
+      const directURL = document.createElement('input');
+      directURL.className = 'public-share-download-url';
+      directURL.type = 'url';
+      directURL.readOnly = true;
+      directURL.value = downloadURL;
+      directURL.hidden = true;
+      directURL.setAttribute('aria-label', `${name.textContent} 的下载直链`);
+      const copyStatus = document.createElement('span');
+      copyStatus.className = 'public-share-copy-status';
+      copyStatus.setAttribute('role', 'status');
+      copyStatus.setAttribute('aria-live', 'polite');
+      copy.addEventListener('click', async () => {
+        try {
+          if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+          await navigator.clipboard.writeText(downloadURL);
+          copy.textContent = '已复制';
+          copyStatus.textContent = '下载直链已复制。';
+        } catch (_) {
+          directURL.hidden = false;
+          directURL.focus();
+          directURL.select();
+          copy.textContent = '选择直链';
+          copyStatus.textContent = '下载直链已选中，请使用设备的复制操作。';
+        }
+        window.setTimeout(() => { copy.textContent = '复制直链'; }, 1800);
+      });
+      actions.append(copy);
+      row.append(info, actions, directURL, copyStatus);
       list.append(row);
     }
     if (!files.length && emptyMessage) {
@@ -302,9 +369,17 @@
     $('#share-title').textContent = share.name || (textShare ? '文字分享' : '文件分享');
     const count = Number(share.itemCount ?? share.item_count ?? files.length);
     const isTextShare = share.type === 'text';
-    $('#share-summary').textContent = isTextShare
-      ? '文字分享 · 可用手机扫码打开并查看内容'
-      : `共 ${count} 项 · 可用手机扫码打开，也可点击下方链接下载`;
+    if (isTextShare) {
+      $('#share-summary').textContent = '文字分享 · 可用手机扫码打开并查看内容';
+    } else {
+      const totalBytes = totalFileSize(files);
+      const sizeSummary = files.length
+        ? totalBytes === null
+          ? '总大小未知'
+          : `总大小 ${formatSize(totalBytes)}（${exactSize(totalBytes)}）`
+        : '';
+      $('#share-summary').textContent = [`共 ${count} 项`, sizeSummary, '可用手机扫码打开，也可点击下方链接下载'].filter(Boolean).join(' · ');
+    }
     $('#public-share-url').value = shortURL;
     const expiresAt = share.expiresAt || share.expires_at;
     const expiry = expiresAt ? new Date(expiresAt) : null;
@@ -327,6 +402,14 @@
     const textContent = $('#public-share-text');
     textContent.textContent = isTextShare ? (share.text || '') : '';
     textContent.hidden = !isTextShare;
+    $('#share-download-guidance').hidden = isTextShare || files.length === 0;
+    const supportsResume = files.some(file => file.resumable === true);
+    $('#share-download-guidance-title').textContent = supportsResume
+      ? '支持安全续传的单文件下载'
+      : '当前文件不支持安全续传';
+    $('#share-download-guidance-body').textContent = supportsResume
+      ? '请使用文件列表中标注支持安全续传的单个文件直链。下载中断后，可在支持断点续传的工具中手动继续；浏览器是否自动恢复取决于浏览器，本页面不作保证。ZIP 打包下载不支持续传。'
+      : '这些分享缺少创建时保存的文件版本信息，无法安全校验续传内容。请完整下载；ZIP 打包下载也不支持续传。';
     if (isTextShare) renderFiles([], null);
     else renderFiles(files);
     $('#public-share').hidden = false;

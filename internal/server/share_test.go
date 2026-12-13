@@ -50,7 +50,7 @@ func TestUploadCreatesPublicShareAndQRCode(t *testing.T) {
 	if err := json.Unmarshal(metadataResponse.Body.Bytes(), &metadata); err != nil {
 		t.Fatalf("公开分享信息无效：%v；内容=%s", err, metadataResponse.Body.String())
 	}
-	if metadata.ID != share.ShareID || metadata.Name != "资料.txt" || metadata.URL == "" || metadata.QRURL == "" || metadata.ItemCount != 1 || len(metadata.Files) != 1 || metadata.Files[0].Name != "资料.txt" || metadata.Files[0].Size != int64(len(want)) {
+	if metadata.ID != share.ShareID || metadata.Name != "资料.txt" || metadata.URL == "" || metadata.QRURL == "" || metadata.ItemCount != 1 || len(metadata.Files) != 1 || metadata.Files[0].Name != "资料.txt" || metadata.Files[0].Size != int64(len(want)) || !metadata.Files[0].Resumable {
 		t.Fatalf("公开分享信息不匹配：%+v", metadata)
 	}
 	file := call(handler, http.MethodGet, routePath(t, metadata.Files[0].DownloadURL), nil, "", false)
@@ -447,6 +447,7 @@ type publicShareMetadata struct {
 	Files     []struct {
 		Name        string `json:"name"`
 		Size        int64  `json:"size"`
+		Resumable   bool   `json:"resumable"`
 		DownloadURL string `json:"downloadURL"`
 	} `json:"files"`
 }

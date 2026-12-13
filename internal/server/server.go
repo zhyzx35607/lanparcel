@@ -4,6 +4,7 @@ package server
 import (
 	"archive/zip"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -360,6 +361,7 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 type publicShareFile struct {
 	Name        string `json:"name"`
 	Size        int64  `json:"size"`
+	Resumable   bool   `json:"resumable"`
 	DownloadURL string `json:"downloadURL"`
 }
 
@@ -550,11 +552,35 @@ func (s *server) publicShareDownload(w http.ResponseWriter, r *http.Request, id 
 		return
 	}
 	defer file.Close()
-	info, _ := file.Stat()
+	info, err := file.Stat()
+	if err != nil {
+		http.Error(w, "读取分享文件失败", http.StatusInternalServerError)
+		return
+	}
+	digest, err := sha256File(file)
+	if err != nil {
+		http.Error(w, "读取分享文件失败", http.StatusInternalServerError)
+		return
+	}
+	if share.Files[index].SHA256 != "" && digest != share.Files[index].SHA256 {
+		http.Error(w, "分享文件已更改", http.StatusPreconditionFailed)
+		return
+	}
+	if !s.shareAvailableNow(id) {
+		shareExpired(w)
+		return
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name()}))
+	w.Header().Set("ETag", fmt.Sprintf(`"sha256-%s"`, digest))
 	response := expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
-	http.ServeContent(response, r, info.Name(), info.ModTime(), file)
+	request := r
+	if share.Files[index].SHA256 == "" && r.Header.Get("Range") != "" {
+		request = r.Clone(r.Context())
+		request.Header = r.Header.Clone()
+		request.Header.Del("Range")
+	}
+	http.ServeContent(response, request, info.Name(), info.ModTime(), file)
 }
 
 func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id string) {
@@ -629,6 +655,20 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 }
 
 var errShareExpired = errors.New("分享已到期")
+
+func sha256File(file *os.File) (string, error) {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	digest := sha256.New()
+	if _, err := io.Copy(digest, file); err != nil {
+		return "", err
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", digest.Sum(nil)), nil
+}
 
 type expiringResponseWriter struct {
 	http.ResponseWriter
@@ -733,7 +773,7 @@ func (s *server) shareResponse(r *http.Request, share qr_share.Share) publicShar
 	if available {
 		for i, file := range share.Files {
 			response.Files = append(response.Files, publicShareFile{
-				Name: file.Name, Size: file.Size,
+				Name: file.Name, Size: file.Size, Resumable: file.SHA256 != "",
 				DownloadURL: "/api/public-share/" + share.ID + "/download/" + strconv.Itoa(i),
 			})
 		}
@@ -1085,7 +1125,11 @@ func (s *server) resolveSharePaths(paths []string) ([]qr_share.File, string, *ti
 					continue
 				}
 				seen[item.zipPath] = true
-				files = append(files, qr_share.File{Path: item.zipPath, Name: item.zipPath, Size: item.info.Size()})
+				size, digest, err := shareFileSnapshot(item.diskPath)
+				if err != nil {
+					return nil, "", nil, errors.New("读取所选文件失败")
+				}
+				files = append(files, qr_share.File{Path: item.zipPath, Name: item.zipPath, Size: size, SHA256: digest})
 			}
 		} else if info.Mode().IsRegular() {
 			if seen[rel] {
@@ -1096,7 +1140,11 @@ func (s *server) resolveSharePaths(paths []string) ([]qr_share.File, string, *ti
 			if len(paths) > 1 {
 				name = rel
 			}
-			files = append(files, qr_share.File{Path: rel, Name: name, Size: info.Size()})
+			size, digest, err := shareFileSnapshot(full)
+			if err != nil {
+				return nil, "", nil, errors.New("读取所选文件失败")
+			}
+			files = append(files, qr_share.File{Path: rel, Name: name, Size: size, SHA256: digest})
 		} else {
 			return nil, "", nil, errors.New("只支持分享普通文件或文件夹")
 		}
@@ -1128,6 +1176,34 @@ func (s *server) resolveSharePaths(paths []string) ([]qr_share.File, string, *ti
 		name = fmt.Sprintf("%d 个文件", len(files))
 	}
 	return files, name, expiresAt, nil
+}
+
+func shareFileSnapshot(fullPath string) (int64, string, error) {
+	file, err := os.Open(fullPath)
+	if err != nil {
+		return 0, "", err
+	}
+	defer file.Close()
+
+	before, err := file.Stat()
+	if err != nil {
+		return 0, "", err
+	}
+	if !before.Mode().IsRegular() {
+		return 0, "", errors.New("分享内容不是普通文件")
+	}
+	digest, err := sha256File(file)
+	if err != nil {
+		return 0, "", err
+	}
+	after, err := file.Stat()
+	if err != nil {
+		return 0, "", err
+	}
+	if before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		return 0, "", errors.New("文件在创建分享时发生变化")
+	}
+	return after.Size(), digest, nil
 }
 
 type textNoteInput struct {

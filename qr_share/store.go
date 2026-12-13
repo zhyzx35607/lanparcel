@@ -22,9 +22,10 @@ import (
 // File is one immutable path in a public share. Paths are relative to the
 // configured share root and are revalidated by the HTTP server on access.
 type File struct {
-	Path string `json:"path"`
-	Name string `json:"name"`
-	Size int64  `json:"size"`
+	Path   string `json:"path"`
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 // Share is the persistent manifest behind a short link.
