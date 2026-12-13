@@ -61,6 +61,29 @@ curl -L -C - -o '本地文件名' '完整的单文件下载直链'
 
 此命令必须使用单文件下载直链，不能使用分享页面地址；分享链接和文件仍须有效，且设备必须能连接到运行 Lanparcel 的电脑。分享页直链无需工作台访问口令；工作台文件列表中的普通下载则仍受访问口令保护。若源文件在下载中发生变化，请删除未完成的本地文件后重新完整下载，不要把旧文件片段与新版本合并。
 
+### 断点续传与来源版本实测
+
+两条下载入口都支持 HTTP Range，但来源版本校验能力不同。下面的结果来自 `internal/server/resumable_download_test.go`：
+
+| 下载入口 | 初始 Range 实测 | 来源版本信息 | 文件替换后继续请求 |
+| --- | --- | --- | --- |
+| 分享单文件直链 `/api/public-share/.../download/...` | `206`，`Content-Range: bytes 0-7/23` | 返回 `Last-Modified` 和基于 SHA-256 的 `ETag` | 携带旧 `ETag` 或不带 `If-Range` 均为 `412`，无 `Content-Range`，正文不含旧版或新版文件内容 |
+| 原工作台 `/api/download` 入口 | `206`，`Content-Range: bytes 0-7/19` | 只有 `Last-Modified`，没有来源快照 `ETag` | 文件保持同大小、同修改时间时，携带旧 `If-Range` 仍为 `206`，返回替换版本的 `bytes 8-18/19`，因此可能与本地旧片段误拼接 |
+
+回归断言和运行结果（2026-12-13 UTC）：
+
+```text
+$ go test ./internal/server -run 'Test(PublicShareDownloadResumesRangeAndRejectsChangedSource|PrivateDownloadRangeHasNoVersionValidation)$' -count=1 -v
+分享直链来源变化回归：旧版本 ETag，HTTP 412，无 Content-Range，正文未包含任一版本内容
+分享直链来源变化回归：不携带 If-Range，HTTP 412，无 Content-Range，正文未包含任一版本内容
+分享直链初始 Range：HTTP 206，Content-Range="bytes 0-7/23"；携带旧 ETag 续传：HTTP 206
+原工作台入口初始 Range：HTTP 206，Content-Range="bytes 0-7/19"；文件替换后携带旧 If-Range：HTTP 206，Content-Range="bytes 8-18/19"，返回替换版本分段
+PASS
+ok  github.com/zhyzx35607/lanparcel/internal/server  0.082s
+```
+
+普通 `curl -C -` 只根据本地文件长度发送 `Range`，不会自动携带 `If-Range`、`ETag` 或其他来源版本条件。因此它本身无法判断源文件是否在中途被替换：分享单文件直链会由服务端 SHA-256 校验并返回 `412`，而原工作台 `/api/download` 入口没有来源快照校验，可能返回新版本的部分内容。只要源文件可能变化，就应删除未完成文件后重新完整下载；演示中的成功续传仅证明同一版本的 Range 行为，不代表旧入口具备版本安全性。
+
 ## 上传文件夹
 
 在网页中先打开接收文件的目标目录，再选择“选择文件夹”并选中本地目录。Lanparcel 会保留所选目录名称及其内部的多层相对路径，因此不同子目录中的同名文件不会冲突。确认目录树、文件数和总大小后，选择重名处理方式并上传。上传过程中页面显示整体进度，完成后逐一列出成功、跳过或失败的文件。
