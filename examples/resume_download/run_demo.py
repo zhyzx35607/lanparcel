@@ -12,14 +12,17 @@ import threading
 import time
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-PARTIAL_BYTES = 128 * 1024
 FILE_NAME = "断点续传演示.txt"
-FILE_CONTENT = ("Lanparcel 断点续传演示：从中断位置继续下载。\n" * 32768).encode("utf-8")
+FILE_PATTERN = "Lanparcel 断点续传演示：从真实服务中断位置继续下载。\n".encode("utf-8")
+FILE_SIZE = 16 * 1024 * 1024
+FILE_CONTENT = (FILE_PATTERN * ((FILE_SIZE + len(FILE_PATTERN) - 1) // len(FILE_PATTERN)))[:FILE_SIZE]
+INTERRUPT_RATE = "128K"
+INTERRUPT_TIMEOUT = "1"
 
 
 def start_server(binary, share_dir):
@@ -85,18 +88,18 @@ def create_share(server_url):
     return base_url + share["files"][0]["downloadURL"]
 
 
-def curl_download(curl, arguments):
+def curl_download(curl, arguments, expected_exit_code=0):
     result = subprocess.run(
         [curl, "--silent", "--show-error", *arguments, "--write-out", "%{http_code}\t%{size_download}"],
         capture_output=True,
         text=True,
         check=False,
     )
-    if result.returncode:
+    if result.returncode != expected_exit_code:
         raise RuntimeError(f"curl 下载失败（退出码 {result.returncode}）：{result.stderr.strip()}")
     try:
         status, received = result.stdout.strip().split("\t", 1)
-        return int(status), int(float(received))
+        return int(status), int(float(received)), result.returncode
     except (ValueError, TypeError) as error:
         raise RuntimeError(f"无法解析 curl 下载结果：{result.stdout!r}") from error
 
@@ -131,36 +134,74 @@ def run_demo():
             download_url = create_share(server_url)
             print("已通过真实 API 创建临时文件分享。")
 
-            first_status, first_received = curl_download(
-                curl,
-                ["--range", f"0-{PARTIAL_BYTES - 1}", "--output", str(partial), download_url],
+            server_parts = urlsplit(server_url)
+            token = parse_qs(server_parts.query)["token"][0]
+            original_download_url = (
+                f"{server_parts.scheme}://{server_parts.netloc}/api/download?"
+                f"{urlencode({'path': FILE_NAME, 'token': token})}"
             )
-            current_size = partial.stat().st_size
-            if first_status != 206 or first_received != PARTIAL_BYTES or current_size != PARTIAL_BYTES:
-                raise RuntimeError(
-                    f"首次部分下载结果异常：HTTP {first_status}，接收 {first_received} 字节，文件 {current_size} 字节。"
-                )
-            print(f"首次下载：HTTP {first_status}，接收 {first_received} 字节，已保存 {current_size} 字节。")
-
-            resume_status, resume_received = curl_download(
-                curl,
-                ["-C", "-", "--output", str(partial), download_url],
-            )
-            if resume_status != 206 or resume_received != len(FILE_CONTENT) - PARTIAL_BYTES:
-                raise RuntimeError(
-                    f"续传结果异常：HTTP {resume_status}，接收 {resume_received} 字节。"
-                )
-            print(f"续传下载：HTTP {resume_status}，接收 {resume_received} 字节。")
-
-            source_hash = sha256(source)
-            downloaded_hash = sha256(partial)
-            if partial.stat().st_size != len(FILE_CONTENT) or source_hash != downloaded_hash:
-                raise RuntimeError("SHA-256 校验失败：下载文件与源文件不一致。")
-            print(f"校验通过：共 {len(FILE_CONTENT)} 字节，源文件 SHA-256 {source_hash}")
-            print(f"下载文件 SHA-256：{downloaded_hash}")
+            run_round_trip(curl, source, partial, "分享单文件直链", download_url)
+            run_round_trip(curl, source, partial, "原工作台 /api/download 入口", original_download_url)
         finally:
             stop_server(process)
     print("服务已停止，临时文件已清理。")
+
+
+def run_round_trip(curl, source, partial, label, download_url):
+    source_size = source.stat().st_size
+    first_status, first_received, first_exit_code = curl_download(
+        curl,
+        [
+            "--limit-rate",
+            INTERRUPT_RATE,
+            "--max-time",
+            INTERRUPT_TIMEOUT,
+            "--output",
+            str(partial),
+            download_url,
+        ],
+        expected_exit_code=28,
+    )
+    partial_size = partial.stat().st_size
+    if (
+        first_exit_code != 28
+        or first_status != 200
+        or first_received <= 0
+        or first_received >= source_size
+        or partial_size != first_received
+    ):
+        raise RuntimeError(
+            f"{label}未形成真实中断：curl 退出码 {first_exit_code}，HTTP {first_status}，"
+            f"接收 {first_received} 字节，磁盘 {partial_size} 字节，源文件 {source_size} 字节。"
+        )
+    print(
+        f"{label}中断：源文件 {source_size} 字节；中断前本地 0 字节；"
+        f"HTTP {first_status}，curl 退出码 {first_exit_code}，实际收到 {first_received} 字节；"
+        f"中断后本地 {partial_size} 字节。"
+    )
+
+    resume_status, resume_received, resume_exit_code = curl_download(
+        curl,
+        ["-C", "-", "--output", str(partial), download_url],
+    )
+    if resume_exit_code != 0 or resume_status != 206 or resume_received != source_size - partial_size:
+        raise RuntimeError(
+            f"{label}续传结果异常：curl 退出码 {resume_exit_code}，HTTP {resume_status}，"
+            f"续传接收 {resume_received} 字节，期望 {source_size - partial_size} 字节。"
+        )
+    print(f"{label}续传：HTTP {resume_status}，接收 {resume_received} 字节。")
+
+    source_hash = sha256(source)
+    downloaded_hash = sha256(partial)
+    downloaded_size = partial.stat().st_size
+    if downloaded_size != source_size or source_hash != downloaded_hash:
+        raise RuntimeError(
+            f"{label} SHA-256 校验失败：源文件 {source_size} 字节，下载文件 {downloaded_size} 字节。"
+        )
+    print(
+        f"{label}完成：最终文件 {downloaded_size} 字节；"
+        f"源文件 SHA-256 {source_hash}；下载文件 SHA-256 {downloaded_hash}（一致）。"
+    )
 
 
 if __name__ == "__main__":
