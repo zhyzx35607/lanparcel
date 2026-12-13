@@ -1,5 +1,0 @@
-# import config
-packagefile crypto=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b034/_pkg_.a
-packagefile crypto/cipher=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b039/_pkg_.a
-packagefile crypto/internal/boring/sig=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b044/_pkg_.a
-packagefile hash=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b035/_pkg_.a

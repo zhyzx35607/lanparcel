@@ -1,6 +1,0 @@
-# import config
-packagefile errors=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b003/_pkg_.a
-packagefile internal/bytealg=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b010/_pkg_.a
-packagefile io=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b021/_pkg_.a
-packagefile unicode=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b025/_pkg_.a
-packagefile unicode/utf8=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b026/_pkg_.a

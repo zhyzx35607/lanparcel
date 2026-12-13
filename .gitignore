@@ -1,4 +1,9 @@
 .factory-workers/
 .tmp-browser/
+.tmp-recent-transfers-*/
 /lanparcel
+/lanparcel.exe
+/coverage.out
+/go-cache/
+*.test
 /node_modules/

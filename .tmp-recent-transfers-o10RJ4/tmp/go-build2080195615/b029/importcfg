@@ -1,9 +1,0 @@
-# import config
-packagefile errors=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b003/_pkg_.a
-packagefile internal/bytealg=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b010/_pkg_.a
-packagefile internal/itoa=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b030/_pkg_.a
-packagefile internal/oserror=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b031/_pkg_.a
-packagefile internal/race=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b023/_pkg_.a
-packagefile runtime=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b009/_pkg_.a
-packagefile sync=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b022/_pkg_.a
-packagefile sync/atomic=/data/factory-workspaces/auto-20261224-lanparcel-mobile-qr/.tmp-recent-transfers-o10RJ4/tmp/go-build2080195615/b024/_pkg_.a
