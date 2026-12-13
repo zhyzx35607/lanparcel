@@ -18,4 +18,4 @@
 
 ## CI 状态
 
-`.github/workflows/ci.yml` 配置了 `push` 与 `pull_request` 触发器。需在本次提交推送后以 GitHub Actions 对应提交的成功状态作为 CI 通过依据；本地命令通过不能替代远端状态确认。
+`.github/workflows/ci.yml` 配置了 `push` 与 `pull_request` 触发器，测试与构建 job 均设有 6 分钟超时。2026-12-13 推送提交 `f4ac698bf1ea22dbe0c79987834372ba7e52439b` 后，GitHub Actions CI 第 36 次运行显示 `completed successfully`，总耗时 37 秒；对应运行编号为 `49080164005`。本地工作流命令也全部通过。
