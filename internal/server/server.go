@@ -14,6 +14,7 @@ import (
 	"log"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -26,7 +27,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/skip2/go-qrcode"
 	"github.com/zhyzx35607/lanparcel/file_expiration"
+	"github.com/zhyzx35607/lanparcel/internal/share_address"
 	"github.com/zhyzx35607/lanparcel/qr_share"
 	"github.com/zhyzx35607/lanparcel/recent_transfers"
 	"github.com/zhyzx35607/lanparcel/text_transfer"
@@ -35,21 +38,41 @@ import (
 const tokenCookie = "lanparcel_token"
 
 type server struct {
-	root         string
-	token        string
-	files        http.Handler
-	texts        *text_transfer.Store
-	expiration   *file_expiration.Store
-	shares       *qr_share.Store
-	recent       *recent_transfers.Store
-	textTransfer http.Handler
-	requestMu    sync.Mutex
-	requests     map[string]*uploadRequestState
+	root          string
+	token         string
+	listenAddress string
+	files         http.Handler
+	texts         *text_transfer.Store
+	expiration    *file_expiration.Store
+	shares        *qr_share.Store
+	recent        *recent_transfers.Store
+	textTransfer  http.Handler
+	requestMu     sync.Mutex
+	requests      map[string]*uploadRequestState
+}
+
+type shareAddressResponse struct {
+	InterfaceName string `json:"interfaceName"`
+	IPv4          string `json:"ipv4"`
+	URL           string `json:"url"`
+	QRDataURL     string `json:"qrDataURL"`
+}
+
+type shareAddressesResponse struct {
+	ListenAddress   string                 `json:"listenAddress"`
+	MobileAvailable bool                   `json:"mobileAvailable"`
+	Addresses       []shareAddressResponse `json:"addresses"`
 }
 
 // New creates a file-transfer handler rooted at dir. assets must contain the
 // web interface at its filesystem root (including index.html).
 func New(dir, token string, assets fs.FS) (http.Handler, error) {
+	return NewWithListenAddress(dir, token, assets, "0.0.0.0")
+}
+
+// NewWithListenAddress creates a file-transfer handler rooted at dir and
+// records the address used by the HTTP listener for local address sharing.
+func NewWithListenAddress(dir, token string, assets fs.FS, listenAddress string) (http.Handler, error) {
 	if token == "" {
 		return nil, errors.New("访问口令不能为空")
 	}
@@ -84,7 +107,7 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("初始化最近传输: %w", err)
 	}
-	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), texts: texts, expiration: expiration, shares: shares, recent: recent, textTransfer: textTransfer}
+	s := &server{root: root, token: token, listenAddress: listenAddress, requests: make(map[string]*uploadRequestState), texts: texts, expiration: expiration, shares: shares, recent: recent, textTransfer: textTransfer}
 	if assets != nil {
 		s.files = http.FileServer(http.FS(assets))
 	}
@@ -245,6 +268,12 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/recent-transfers":
 		s.recentTransfers(w, r)
+	case "/api/share-addresses":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w)
+			return
+		}
+		s.shareAddresses(w, r)
 	case "/api/share-links":
 		if r.Method != http.MethodPost {
 			methodNotAllowed(w)
@@ -750,17 +779,112 @@ func (s *server) shareQRURL(r *http.Request, id string) string {
 }
 
 func (s *server) absoluteURL(r *http.Request, route string) string {
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	} else if forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); forwarded == "http" || forwarded == "https" {
-		scheme = forwarded
-	}
 	host := r.Host
 	if host == "" {
 		host = r.URL.Host
 	}
-	return (&url.URL{Scheme: scheme, Host: host, Path: route}).String()
+	return (&url.URL{Scheme: requestScheme(r), Host: host, Path: route}).String()
+}
+
+func (s *server) shareAddresses(w http.ResponseWriter, r *http.Request) {
+	shareID := r.URL.Query().Get("shareId")
+	if !validRequestID(shareID) {
+		http.Error(w, "分享编号无效", http.StatusBadRequest)
+		return
+	}
+	share, ok := s.shares.Get(shareID)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.shareAvailable(share, time.Now()) {
+		shareExpired(w)
+		return
+	}
+
+	localAddresses, err := share_address.LocalIPv4Addresses()
+	if err != nil {
+		http.Error(w, "获取本机局域网地址失败", http.StatusInternalServerError)
+		return
+	}
+
+	listenIP, wildcard := configuredListenIPv4(s.listenAddress)
+	addresses := make([]shareAddressResponse, 0, len(localAddresses))
+	for _, address := range localAddresses {
+		if !wildcard && (listenIP == nil || !listenIP.Equal(address.IPv4)) {
+			continue
+		}
+
+		shareURL := s.localAddressURL(r, address.IPv4, share.ID)
+		pngData, err := qrcode.Encode(shareURL, qrcode.Medium, 256)
+		if err != nil {
+			http.Error(w, "生成局域网二维码失败", http.StatusInternalServerError)
+			return
+		}
+		addresses = append(addresses, shareAddressResponse{
+			InterfaceName: address.InterfaceName,
+			IPv4:          address.IPv4.String(),
+			URL:           shareURL,
+			QRDataURL:     "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngData),
+		})
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, shareAddressesResponse{
+		ListenAddress:   s.listenAddress,
+		MobileAvailable: len(addresses) > 0,
+		Addresses:       addresses,
+	})
+}
+
+func configuredListenIPv4(address string) (net.IP, bool) {
+	address = strings.TrimSpace(address)
+	if address == "" || address == "0.0.0.0" {
+		return nil, true
+	}
+	if strings.HasPrefix(address, "[") && strings.HasSuffix(address, "]") {
+		address = address[1 : len(address)-1]
+	}
+	ip := net.ParseIP(address)
+	if ip == nil {
+		return nil, false
+	}
+	ip = ip.To4()
+	if ip == nil {
+		return nil, false
+	}
+	if ip.IsUnspecified() {
+		return nil, true
+	}
+	return ip, false
+}
+
+func (s *server) localAddressURL(r *http.Request, address net.IP, shareID string) string {
+	host := r.Host
+	if host == "" {
+		host = r.URL.Host
+	}
+	_, port, err := net.SplitHostPort(host)
+	if err == nil && port != "" {
+		host = net.JoinHostPort(address.String(), port)
+	} else {
+		host = address.String()
+	}
+	return (&url.URL{
+		Scheme: requestScheme(r),
+		Host:   host,
+		Path:   "/s/" + shareID,
+	}).String()
+}
+
+func requestScheme(r *http.Request) string {
+	if r.TLS != nil {
+		return "https"
+	}
+	if forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); forwarded == "http" || forwarded == "https" {
+		return forwarded
+	}
+	return "http"
 }
 
 type shareLinksInput struct {
