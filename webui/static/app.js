@@ -149,9 +149,9 @@
   }
 
   function formatSize(bytes) {
-    if (!bytes) return '—';
+    if (!Number.isFinite(Number(bytes)) || Number(bytes) < 0) return '—';
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let value = bytes;
+    let value = Number(bytes);
     let unit = 0;
     while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
     return `${unit ? value.toFixed(value >= 10 ? 1 : 2) : value} ${units[unit]}`;
@@ -187,6 +187,10 @@
       isDir: item.isDir,
       sharedAt: item.sharedAt,
       exists: item.exists,
+      downloadable: item.downloadable === true,
+      downloadUnavailableReason: typeof item.downloadUnavailableReason === 'string'
+        ? item.downloadUnavailableReason.trim()
+        : '',
     };
   }
 
@@ -200,7 +204,7 @@
 
     for (const item of recentTransfers) {
       const card = document.createElement('article');
-      card.className = 'recent-transfer-card';
+      card.className = `recent-transfer-card ${item.downloadable ? 'is-available' : 'is-missing'}`;
       card.dataset.recentId = item.id;
 
       const info = document.createElement('div');
@@ -211,15 +215,34 @@
       name.title = item.name;
       const meta = document.createElement('small');
       meta.className = 'recent-transfer-meta';
-      meta.textContent = `${item.isDir ? '文件夹' : '文件'} · ${formatSize(item.size)} · 上次分享 ${formatDate(item.sharedAt)}`;
+      meta.textContent = `${item.isDir ? '文件夹' : '文件'} · ${formatSize(item.size)} · 传输时间 ${formatDate(item.sharedAt)}`;
       const status = document.createElement('span');
-      status.className = `recent-transfer-status ${item.exists ? 'is-available' : 'is-missing'}`;
+      status.className = `recent-transfer-status ${item.downloadable ? 'is-available' : 'is-missing'}`;
       status.setAttribute('role', 'status');
-      status.textContent = item.exists ? '源文件仍存在，可以再次分享' : '源文件已移动或删除，无法再次分享';
+      status.textContent = item.downloadable
+        ? '可下载'
+        : `无法下载：${item.downloadUnavailableReason || '当前不可下载'}`;
       info.append(name, meta, status);
 
       const actions = document.createElement('div');
       actions.className = 'recent-transfer-actions';
+      if (item.downloadable) {
+        const download = document.createElement('a');
+        download.className = 'button button-primary recent-transfer-download';
+        download.href = apiURL(`/api/recent-transfers/${encodeURIComponent(item.id)}/download`);
+        download.download = item.isDir ? `${item.name}.zip` : item.name;
+        download.textContent = item.isDir ? '下载文件夹（ZIP）' : '下载文件';
+        download.setAttribute('aria-label', `${item.isDir ? '下载文件夹 ZIP' : '下载文件'}：${item.name}`);
+        actions.append(download);
+      } else {
+        const download = document.createElement('button');
+        download.type = 'button';
+        download.className = 'button button-secondary recent-transfer-download';
+        download.textContent = '无法下载';
+        download.disabled = true;
+        download.title = item.downloadUnavailableReason || '当前不可下载';
+        actions.append(download);
+      }
       const share = document.createElement('button');
       share.type = 'button';
       share.className = 'button button-primary recent-transfer-share';

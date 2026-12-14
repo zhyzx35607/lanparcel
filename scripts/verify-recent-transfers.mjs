@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +12,7 @@ const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url))
 const redactDiagnostics = (value) => value
   .replace(/访问口令：[^\s]+/g, '访问口令：[已脱敏]')
   .replace(/([?&]token=)[^\s&]*/g, '$1[已脱敏]');
-const temporaryDirectory = await fs.mkdtemp(path.join(repositoryRoot, '.tmp-recent-transfers-'));
+const temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'lanparcel-recent-transfers-'));
 const tempDirectory = path.join(temporaryDirectory, 'tmp');
 process.env.TMPDIR = tempDirectory;
 const shareDirectory = path.join(temporaryDirectory, 'share');
@@ -91,6 +92,22 @@ const waitForImage = async (image) => image.evaluate((node) => new Promise((reso
 
 let browser;
 let server;
+const diagnostics = {
+  consoleErrors: [],
+  pageErrors: [],
+  http5xx: [],
+};
+const monitorPage = (page) => {
+  page.on('console', (message) => {
+    if (message.type() === 'error') diagnostics.consoleErrors.push(message.text());
+  });
+  page.on('pageerror', (error) => diagnostics.pageErrors.push(error.message));
+  page.on('response', (response) => {
+    if (response.status() >= 500) {
+      diagnostics.http5xx.push(`${response.status()} ${response.url()}`);
+    }
+  });
+};
 try {
   await fs.mkdir(tempDirectory, { recursive: true });
   await fs.mkdir(shareDirectory, { recursive: true });
@@ -111,20 +128,17 @@ try {
   });
   const firstContext = await browser.newContext({ acceptDownloads: true });
   const firstPage = await firstContext.newPage();
-  const pageErrors = [];
-  firstPage.on('pageerror', (error) => pageErrors.push(error.message));
+  monitorPage(firstPage);
   await firstPage.goto(started.url, { waitUntil: 'networkidle' });
   await firstPage.locator('#file-input').setInputFiles(fixturePath);
 
   const initialCard = firstPage.locator('.recent-transfer-card').first();
   await initialCard.waitFor({ state: 'visible', timeout: 30_000 });
-  await firstPage.waitForFunction(() => {
-    const card = document.querySelector('.recent-transfer-card');
-    return card?.querySelector('.recent-transfer-status')?.textContent.includes('可以再次分享');
-  }, null, { timeout: 30_000 });
+  await firstPage.waitForFunction(() => document.querySelector('.recent-transfer-card .recent-transfer-status')?.textContent.includes('可下载'), null, { timeout: 10_000 });
+  assert.match(await initialCard.locator('.recent-transfer-status').textContent(), /可下载/);
   assert.equal(await initialCard.locator('.recent-transfer-name').textContent(), path.basename(fixturePath));
-  assert.match(await initialCard.locator('.recent-transfer-meta').textContent(), /文件 · .* · 上次分享/);
-  assert.equal(await initialCard.locator('.recent-transfer-share').isEnabled(), true);
+  assert.match(await initialCard.locator('.recent-transfer-meta').textContent(), /文件 · .* · 传输时间/);
+  assert.equal(await initialCard.locator('.recent-transfer-download').isEnabled(), true);
   assert.deepEqual(await fs.readFile(path.join(shareDirectory, path.basename(fixturePath))), fixture,
     '首页上传没有将示例文件写入真实分享目录');
   const recentID = await initialCard.getAttribute('data-recent-id');
@@ -138,14 +152,16 @@ try {
   server = started.server;
   const context = await browser.newContext({ acceptDownloads: true });
   const ownerPage = await context.newPage();
-  ownerPage.on('pageerror', (error) => pageErrors.push(error.message));
+  monitorPage(ownerPage);
   await ownerPage.goto(started.url, { waitUntil: 'networkidle' });
 
   const card = ownerPage.locator(`.recent-transfer-card[data-recent-id="${recentID}"]`);
   await card.waitFor({ state: 'visible', timeout: 10_000 });
-  assert.match(await card.locator('.recent-transfer-status').textContent(), /源文件仍存在/);
-  await card.locator('.recent-transfer-share').click();
+  assert.match(await card.locator('.recent-transfer-status').textContent(), /可下载/);
+  assert.equal(await card.locator('.recent-transfer-share').isEnabled(), true,
+    '重启后源文件存在但再次分享操作不可用');
 
+  await card.locator('.recent-transfer-share').click();
   const resultCard = ownerPage.locator('#share-result-list .share-result-card').first();
   await resultCard.waitFor({ state: 'visible', timeout: 15_000 });
   assert.equal(await resultCard.locator('.share-result-title').textContent(), path.basename(fixturePath));
@@ -155,26 +171,38 @@ try {
   assert.ok(shareURL, '从最近记录再次分享后没有生成分享短链接');
 
   const visitorPage = await context.newPage();
-  visitorPage.on('pageerror', (error) => pageErrors.push(error.message));
+  monitorPage(visitorPage);
   await visitorPage.goto(shareURL, { waitUntil: 'networkidle' });
   assert.equal(await visitorPage.locator('#public-share-files .public-share-file').count(), 1,
     '再次分享的页面没有显示可下载文件');
+
+  const downloadLink = card.locator('.recent-transfer-download');
+  assert.equal(await downloadLink.evaluate((node) => node.tagName), 'A');
+  assert.match(await downloadLink.getAttribute('href'), /\/api\/recent-transfers\/[^/]+\/download/);
   const [download] = await Promise.all([
-    visitorPage.waitForEvent('download'),
-    visitorPage.locator('#public-share-files .public-share-file a').click(),
+    ownerPage.waitForEvent('download'),
+    downloadLink.click(),
   ]);
   assert.equal(download.suggestedFilename(), path.basename(fixturePath));
   assert.deepEqual(await fs.readFile(await download.path()), fixture, '浏览器下载的文件内容与上传文件不一致');
+
+  const [visitorDownload] = await Promise.all([
+    visitorPage.waitForEvent('download'),
+    visitorPage.locator('#public-share-files .public-share-file a').click(),
+  ]);
+  assert.equal(visitorDownload.suggestedFilename(), path.basename(fixturePath));
+  assert.deepEqual(await fs.readFile(await visitorDownload.path()), fixture, '访客下载的文件内容与上传文件不一致');
 
   await fs.rm(path.join(shareDirectory, path.basename(fixturePath)));
   await ownerPage.locator('#refresh-recent-transfers').click();
   await ownerPage.waitForFunction((id) => {
     const card = [...document.querySelectorAll('.recent-transfer-card')]
       .find((item) => item.dataset.recentId === id);
-    return card?.querySelector('.recent-transfer-status')?.textContent.includes('源文件已移动或删除');
+    return card?.querySelector('.recent-transfer-status')?.textContent.includes('无法下载');
   }, recentID, { timeout: 10_000 });
-  assert.equal(await card.locator('.recent-transfer-share').isDisabled(), true,
-    '源文件已删除后仍允许从最近记录再次分享');
+  assert.match(await card.locator('.recent-transfer-status').textContent(), /源文件或文件夹已移动或删除，无法下载/);
+  assert.equal(await card.locator('.recent-transfer-download').isDisabled(), true,
+    '源文件已删除后下载操作仍可用');
   await card.locator('.recent-transfer-delete').click();
   await ownerPage.locator('#recent-transfers-empty').waitFor({ state: 'visible' });
 
@@ -184,15 +212,22 @@ try {
   assert.equal(await clearAllCard.locator('.recent-transfer-name').textContent(), path.basename(fixturePath));
   await ownerPage.locator('#clear-recent-transfers').click();
   await ownerPage.locator('#recent-transfers-empty').waitFor({ state: 'visible' });
-  assert.deepEqual(pageErrors, [], `浏览器页面报错：${pageErrors.join('; ')}`);
+
+  assert.deepEqual(diagnostics.consoleErrors, [], `浏览器 console.error：${diagnostics.consoleErrors.join('; ')}`);
+  assert.deepEqual(diagnostics.pageErrors, [], `浏览器页面异常：${diagnostics.pageErrors.join('; ')}`);
+  assert.deepEqual(diagnostics.http5xx, [], `HTTP 5xx 响应：${diagnostics.http5xx.join('; ')}`);
 
   console.log(JSON.stringify({
-    persistence: '程序重启后仍显示本地示例文件的最近分享记录',
+    result: '通过',
+    upload: '首页上传写入临时分享目录并显示最近传输记录',
+    persistence: '程序重启后仍显示本地示例文件的最近传输记录',
     reshare: '再次分享成功，分享详情与二维码可用',
-    download: '浏览器实际下载内容与上传文件逐字节一致',
-    missingSource: '源文件删除后显示中文状态并禁用再次分享',
+    visitor: '访客页面显示文件并成功下载',
+    download: '拥有者可从最近记录直接下载且内容与上传文件逐字节一致',
+    missingSource: '源文件删除后显示中文不可下载状态并禁用下载',
     deletion: '删除单条记录后列表恢复为空状态',
     clearAll: '再次上传后清空全部记录，列表恢复为空状态',
+    diagnostics,
   }, null, 2));
 } finally {
   try {

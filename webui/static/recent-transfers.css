@@ -18,6 +18,9 @@
 .recent-transfer-share,.recent-transfer-delete{border:0;background:none;padding:5px 0;color:#397555;font-size:10px;font-weight:600;white-space:nowrap}
 .recent-transfer-share:hover,.recent-transfer-delete:hover{text-decoration:underline}
 .recent-transfer-share:disabled{cursor:not-allowed;opacity:.5}
+.recent-transfer-download{font-size:10px;padding:8px 11px;text-decoration:none}
+.recent-transfer-download:hover{text-decoration:none}
+.recent-transfer-download:disabled{cursor:not-allowed;opacity:.58}
 .recent-transfer-delete{color:#a35b56}
 .recent-transfers-empty{margin:12px 0 0;padding:16px;color:#89958d;text-align:center;font-size:11px;background:#fbfcfb;border:1px dashed #e0e8e2;border-radius:9px}
 .recent-transfers-empty[hidden]{display:none}
@@ -33,6 +36,7 @@
   .recent-transfer-info{width:100%}
   .recent-transfer-info .recent-transfer-meta{gap:4px 10px}
   .recent-transfer-actions{width:100%;gap:18px}
+  .recent-transfer-download{min-height:34px;padding:9px 11px;font-size:11px}
   .recent-transfer-share,.recent-transfer-delete{min-height:34px;padding:8px 0;font-size:11px}
 }
 

@@ -2067,12 +2067,14 @@ func (s *server) recordRecentFolderUpload(destination string, results []folderUp
 }
 
 type recentTransferResponse struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Size     int64     `json:"size"`
-	IsDir    bool      `json:"isDir"`
-	SharedAt time.Time `json:"sharedAt"`
-	Exists   bool      `json:"exists"`
+	ID                        string    `json:"id"`
+	Name                      string    `json:"name"`
+	Size                      int64     `json:"size"`
+	IsDir                     bool      `json:"isDir"`
+	SharedAt                  time.Time `json:"sharedAt"`
+	Exists                    bool      `json:"exists"`
+	Downloadable              bool      `json:"downloadable"`
+	DownloadUnavailableReason string    `json:"downloadUnavailableReason,omitempty"`
 }
 
 func (s *server) recentTransfers(w http.ResponseWriter, r *http.Request) {
@@ -2081,9 +2083,11 @@ func (s *server) recentTransfers(w http.ResponseWriter, r *http.Request) {
 		items := s.recent.List()
 		response := make([]recentTransferResponse, 0, len(items))
 		for _, item := range items {
+			downloadable, downloadUnavailableReason := s.recentTransferDownloadStatus(item)
 			response = append(response, recentTransferResponse{
 				ID: item.ID, Name: item.Name, Size: item.Size, IsDir: item.IsDir,
 				SharedAt: item.SharedAt, Exists: s.recentTransferExists(item),
+				Downloadable: downloadable, DownloadUnavailableReason: downloadUnavailableReason,
 			})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": response})
@@ -2099,6 +2103,19 @@ func (s *server) recentTransfers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) manageRecentTransfer(w http.ResponseWriter, r *http.Request, rest string) {
+	if strings.HasSuffix(rest, "/download") {
+		id := strings.TrimSuffix(rest, "/download")
+		if !validRecentTransferID(id) {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w)
+			return
+		}
+		s.downloadRecentTransfer(w, r, id)
+		return
+	}
 	if strings.HasSuffix(rest, "/share") {
 		id := strings.TrimSuffix(rest, "/share")
 		if !validRecentTransferID(id) {
@@ -2161,6 +2178,104 @@ func (s *server) manageRecentTransfer(w http.ResponseWriter, r *http.Request, re
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
+func (s *server) downloadRecentTransfer(w http.ResponseWriter, r *http.Request, id string) {
+	item, ok := s.recent.Get(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.recentTransferExists(item) {
+		http.Error(w, "源文件或文件夹已移动或删除，无法下载", http.StatusGone)
+		return
+	}
+	rel, err := cleanRel(item.Path)
+	if err != nil || rel == "" || rel != item.Path {
+		http.Error(w, "源文件或文件夹已移动或删除，无法下载", http.StatusGone)
+		return
+	}
+	full, err := s.safePath(rel)
+	if err != nil {
+		http.Error(w, "源文件或文件夹已移动或删除，无法下载", http.StatusGone)
+		return
+	}
+	if !item.IsDir {
+		if expiresAt, ok := s.expiration.Get(rel); ok && !expiresAt.After(time.Now()) {
+			http.Error(w, "源文件有效期已过，无法下载", http.StatusGone)
+			return
+		}
+		file, err := os.Open(full)
+		if err != nil {
+			http.Error(w, "源文件或文件夹已移动或删除，无法下载", http.StatusGone)
+			return
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			http.Error(w, "源文件或文件夹已移动或删除，无法下载", http.StatusGone)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name()}))
+		http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+		return
+	}
+
+	var files []zipInput
+	if err := s.collectDir(full, rel, &files); err != nil {
+		http.Error(w, "源文件夹已移动或删除，无法下载", http.StatusGone)
+		return
+	}
+	opened := make([]*os.File, 0, len(files))
+	for _, entry := range files {
+		if expiresAt, ok := s.expiration.Get(entry.zipPath); ok && !expiresAt.After(time.Now()) {
+			closeFiles(opened)
+			http.Error(w, "文件夹内的文件已过期，无法下载", http.StatusGone)
+			return
+		}
+		file, err := os.Open(entry.diskPath)
+		if err != nil {
+			closeFiles(opened)
+			http.Error(w, "源文件夹中的文件已移动或删除，无法下载", http.StatusGone)
+			return
+		}
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			_ = file.Close()
+			closeFiles(opened)
+			http.Error(w, "源文件夹中的文件已移动或删除，无法下载", http.StatusGone)
+			return
+		}
+		entry.info = info
+		opened = append(opened, file)
+	}
+	defer closeFiles(opened)
+	archiveName := item.Name
+	if !strings.EqualFold(filepath.Ext(archiveName), ".zip") {
+		archiveName += ".zip"
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": archiveName}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	archive := zip.NewWriter(w)
+	for i, entry := range files {
+		header, err := zip.FileInfoHeader(entry.info)
+		if err == nil {
+			header.Name = entry.zipPath
+			header.Method = zip.Deflate
+			var destination io.Writer
+			destination, err = archive.CreateHeader(header)
+			if err == nil {
+				_, err = io.Copy(destination, opened[i])
+			}
+		}
+		if err != nil {
+			_ = archive.Close()
+			return
+		}
+	}
+	_ = archive.Close()
+}
+
 func validRecentTransferID(id string) bool {
 	if len(id) != 24 {
 		return false
@@ -2187,6 +2302,44 @@ func (s *server) recentTransferExists(item recent_transfers.Entry) bool {
 		return false
 	}
 	return info.IsDir() == item.IsDir && (info.IsDir() || info.Mode().IsRegular())
+}
+
+func (s *server) recentTransferDownloadStatus(item recent_transfers.Entry) (bool, string) {
+	if !s.recentTransferExists(item) {
+		return false, "源文件或文件夹已移动或删除，无法下载"
+	}
+	rel, err := cleanRel(item.Path)
+	if err != nil || rel == "" || rel != item.Path {
+		return false, "源文件或文件夹已移动或删除，无法下载"
+	}
+	full, err := s.safePath(rel)
+	if err != nil {
+		return false, "源文件或文件夹已移动或删除，无法下载"
+	}
+	if !item.IsDir {
+		if expiresAt, ok := s.expiration.Get(rel); ok && !expiresAt.After(time.Now()) {
+			return false, "源文件有效期已过，无法下载"
+		}
+		return true, ""
+	}
+
+	var files []zipInput
+	if err := s.collectDir(full, rel, &files); err != nil {
+		return false, "文件夹内容无法读取，无法下载"
+	}
+	var currentSize int64
+	for _, file := range files {
+		if expiresAt, ok := s.expiration.Get(file.zipPath); ok && !expiresAt.After(time.Now()) {
+			return false, "文件夹内的文件已过期，无法下载"
+		}
+		if file.info != nil {
+			currentSize += file.info.Size()
+		}
+	}
+	if currentSize < item.Size {
+		return false, "文件夹中的文件已移动或删除，无法下载"
+	}
+	return true, ""
 }
 
 func (s *server) recordRecentTransfers(paths []string, files []qr_share.File, sharedAt time.Time) {

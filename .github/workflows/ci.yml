@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -10,6 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -26,6 +28,7 @@ jobs:
         run: go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 
   build:
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       matrix:
@@ -48,3 +51,29 @@ jobs:
           cache: true
       - name: 构建可执行程序
         run: go build .
+
+  browser-smoke:
+    name: 真实浏览器传输烟测
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 缓存 Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-chromium-${{ hashFiles('package-lock.json') }}
+      - name: 安装 Node 依赖
+        run: npm ci
+      - name: 安装 Chromium
+        run: npx --no-install playwright install chromium
+      - name: 上传、查看记录和下载烟测
+        run: npm run test:recent-transfers
