@@ -23,7 +23,8 @@ STARTUP_TIMEOUT = 15
 STOP_TIMEOUT = 5
 FILENAME = "局域网文件传输冒烟测试.txt"
 FILENAME_FALLBACK = "lanparcel-smoke-transfer.txt"
-PAYLOAD = b"Lanparcel smoke test fixture; synthetic and non-sensitive.\n"
+PAYLOAD = "局域网文件传输冒烟样例；内容仅含合成测试数据。\n".encode("utf-8") * 32768
+INTERRUPT_AFTER_BYTES = 64 * 1024
 
 
 def sanitized_output(lines, token=None):
@@ -128,6 +129,32 @@ def request(opener, url, method="GET", headers=None, body=None):
         raise RuntimeError(f"{method} {urlsplit(url).path} failed: {error.reason}") from error
 
 
+def interrupt_download(opener, url, headers, bytes_to_read):
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        response = opener.open(req, timeout=HTTP_TIMEOUT)
+    except urllib.error.HTTPError as error:
+        detail = error.read(1024).decode("utf-8", errors="replace").strip()
+        raise RuntimeError(
+            f"GET {urlsplit(url).path} returned HTTP {error.code}"
+            + (f": {detail}" if detail else "")
+        ) from error
+    except urllib.error.URLError as error:
+        raise RuntimeError(f"GET {urlsplit(url).path} failed: {error.reason}") from error
+
+    with response:
+        if response.status != 200:
+            raise RuntimeError(
+                f"initial download returned HTTP {response.status}, expected HTTP 200"
+            )
+        received = response.read(bytes_to_read)
+        if len(received) != bytes_to_read:
+            raise RuntimeError(
+                f"interrupted download yielded {len(received)} bytes, expected {bytes_to_read}"
+            )
+        return received
+
+
 def json_response(body, description):
     try:
         value = json.loads(body)
@@ -198,39 +225,32 @@ def verify_transfer(base_url, token):
     )
     require_status(status, 200, "authenticated download")
 
-    resume_offset = len(PAYLOAD) // 2
-    partial_status, partial_headers, partial_download = request(
+    if len(PAYLOAD) <= INTERRUPT_AFTER_BYTES:
+        raise RuntimeError("resume fixture must exceed the interrupted response prefix")
+    interrupted_download = interrupt_download(
         opener,
         f"{base_url}/api/download?{download_path}",
-        headers={"X-Lanparcel-Token": token, "Range": f"bytes=0-{resume_offset - 1}"},
-    )
-    verify_partial_response(
-        partial_status,
-        partial_headers,
-        partial_download,
-        0,
-        resume_offset - 1,
-        len(PAYLOAD),
-        "initial partial download",
+        headers={"X-Lanparcel-Token": token},
+        bytes_to_read=INTERRUPT_AFTER_BYTES,
     )
     resume_status, resume_headers, resumed_chunk = request(
         opener,
         f"{base_url}/api/download?{download_path}",
         headers={
             "X-Lanparcel-Token": token,
-            "Range": f"bytes={len(partial_download)}-",
+            "Range": f"bytes={len(interrupted_download)}-",
         },
     )
     verify_partial_response(
         resume_status,
         resume_headers,
         resumed_chunk,
-        len(partial_download),
+        len(interrupted_download),
         len(PAYLOAD) - 1,
         len(PAYLOAD),
         "resumed download",
     )
-    resumed_download = partial_download + resumed_chunk
+    resumed_download = interrupted_download + resumed_chunk
 
     status, headers, page = request(opener, f"{base_url}/s/{share_id}")
     require_status(status, 200, "public share page")
@@ -279,6 +299,18 @@ def verify_transfer(base_url, token):
         if actual_digest != expected_digest:
             raise RuntimeError(f"{description} SHA-256 did not match the fixture")
 
+    return {
+        "filename": FILENAME,
+        "sizeBytes": len(PAYLOAD),
+        "sha256": expected_digest,
+        "contentVerified": True,
+        "interruptedAfterBytes": len(interrupted_download),
+        "resumedBytes": len(resumed_chunk),
+        "resumedDownloadVerified": True,
+        "authenticatedDownloadVerified": True,
+        "publicSharePageAndDownloadVerified": True,
+    }
+
 
 def main():
     with tempfile.TemporaryDirectory(prefix="lanparcel-file-transfer-smoke-") as temp_dir:
@@ -286,9 +318,11 @@ def main():
         share_directory = temp_path / "share"
         share_directory.mkdir()
         binary = temp_path / ("lanparcel.exe" if os.name == "nt" else "lanparcel")
+        build_env = {**os.environ, "GOCACHE": str(temp_path / "go-build-cache")}
         build = subprocess.run(
             ["go", "build", "-o", str(binary), "."],
             cwd=ROOT,
+            env=build_env,
             capture_output=True,
             text=True,
             check=False,
@@ -297,21 +331,24 @@ def main():
             raise RuntimeError(
                 "go build failed:\n" + (build.stdout + build.stderr).strip()
             )
+        print("Clean build passed (isolated Go build cache).")
 
         output_queue = queue.Queue()
         output_lines = deque(maxlen=200)
         process = launch_server(binary, share_directory, output_queue, output_lines)
         try:
             base_url, token = wait_for_server(process, output_queue, output_lines)
+            print("Real service started on loopback (access token redacted).")
             try:
-                verify_transfer(base_url, token)
+                result = verify_transfer(base_url, token)
             except Exception as error:
                 diagnostics = sanitized_output(output_lines, token)
                 raise RuntimeError(f"{error}\nservice output:\n{diagnostics}") from error
         finally:
             stop_server(process)
 
-    print("File transfer smoke test passed: upload, ranged resume, and public downloads match.")
+    print("File transfer smoke test passed:")
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

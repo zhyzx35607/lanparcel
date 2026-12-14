@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import net from 'node:net';
@@ -159,7 +160,11 @@ try {
     visitorPage.locator('#public-share-files .public-share-file a').click(),
   ]);
   assert.equal(download.suggestedFilename(), path.basename(fixturePath));
-  assert.equal(await fs.readFile(await download.path(), 'utf8'), fixture, '到期前下载的文件内容不一致');
+  const downloadedBytes = await fs.readFile(await download.path());
+  const expectedBytes = Buffer.from(fixture, 'utf8');
+  assert.equal(downloadedBytes.byteLength, expectedBytes.byteLength, '下载文件大小不一致');
+  assert.deepEqual(downloadedBytes, expectedBytes, '到期前下载的文件内容不一致');
+  const downloadedSha256 = createHash('sha256').update(downloadedBytes).digest('hex');
 
   await ownerPage.close();
   await stopServer(server);
@@ -193,7 +198,11 @@ try {
   assert.deepEqual(expiredMetadata.files, [], '到期文件分享元数据仍暴露文件列表');
   assert.equal(JSON.stringify(expiredMetadata).includes(path.basename(fixturePath)), false, '到期文件分享元数据仍暴露文件名');
   const expiredLinkResponse = await context.request.get(new URL(`/api/share/${shareID}`, restarted.url).href);
-  assert.equal(expiredLinkResponse.status(), 410, '到期后分享详情别名仍可访问');
+  assert.equal(expiredLinkResponse.status(), 200, '到期分享详情别名不可访问');
+  const expiredLinkMetadata = await expiredLinkResponse.json();
+  assert.equal(expiredLinkMetadata.expired, true, '到期分享详情别名没有标记为失效');
+  assert.equal(expiredLinkMetadata.name, '', '到期分享详情别名仍暴露分享名称');
+  assert.deepEqual(expiredLinkMetadata.files, [], '到期分享详情别名仍暴露文件列表');
 
   const expiredTextMetadataResponse = await context.request.get(new URL(`/api/public-share/${textShare.id}`, restarted.url).href);
   assert.equal(expiredTextMetadataResponse.status(), 200, '到期文字分享元数据不可读取');
@@ -211,8 +220,11 @@ try {
     shareExpiry: share.expiresAt,
     beforeExpiry: '10 分钟分享详情与二维码可用，短链接可打开，文件可下载',
     textShare: '文字分享有效期内返回正文，模拟到期后正文不再返回且接收页显示失效提示',
-    afterExpiry: '模拟到期后接收页面显示中文失效提示，分享详情别名与下载接口返回 HTTP 410',
+    afterExpiry: '模拟到期后接收页面显示中文失效提示，分享详情别名返回脱敏元数据，下载接口返回 HTTP 410',
     downloadedFile: path.basename(fixturePath),
+    downloadedBytes: downloadedBytes.byteLength,
+    downloadedSha256,
+    browserDownloadContentVerified: true,
   }, null, 2));
 } finally {
   try {

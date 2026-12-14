@@ -17,7 +17,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: 检查 Go 格式
-        run: test -z "$(git ls-files -z -- '*.go' ':(exclude).scratch/**' | xargs -0 gofmt -l)"
+        run: test -z "$(gofmt -l .)"
       - name: 静态检查
         run: go vet ./...
       - name: 功能测试

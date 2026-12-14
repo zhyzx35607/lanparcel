@@ -172,7 +172,7 @@ go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 python3 scripts/smoke_file_transfer.py
 ```
 
-该测试会构建并启动真实 Go 服务，通过 HTTP 请求检查文件上传、分享详情与下载，以及限时文件到期后的简体中文提示和 HTTP 410 状态。
+该脚本会使用隔离的 Go 构建缓存进行干净构建并启动真实服务，通过 HTTP 检查中文文件名上传、内容下载、真实中断后的 Range 续传和公开分享下载；成功时输出文件字节数、SHA-256 与校验结果。
 
 真实浏览器验证上传流程需要 Node.js、npm 和 Chromium。安装 Node 依赖后运行：
 
@@ -183,6 +183,14 @@ npm run test:browser
 ```
 
 浏览器测试会在系统临时目录创建样例文件、构建并启动服务，通过 Chromium 验证真实页面中的上传流程、目录结构、文件内容、进度以及重名跳过和另存行为。
+
+验证分享接收页中文文件下载和到期生命周期，可运行：
+
+```sh
+npm run test:share-lifecycle
+```
+
+此测试会使用 Chromium 从现有分享接收页下载中文文件名文件，并校验下载字节数、SHA-256 和内容；输出 JSON 记录这些成功结果以及到期后的访问状态。
 
 验证最近传输和再次分享功能可运行：
 
