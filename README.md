@@ -40,15 +40,17 @@ go install github.com/zhyzx35607/lanparcel@latest
 lanparcel serve --dir ./share
 ```
 
-终端会显示二维码和局域网访问地址。让设备连接到可互相访问的局域网，然后用手机扫码或在浏览器打开该地址。
+服务默认监听 `0.0.0.0:8080`，终端会显示二维码和局域网访问地址。电脑与手机连接到可互相访问的同一局域网后，在电脑浏览器打开终端显示的访问地址，在“手机扫码”区域选择手机可访问的局域网地址，再用手机扫描更新后的二维码即可打开工作台。也可以复制二维码图片或当前地址，方便通过其他渠道发送。
 
-默认监听端口为 `8080`。可用 `--port` 指定端口；电脑有多个网络接口时，可用 `--lan-ip` 指定访问地址，或用 `--interface` 选择网卡：
+电脑有多个网络接口时，在“手机扫码”区域切换地址，二维码与显示的地址会同步更新。也可在启动服务时用 `--lan-ip` 指定访问地址，或用 `--interface` 选择网卡；`--port` 可指定监听端口：
 
 ```sh
 go run github.com/zhyzx35607/lanparcel@latest serve --dir ./share --port 9000
 go run github.com/zhyzx35607/lanparcel@latest serve --dir ./share --lan-ip 192.168.1.23
 go run github.com/zhyzx35607/lanparcel@latest serve --dir ./share --interface wlan0
 ```
+
+如果手机无法打开地址，先确认手机和电脑在同一可互访网络，并在地址选择器中改选手机连接的网卡地址；也可用 `--interface` 或 `--lan-ip` 指定后重启服务。检查电脑防火墙是否允许该端口，以及路由器是否启用了访客网络隔离。`127.0.0.1` 是仅本机可用的回环地址，手机不能用它访问电脑；默认监听地址 `0.0.0.0` 可接受局域网连接。如需仅本机访问，可显式设置 `--listen-address 127.0.0.1`，此时手机扫码区域会提示该地址无法供手机访问。
 
 运行 `lanparcel serve --help` 可查看服务选项。退出服务时，在终端按 `Ctrl+C`。
 
@@ -174,11 +176,11 @@ python3 scripts/smoke_file_transfer.py
 
 该脚本会使用隔离的 Go 构建缓存进行干净构建并启动真实服务，通过 HTTP 检查中文文件名上传、内容下载、真实中断后的 Range 续传和公开分享下载；成功时输出文件字节数、SHA-256 与校验结果。
 
-真实浏览器验证上传流程需要 Node.js、npm 和 Chromium。安装 Node 依赖后运行：
+真实浏览器测试需要 Node.js、npm 和可由 Playwright 启动的 Chromium。设置浏览器缓存路径以复用已有安装；若本机缓存位置不同，请替换该路径。安装 Node 依赖后运行：
 
 ```sh
+export PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
 npm ci
-npx playwright install chromium
 npm run test:browser
 ```
 
@@ -195,7 +197,7 @@ npm run test:share-lifecycle
 验证最近传输和再次分享功能可运行：
 
 ```sh
-npm run test:recent-transfers
+PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright npm run test:recent-transfers
 ```
 
 该浏览器端到端测试会构建并启动真实程序，上传并分享本地示例文件，重启服务后从“最近传输”再次创建分享，检查分享详情与二维码，并通过浏览器实际下载文件、校验内容；随后删除源文件，确认缺失状态会禁用再次分享，并验证单条删除记录。
@@ -204,8 +206,7 @@ npm run test:recent-transfers
 
 ```sh
 npm ci
-npx playwright install chromium
-npm run test:text-share
+PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright npm run test:text-share
 ```
 
 该测试会构建并启动真实服务，通过 Chromium 创建普通文本、网址和代码分享，在第二个页面打开分享链接，验证代码复制及从最近分享重新打开。
@@ -214,8 +215,7 @@ npm run test:text-share
 
 ```sh
 npm ci
-npx playwright install chromium
-npm run test:print-card
+PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright npm run test:print-card
 ```
 
 该测试会构建并启动真实服务，通过 Chromium 创建文件分享，打开真实分享详情页，检查打印卡片中的分享名称、二维码和接收地址，并验证浏览器打印调用及 PNG 图片下载。
@@ -224,8 +224,7 @@ npm run test:print-card
 
 ```sh
 npm ci
-npx playwright install chromium
-npm run test:upload-request
+PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright npm run test:upload-request
 ```
 
 该冒烟测试会启动真实服务，通过网页选择接收目录并创建链接，再用访客页面上传文件；最后验证创建者能查看文件、打开接收目录，且磁盘上的文件内容正确。
@@ -238,6 +237,19 @@ npm run test:upload-request
 - **无法创建或写入分享目录**：将 `--dir` 改为当前用户有权限读写的位置，并确认磁盘有足够空间。上传文件保存在运行服务的电脑，而不是手机。
 - **访问口令无效或二维码失效**：每次启动都会生成新口令。重启服务后重新打开终端输出的完整访问地址或扫描新二维码；不要复用上一次启动的链接。
 - **命令参数不确定**：运行 `./lanparcel serve --help` 查看简体中文选项说明。按 `Ctrl+C` 可正常停止服务。
+
+验证手机扫码分享地址、二维码和文件下载可运行 Python 冒烟测试。冷环境需准备 Python Playwright 和可运行的 Chromium；设置 `PLAYWRIGHT_BROWSERS_PATH` 复用上面的浏览器缓存。脚本会依次尝试二维码解码器，这些解码器都不是必需项，无法使用时会回退到仓库 Go 依赖 `gozxing`。
+
+```sh
+python3 -m pip install playwright
+PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright python3 scripts/smoke_mobile_share.py
+```
+
+可选解码器包括 `pyzbar` 与 Pillow（运行 `python3 -m pip install pyzbar pillow`，并安装系统 ZBar 库）、`zbarimg`（确保命令位于 `PATH`）或 `opencv-python-headless`（运行 `python3 -m pip install opencv-python-headless`）。需要额外检查仅回环监听时的提示，可运行 `PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright python3 scripts/smoke_mobile_share.py --check-loopback`。
+
+## 静态检查失败复现记录
+
+失败提交 `5ce784331598179b33209206de3e4da5b93e78a5` 的本地复现环境、完整 `gofmt` 与 `go vet` 输出，以及根因说明，见 [`docs/ci-static-check-replay-5ce7843.log`](docs/ci-static-check-replay-5ce7843.log)。GitHub Actions 原始日志无法下载；可核验运行页面为 <https://github.com/zhyzx35607/lanparcel/actions/runs/49127162228>。本地复现与远端原始完整日志分开记录，远端完整日志仍未验证。
 
 ## 许可证
 

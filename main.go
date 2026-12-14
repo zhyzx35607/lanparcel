@@ -333,6 +333,7 @@ func serve(args []string) error {
 	flags.SetOutput(os.Stderr)
 	dir := flags.String("dir", "./share", "要共享的目录（不存在时自动创建）")
 	port := flags.Int("port", 8080, "监听端口；设为 0 可自动选择空闲端口")
+	listenAddress := flags.String("listen-address", "", "服务监听地址；默认监听所有网卡")
 	lanIP := flags.String("lan-ip", "", "指定扫码访问使用的局域网 IPv4 地址")
 	iface := flags.String("interface", "", "从指定网卡选择局域网 IPv4 地址")
 	flags.Usage = func() {
@@ -374,35 +375,58 @@ func serve(args []string) error {
 		return fmt.Errorf("分享路径不是目录：%s", absDir)
 	}
 
-	advertiseIP, err := selectLANIP(*lanIP, *iface)
-	if err != nil {
-		return err
-	}
 	token, err := newToken()
 	if err != nil {
 		return fmt.Errorf("生成访问口令失败：%w", err)
 	}
-	handler, err := server.New(absDir, token, webui.FS())
+	serverListenAddress := *listenAddress
+	if serverListenAddress == "" {
+		serverListenAddress = "0.0.0.0"
+	}
+	handler, err := server.NewWithListenAddress(absDir, token, webui.FS(), serverListenAddress)
 	if err != nil {
 		return fmt.Errorf("初始化服务失败：%w", err)
 	}
 
-	listener, err := net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(*port)))
+	listener, err := net.Listen("tcp", net.JoinHostPort(*listenAddress, strconv.Itoa(*port)))
 	if err != nil {
 		return fmt.Errorf("监听端口失败：%w", err)
 	}
-	actualPort := listener.Addr().(*net.TCPAddr).Port
-	loopbackURL := fmt.Sprintf("http://127.0.0.1:%d?token=%s", actualPort, token)
-	lanURL := fmt.Sprintf("http://%s?token=%s", net.JoinHostPort(advertiseIP.String(), strconv.Itoa(actualPort)), token)
+	defer listener.Close()
+	tcpAddr := listener.Addr().(*net.TCPAddr)
+	actualPort := tcpAddr.Port
+	isLoopback := tcpAddr.IP.IsLoopback()
+	isWildcard := tcpAddr.IP == nil || tcpAddr.IP.IsUnspecified()
+	loopbackHost := "127.0.0.1"
+	if isLoopback || !isWildcard {
+		loopbackHost = tcpAddr.IP.String()
+	} else if *listenAddress != "" && tcpAddr.IP != nil && tcpAddr.IP.To4() == nil {
+		loopbackHost = "::1"
+	}
+	loopbackURL := fmt.Sprintf("http://%s?token=%s", net.JoinHostPort(loopbackHost, strconv.Itoa(actualPort)), token)
 
 	fmt.Printf("分享目录：%s\n", absDir)
 	fmt.Printf("访问口令：%s\n", token)
 	fmt.Printf("访问地址：%s\n", loopbackURL)
-	fmt.Printf("局域网地址：%s\n", lanURL)
-	fmt.Println("请在同一局域网内用手机扫描下方二维码，或打开局域网地址：")
-	if err := printQR(lanURL); err != nil {
-		_ = listener.Close()
-		return fmt.Errorf("生成二维码失败：%w", err)
+	if isLoopback {
+		fmt.Println("提示：当前仅监听本机回环地址，手机无法通过局域网访问。")
+	} else {
+		var advertiseHost string
+		if (tcpAddr.IP != nil && !isWildcard) && *lanIP == "" && *iface == "" {
+			advertiseHost = tcpAddr.IP.String()
+		} else {
+			advertiseIP, err := selectLANIP(*lanIP, *iface)
+			if err != nil {
+				return err
+			}
+			advertiseHost = advertiseIP.String()
+		}
+		lanURL := fmt.Sprintf("http://%s?token=%s", net.JoinHostPort(advertiseHost, strconv.Itoa(actualPort)), token)
+		fmt.Printf("局域网地址：%s\n", lanURL)
+		fmt.Println("请在同一局域网内用手机扫描下方二维码，或打开局域网地址：")
+		if err := printQR(lanURL); err != nil {
+			return fmt.Errorf("生成二维码失败：%w", err)
+		}
 	}
 	fmt.Println("按 Ctrl+C 停止服务。")
 

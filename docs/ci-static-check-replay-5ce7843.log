@@ -1,0 +1,38 @@
+失败提交静态检查本地复现记录
+================================
+
+失败提交：5ce784331598179b33209206de3e4da5b93e78a5
+检查工作流：.github/workflows/ci.yml
+检查主机：linux/amd64
+Go 版本：go1.22.2 linux/amd64
+vet 版本：vet version go1.22.2
+失败 Actions 运行：https://github.com/zhyzx35607/lanparcel/actions/runs/49127162228
+
+说明：以下是检出失败提交后，在与 CI 声明版本相同的 Go 和 vet 版本下执行工作流静态检查命令所得的完整本地输出，不是 GitHub Actions 原始日志。远端运行页面可访问，但日志下载端点返回 HTTP 404，GitHub REST API 返回速率限制错误，因此远端原始完整日志无法取得；远端完整日志仍未验证。请勿将下面的本地复现记录误认为远端日志。
+
+复现命令与完整输出：
+
+$ go version
+go version go1.22.2 linux/amd64
+exit=0
+
+$ go tool vet -V
+vet version go1.22.2
+exit=0
+
+$ test -z "$(gofmt -l .)"
+exit=0
+
+$ go vet ./...
+# github.com/zhyzx35607/lanparcel/internal/server
+# [github.com/zhyzx35607/lanparcel/internal/server]
+vet: internal/server/share_address_test.go:46:71: not enough arguments in call to app.localAddressURL
+	have (*http.Request, net.IP)
+	want (*http.Request, net.IP, string)
+exit=1
+
+具体报错与根因：失败提交中的 internal/server/share_address_test.go 调用
+server.localAddressURL 时只传入请求和 IPv4 地址；该方法签名还要求第三个
+shareID 参数。Go vet 因调用参数数量不匹配而失败。该测试原本还错误地期待
+根路径及 token 查询参数；实现实际生成 /s/<shareID> 公共分享路径，不将访问
+口令放入该 URL。本次修复补传 shareID，并将测试断言改为验证协议、端口和分享路径。

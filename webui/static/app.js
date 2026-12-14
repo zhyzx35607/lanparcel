@@ -40,6 +40,84 @@
     return response.json();
   }
 
+  function renderMobileShareAddress(address) {
+    const url = address.url;
+    const link = $('#mobile-share-url');
+    link.href = url;
+    link.textContent = url;
+    link.hidden = false;
+    $('#mobile-share-qr').src = address.qrDataURL;
+    $('#mobile-share-qr').hidden = false;
+    $('#mobile-share-copy').disabled = false;
+  }
+
+  async function loadMobileShareAddresses() {
+    const panel = $('#mobile-share-panel');
+    const status = $('#mobile-share-status');
+    const selector = $('#mobile-share-address');
+    const copy = $('#mobile-share-copy');
+    panel.dataset.state = 'loading';
+    try {
+      const response = await requestJSON(apiURL('/api/share-addresses'));
+      const addresses = Array.isArray(response.addresses) ? response.addresses : [];
+      selector.replaceChildren();
+      selector.disabled = addresses.length === 0;
+      copy.disabled = true;
+
+      for (const address of addresses) {
+        if (!address.url || !address.qrDataURL) continue;
+        const option = document.createElement('option');
+        option.value = address.url;
+        option.textContent = `${address.interfaceName || '局域网'} · ${address.ipv4 || address.url}`;
+        option.dataset.qrDataURL = address.qrDataURL;
+        selector.append(option);
+      }
+
+      if (selector.options.length) {
+        selector.disabled = false;
+        const selectedAddress = addresses.find((address) => address.url === selector.value) || addresses[0];
+        renderMobileShareAddress(selectedAddress);
+        status.textContent = '手机可扫描二维码，或复制下方地址，在同一局域网内打开。';
+        status.dataset.state = 'available';
+      } else {
+        selector.disabled = true;
+        selector.add(new Option('没有可用的手机访问地址', ''));
+        $('#mobile-share-url').hidden = true;
+        $('#mobile-share-qr').hidden = true;
+        if (/^(127\.0\.0\.1|::1|localhost)$/i.test(String(response.listenAddress || '').replace(/^\[|\]$/g, ''))) {
+          status.textContent = `服务仅监听回环地址（${response.listenAddress}），手机无法通过局域网访问。`;
+        } else {
+          status.textContent = '未找到可用的局域网 IPv4 地址，手机暂时无法访问。';
+        }
+        status.dataset.state = 'unavailable';
+      }
+    } catch (error) {
+      selector.replaceChildren(new Option('暂时无法读取手机访问地址', ''));
+      selector.disabled = true;
+      copy.disabled = true;
+      $('#mobile-share-url').hidden = true;
+      $('#mobile-share-qr').hidden = true;
+      status.textContent = `手机访问地址加载失败：${error.message}`;
+      status.dataset.state = 'error';
+    }
+  }
+
+  async function copyMobileShareAddress() {
+    const url = $('#mobile-share-address').value;
+    const button = $('#mobile-share-copy');
+    if (!url) return;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('当前浏览器不支持剪贴板');
+      await navigator.clipboard.writeText(url);
+      button.textContent = '已复制';
+      $('#mobile-share-status').textContent = '手机访问地址已复制，可以粘贴到手机浏览器打开。';
+    } catch (_) {
+      $('#mobile-share-status').textContent = '无法自动复制，请手动选择上方地址复制。';
+      $('#mobile-share-url').focus();
+    }
+    window.setTimeout(() => { button.textContent = '复制手机地址'; }, 1800);
+  }
+
   function normalizeEntry(item) {
     return {
       name: item.name || item.Name || '',
@@ -1521,6 +1599,12 @@
 
   $('#file-input').addEventListener('change', (event) => enqueueFiles(event.target.files));
   $('#refresh').addEventListener('click', () => { loadFiles(); loadTextNotes(); });
+  $('#mobile-share-address').addEventListener('change', (event) => {
+    const selectedAddress = [...event.currentTarget.options].find((option) => option.value === event.currentTarget.value);
+    if (!selectedAddress) return;
+    renderMobileShareAddress({ url: selectedAddress.value, qrDataURL: selectedAddress.dataset.qrDataURL });
+  });
+  $('#mobile-share-copy').addEventListener('click', copyMobileShareAddress);
   $('#text-note-refresh').addEventListener('click', loadTextNotes);
   $('#create-text-share').addEventListener('click', async (event) => {
     const button = event.currentTarget;
@@ -1842,4 +1926,5 @@
   loadFiles();
   loadRequests();
   loadRecentTransfers();
+  loadMobileShareAddresses();
 })();
