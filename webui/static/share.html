@@ -75,6 +75,11 @@
         <h2 id="public-share-content-heading">分享内容</h2>
         <a id="download-all" class="button button-secondary" href="#" hidden>打包下载全部文件</a>
       </div>
+      <div id="share-selection-toolbar" class="share-selection-toolbar" hidden>
+        <label class="share-select-all"><input id="select-all-files" type="checkbox"> 全选</label>
+        <span id="selected-files-summary" role="status" aria-live="polite">已选择 0 项 · 0 B</span>
+        <button id="download-selected" class="button button-primary" type="button">打包下载所选文件</button>
+      </div>
       <pre id="public-share-text" class="public-share-text" hidden></pre>
       <div id="public-share-files" class="public-share-files"></div>
     </section>

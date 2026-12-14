@@ -92,6 +92,14 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/favicon.ico" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			methodNotAllowed(w)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/s/") {
 		s.publicShortLink(w, r)
 		return
@@ -465,13 +473,14 @@ func (s *server) publicShortLink(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/public-share/")
+	parts := strings.Split(rest, "/")
+	selectedZIP := r.Method == http.MethodPost && len(parts) == 2 && parts[1] == "zip" && validRequestID(parts[0])
+	if r.Method != http.MethodGet && !selectedZIP {
 		methodNotAllowed(w)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	rest := strings.TrimPrefix(r.URL.Path, "/api/public-share/")
-	parts := strings.Split(rest, "/")
 	if len(parts) == 1 && validRequestID(parts[0]) {
 		share, ok := s.shares.Get(parts[0])
 		if !ok {
@@ -491,7 +500,11 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) == 2 && parts[1] == "zip" && validRequestID(parts[0]) {
-		s.publicShareZIP(w, r, parts[0])
+		if r.Method == http.MethodPost {
+			s.publicShareSelectedZIP(w, r, parts[0])
+		} else {
+			s.publicShareZIP(w, r, parts[0])
+		}
 		return
 	}
 	http.NotFound(w, r)
@@ -558,6 +571,37 @@ func (s *server) publicShareDownload(w http.ResponseWriter, r *http.Request, id 
 }
 
 func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id string) {
+	s.writePublicShareZIP(w, r, id, nil)
+}
+
+func (s *server) publicShareSelectedZIP(w http.ResponseWriter, r *http.Request, id string) {
+	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || contentType != "application/json" {
+		http.Error(w, "压缩包请求格式无效", http.StatusBadRequest)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var request struct {
+		Files []int `json:"files"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "压缩包请求格式无效", http.StatusBadRequest)
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		http.Error(w, "压缩包请求格式无效", http.StatusBadRequest)
+		return
+	}
+	if len(request.Files) == 0 {
+		http.Error(w, "请选择要打包的文件", http.StatusBadRequest)
+		return
+	}
+	s.writePublicShareZIP(w, r, id, request.Files)
+}
+
+func (s *server) writePublicShareZIP(w http.ResponseWriter, r *http.Request, id string, indices []int) {
 	share, ok := s.shares.Get(id)
 	if !ok {
 		http.NotFound(w, r)
@@ -567,14 +611,31 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 		shareExpired(w)
 		return
 	}
-	files := make([]*os.File, 0, len(share.Files))
-	infos := make([]os.FileInfo, 0, len(share.Files))
+	members := share.Files
+	if indices != nil {
+		members = make([]qr_share.File, 0, len(indices))
+		seen := make(map[int]struct{}, len(indices))
+		for _, index := range indices {
+			if index < 0 || index >= len(share.Files) {
+				http.Error(w, "所选文件索引无效", http.StatusBadRequest)
+				return
+			}
+			if _, ok := seen[index]; ok {
+				http.Error(w, "所选文件不能重复", http.StatusBadRequest)
+				return
+			}
+			seen[index] = struct{}{}
+			members = append(members, share.Files[index])
+		}
+	}
+	files := make([]*os.File, 0, len(members))
+	infos := make([]os.FileInfo, 0, len(members))
 	cleanup := func() {
 		for _, file := range files {
 			_ = file.Close()
 		}
 	}
-	for _, member := range share.Files {
+	for _, member := range members {
 		file, err := s.openShareFile(member)
 		if err != nil {
 			cleanup()
@@ -604,7 +665,7 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 	w.Header().Set("Content-Disposition", `attachment; filename="lanparcel.zip"`)
 	response := expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
 	archive := zip.NewWriter(response)
-	for i, member := range share.Files {
+	for i, member := range members {
 		name, err := cleanRel(member.Name)
 		if err != nil || name == "" || name != member.Name {
 			_ = archive.Close()

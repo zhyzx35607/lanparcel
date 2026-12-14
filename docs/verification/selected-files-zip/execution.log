@@ -1,0 +1,37 @@
+
+added 2 packages in 6s
+Using cached Chromium: /root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome
+本地分享服务已启动（访问地址与口令已脱敏）。
+{
+  "status": "passed",
+  "selectedCount": 4,
+  "selectedPaths": [
+    "空 文件.txt",
+    "资料 夹/说明 文件.txt",
+    "项目乙/README.txt",
+    "项目甲/README.txt"
+  ],
+  "unselectedPath": "未选择 文件.txt",
+  "totalBytes": 115,
+  "archiveEntries": [
+    "空 文件.txt",
+    "资料 夹/说明 文件.txt",
+    "项目乙/README.txt",
+    "项目甲/README.txt"
+  ],
+  "sha256": {
+    "资料 夹/说明 文件.txt": "4e562e8c76e17e128875d8881e727b50ed967645c61112471e918f7591727be6",
+    "项目甲/README.txt": "8f2530c0bafb8a781b6972260f01b0ab6f1265d33342dcc189a3c23cd91d996f",
+    "项目乙/README.txt": "778bbd84670f7f283163af8314a1fcf9c0a7346312cc65df5cc8ead5e1aba227",
+    "空 文件.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "consoleErrors": [],
+  "pageErrors": [],
+  "httpErrorResponses": [],
+  "http5xxResponses": [],
+  "failedRequests": [],
+  "archive": "artifacts/selected-files.zip",
+  "screenshot": "artifacts/selected-files.png"
+}
+Artifacts: /data/factory-tmp/auto-20280315-lanparcel-selected-files-zip/lanparcel-selected-zip.RphtQA
+Exit code: 0

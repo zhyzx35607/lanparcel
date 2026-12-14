@@ -388,6 +388,111 @@ func TestFolderUploadCreatesOneShareWithBatchDownload(t *testing.T) {
 	}
 }
 
+func TestPublicShareSelectedZIPIncludesOnlySelectedFiles(t *testing.T) {
+	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]byte{
+		"left/shared.txt":  []byte("left content"),
+		"right/shared.txt": []byte("right content"),
+		"left/unused.txt":  []byte("unselected content"),
+	}
+	share := uploadFolderShare(t, handler, want)
+	metadataResponse := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID), nil, "", false)
+	if metadataResponse.Code != http.StatusOK {
+		t.Fatalf("文件夹分享信息不可用：HTTP %d，%s", metadataResponse.Code, metadataResponse.Body.String())
+	}
+	var metadata publicShareMetadata
+	if err := json.Unmarshal(metadataResponse.Body.Bytes(), &metadata); err != nil {
+		t.Fatalf("文件夹分享信息无效：%v", err)
+	}
+	if len(metadata.Files) != len(want) {
+		t.Fatalf("分享文件数量不匹配：got=%d want=%d", len(metadata.Files), len(want))
+	}
+	indices := make(map[string]int, len(metadata.Files))
+	for index, file := range metadata.Files {
+		indices[file.Name] = index
+	}
+	leftIndex, hasLeft := indices["left/shared.txt"]
+	rightIndex, hasRight := indices["right/shared.txt"]
+	if !hasLeft || !hasRight || leftIndex == rightIndex {
+		t.Fatalf("分享详情未保留重名文件的相对路径：%+v", metadata.Files)
+	}
+	requestBody, err := json.Marshal(struct {
+		Files []int `json:"files"`
+	}{Files: []int{leftIndex, rightIndex}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	zipPath := "/api/public-share/" + url.PathEscape(share.ShareID) + "/zip"
+	archive := call(handler, http.MethodPost, zipPath, bytes.NewReader(requestBody), "application/json", false)
+	if archive.Code != http.StatusOK || !strings.HasPrefix(archive.Header().Get("Content-Type"), "application/zip") {
+		t.Fatalf("选择文件批量下载不可用：HTTP %d，Content-Type=%q，%s", archive.Code, archive.Header().Get("Content-Type"), archive.Body.String())
+	}
+	reader, err := zip.NewReader(bytes.NewReader(archive.Body.Bytes()), int64(archive.Body.Len()))
+	if err != nil {
+		t.Fatalf("选择文件响应不是有效 ZIP：%v", err)
+	}
+	gotFiles := make(map[string][]byte, len(reader.File))
+	for _, file := range reader.File {
+		stream, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		contents, readErr := io.ReadAll(stream)
+		closeErr := stream.Close()
+		if readErr != nil || closeErr != nil {
+			t.Fatalf("读取压缩文件 %q 失败：%v", file.Name, readErr)
+		}
+		gotFiles[file.Name] = contents
+	}
+	wantFiles := map[string][]byte{
+		"left/shared.txt":  want["left/shared.txt"],
+		"right/shared.txt": want["right/shared.txt"],
+	}
+	if !reflect.DeepEqual(gotFiles, wantFiles) {
+		t.Fatalf("选择文件 ZIP 内容或相对路径不匹配：got=%v want=%v", gotFiles, wantFiles)
+	}
+
+	wholeShareArchive := call(handler, http.MethodGet, zipPath, nil, "", false)
+	if wholeShareArchive.Code != http.StatusOK {
+		t.Fatalf("原有匿名整包下载权限未保留：HTTP %d，%s", wholeShareArchive.Code, wholeShareArchive.Body.String())
+	}
+}
+
+func TestPublicShareSelectedZIPRejectsInvalidSelection(t *testing.T) {
+	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	share := uploadFolderShare(t, handler, map[string][]byte{"shared.txt": []byte("shared content")})
+	zipPath := "/api/public-share/" + url.PathEscape(share.ShareID) + "/zip"
+	cases := []struct {
+		name    string
+		indices []int
+	}{
+		{name: "empty selection", indices: []int{}},
+		{name: "negative index", indices: []int{-1}},
+		{name: "out of range index", indices: []int{1}},
+		{name: "duplicate index", indices: []int{0, 0}},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			requestBody, err := json.Marshal(struct {
+				Files []int `json:"files"`
+			}{Files: test.indices})
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := call(handler, http.MethodPost, zipPath, bytes.NewReader(requestBody), "application/json", false)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("无效文件选择应被拒绝：HTTP %d，响应=%s", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
 type uploadedShare struct {
 	ShareID   string `json:"shareId"`
 	ShareURL  string `json:"shareURL"`
