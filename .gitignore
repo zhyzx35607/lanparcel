@@ -1,4 +1,5 @@
 .factory-workers/
 .tmp-browser/
+.scratch/
 /lanparcel
 /node_modules/
