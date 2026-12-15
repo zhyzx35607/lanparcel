@@ -358,7 +358,7 @@ go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 bash scripts/smoke_ci_transfer_recovery.sh
 ```
 
-该脚本需要 Go、`curl`、`sha256sum` 和 Bash。它会在临时目录构建并启动真实服务进程，通过 HTTP 上传和下载含中文文件名的文件、比对 SHA-256，重启服务后再完成一次传输；结束时会清理临时文件。
+该脚本需要 Go、`sha256sum` 和 Bash。它会在临时目录构建并启动真实服务进程，通过 CLI 上传含中文文件名的文件并比对 SHA-256，重启服务后再完成一次传输；结束时会清理临时文件。
 
 真实浏览器验证上传流程需要 Node.js、npm 和 Chromium。安装 Node 依赖后运行：
 

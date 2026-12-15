@@ -107,10 +107,15 @@ redact_file() {
     return 0
   fi
   sed -E \
+    -e '/请在同一局域网内用手机扫描下方二维码，或打开局域网地址：/,/按 Ctrl+C 停止服务。/d' \
+    -e 's#(分享目录：).*#\1<临时接收目录>#g' \
     -e 's#https?://[^[:space:]]+\?token=[^[:space:]]+#<带凭据 URL 已脱敏>#g' \
     -e 's#(LANPARCEL_TOKEN=)[^[:space:]]+#\1<已脱敏>#g' \
     -e 's#(访问口令：)[^[:space:]]+#\1<已脱敏>#g' \
     -e 's#(token=)[^[:space:]]+#\1<已脱敏>#g' \
+    -e 's#上传编号：[^[:space:]]+#上传编号：<已脱敏>#g' \
+    -e 's#上传 [^[:space:]]+：#上传 <已脱敏>：#g' \
+    -e 's#上传完成：[^[:space:]]+#上传完成：<已脱敏>#g' \
     "$input_path" >"$output_path"
 }
 
@@ -162,7 +167,7 @@ write_evidence() {
       printf '失败原因：%s\n' "$failure_message"
     fi
     printf '验证内容：真实 CLI 发送端、真实服务接收端、中文文件名、SHA-256、同一 --dir 重启后再次传输。\n'
-    printf '证据已脱敏：访问口令、LANPARCEL_TOKEN 值和带 token 的 URL 未保留。\n'
+    printf '证据已脱敏：访问口令、带 token 的 URL、二维码和上传编号未保留。\n'
   } >"$output_directory/summary.txt"
 }
 
@@ -195,7 +200,7 @@ fail() {
 
 {
   printf '记录时间（UTC）：%s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-  printf '仓库：%s\n' "$repository_root"
+  printf '仓库：Lanparcel\n'
   printf 'Go：'; go version
   if command -v git >/dev/null 2>&1; then
     printf 'Git：'; git --version
