@@ -481,11 +481,22 @@ func (s *server) writeResumableUploadsSkipping(skip *resumableUpload) error {
 		if up != skip {
 			up.mu.Lock()
 		}
-		copy := *up
+		copy := &resumableUpload{
+			ID:             up.ID,
+			Name:           up.Name,
+			Path:           up.Path,
+			Size:           up.Size,
+			Offset:         up.Offset,
+			SHA256:         up.SHA256,
+			FileExpiresIn:  up.FileExpiresIn,
+			ShareExpiresIn: up.ShareExpiresIn,
+			ShareExpiresAt: up.ShareExpiresAt,
+			ExpiresAt:      up.ExpiresAt,
+		}
 		if up != skip {
 			up.mu.Unlock()
 		}
-		stored[id] = &copy
+		stored[id] = copy
 	}
 	s.uploadMu.RUnlock()
 	data, err := json.MarshalIndent(stored, "", "  ")
