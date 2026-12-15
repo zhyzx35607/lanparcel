@@ -54,8 +54,14 @@ func run(args []string) error {
 func printUsage() {
 	fmt.Print(`lanparcel：通过局域网在电脑与手机之间传输文件与文字
 
-启动服务后，可在网页中选择整个文件夹上传并保留文件目录结构；空目录不会上传。
-文件上传后可复制短链接或下载二维码图片；手机扫码即可打开分享页面。
+快速开始：
+  1. 运行 lanparcel serve --dir ./share
+  2. 在同一局域网内扫描终端显示的二维码，或在浏览器打开局域网地址。
+  3. 在工作台上传文件/文件夹或发送文字，再把生成的短链接或二维码交给接收方。
+  4. 接收方打开链接或扫码后即可查看、下载文件，或阅读并复制文字。
+
+文件夹上传会保留目录结构；空目录不会上传。也可创建限时上传请求，让对方
+通过独立访客链接向指定目录发送文件，而无需浏览分享目录。
 
 用法：
   lanparcel serve --dir ./share [选项]
@@ -63,8 +69,8 @@ func printUsage() {
   lanparcel transfer <upload|download|resume> [选项]
 
 命令：
-  serve                 启动文件与文字传输工作台
-  request               管理限时上传请求
+  serve                 启动文件与文字传输工作台，终端显示局域网地址和二维码
+  request               创建访客上传链接，并查看、下载或关闭收到的文件请求
   transfer              上传、下载并恢复中断的文件传输
 
 运行 "lanparcel serve --help"、"lanparcel request --help" 或 "lanparcel transfer --help" 查看选项。
@@ -88,13 +94,24 @@ func requestCommand(args []string) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Print(`用法：lanparcel request <create|list|show|close> [选项]
 
+创建者可将访客链接发送给对方，对方打开链接后可以向指定目录上传文件。
+收到的文件可用 show 查看下载链接，也可在工作台中打开或下载。
+
 命令：
-  create              创建限时上传请求（--expires 24h --dir PATH）
+  create              创建限时上传请求（--expires 24h --dir PATH）并显示访客链接
   list                查看尚未过期的上传请求
   show ID             查看请求详情和文件下载链接
   close ID            关闭上传请求
 
-连接运行中的服务时，设置 LANPARCEL_URL（可粘贴带 ?token=... 的访问地址）和/或 LANPARCEL_TOKEN。
+连接运行中的服务时，默认使用 http://127.0.0.1:8080。可用 LANPARCEL_URL 指定地址，
+并通过 LANPARCEL_TOKEN 设置服务启动时显示的访问口令；也可将完整访问地址
+（包含 ?token=...）直接设为 LANPARCEL_URL。
+
+示例：
+  lanparcel request create --expires 24h --dir 收件箱
+  lanparcel request list
+  lanparcel request show <请求编号>
+  lanparcel request close <请求编号>
 `)
 		return nil
 	}
@@ -102,14 +119,30 @@ func requestCommand(args []string) error {
 	case "create":
 		return createUploadRequest(args[1:])
 	case "list":
+		if isHelpRequest(args[1:]) {
+			fmt.Print("用法：lanparcel request list\n查看尚未过期的上传请求及其状态。\n")
+			return nil
+		}
 		return listUploadRequests(args[1:])
 	case "show":
+		if isHelpRequest(args[1:]) {
+			fmt.Print("用法：lanparcel request show <请求编号>\n查看请求状态、访客链接和已收到文件的下载链接。\n")
+			return nil
+		}
 		return showUploadRequest(args[1:])
 	case "close":
+		if isHelpRequest(args[1:]) {
+			fmt.Print("用法：lanparcel request close <请求编号>\n关闭请求后，访客链接将不再接受上传。\n")
+			return nil
+		}
 		return closeUploadRequest(args[1:])
 	default:
 		return fmt.Errorf("未知 request 子命令 %q；运行 lanparcel request --help 查看用法", args[0])
 	}
+}
+
+func isHelpRequest(args []string) bool {
+	return len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help")
 }
 
 func createUploadRequest(args []string) error {
@@ -342,7 +375,8 @@ func serve(args []string) error {
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), `用法：lanparcel serve --dir ./share [选项]
 
-启动后可在网页上传文件或文件夹；上传完成后可复制短链接或下载二维码图片。
+启动后在同一局域网内打开终端显示的地址，即可在网页上传文件或文件夹、发送文字。
+上传文件后可创建短链接或二维码交给接收方；接收方打开后可下载文件或查看文字。
 
 选项：`)
 		flags.PrintDefaults()

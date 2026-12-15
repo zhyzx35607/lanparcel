@@ -1,8 +1,12 @@
 # Lanparcel：局域网文件与文字传输
 
+## 项目简介
+
 Lanparcel 是一个开源的局域网传输工具。电脑启动服务后，手机或另一台电脑打开网页即可浏览、上传和下载文件，也可以互发文字、代码片段和链接。网页随 Go 程序内嵌，无需安装手机应用、注册账号或连接云服务。
 
-## 功能
+服务运行在启动它的电脑上，并使用启动时生成的访问口令保护网页和分享链接。发送端与接收端需要连接到可以互相访问的同一局域网。
+
+## 功能亮点
 
 - 浏览分享目录及子目录，搜索、上传和下载文件；文件列表与分享接收页都可将多项内容加入下载队列，集中打包为 ZIP 获取。
 - 一次选择或拖放多个文件，查看上传进度和处理结果。普通文件遇到重名时会另存副本，不会覆盖已有文件。
@@ -19,32 +23,72 @@ Lanparcel 是一个开源的局域网传输工具。电脑启动服务后，手�
 - 首页提供“最近传输”列表，记录成功分享过的文件和文件夹，显示名称、大小、上次分享时间及源文件状态，源文件仍在时可一键再次分享。
 - 每次启动生成新的访问口令，网页和二维码链接均使用该口令。
 
-## 快速开始
+## 安装
 
-需要安装 Go 1.22.2 或更高版本。在终端运行以下命令，即可启动服务并创建 `./share` 分享目录：
+需要 Go 1.22.2 或更高版本。直接安装最新命令行程序：
+
+```sh
+go install github.com/zhyzx35607/lanparcel@latest
+```
+
+安装后，确认 Go 的 `bin` 目录已加入 `PATH`，即可在任意目录运行 `lanparcel`。从源码构建时执行：
+
+```sh
+git clone https://github.com/zhyzx35607/lanparcel.git
+cd lanparcel
+go build -o lanparcel .
+```
+
+Windows 可将输出文件命名为 `lanparcel.exe`。项目运行时不需要 Node.js，Node.js 和 npm 只用于运行浏览器验证脚本。
+
+## 一键运行
+
+不安装可执行文件，直接运行下面的命令即可启动服务。命令会自动创建 `./share` 分享目录，默认监听 `8080` 端口：
 
 ```sh
 go run github.com/zhyzx35607/lanparcel@latest serve --dir ./share
 ```
 
-也可以先安装命令行程序，再从任意目录运行：
+启动后终端会打印访问口令、局域网地址和二维码。接收设备连接到同一局域网后，用手机扫描二维码，或在浏览器打开终端打印的完整局域网地址。地址中的 `?token=...` 必须保留。
+
+也可以先安装程序再启动：
 
 ```sh
-go install github.com/zhyzx35607/lanparcel@latest
 lanparcel serve --dir ./share
 ```
 
-终端会显示二维码和局域网访问地址。让设备连接到可互相访问的局域网，然后用手机扫码或在浏览器打开该地址。
-
-默认监听端口为 `8080`。可用 `--port` 指定端口；电脑有多个网络接口时，可用 `--lan-ip` 指定访问地址，或用 `--interface` 选择网卡：
+常用启动参数如下：
 
 ```sh
-go run github.com/zhyzx35607/lanparcel@latest serve --dir ./share --port 9000
-go run github.com/zhyzx35607/lanparcel@latest serve --dir ./share --lan-ip <局域网地址>
-go run github.com/zhyzx35607/lanparcel@latest serve --dir ./share --interface wlan0
+lanparcel serve --dir ./share --port 9000
+lanparcel serve --dir ./share --port 0
+lanparcel serve --dir ./share --lan-ip 192.168.1.23
+lanparcel serve --dir ./share --interface wlan0
 ```
 
-运行 `lanparcel serve --help` 可查看服务选项。退出服务时，在终端按 `Ctrl+C`。
+`--port 0` 会自动选择空闲端口。`--lan-ip` 用于直接指定二维码中的局域网 IPv4 地址，`--interface` 用于从指定网卡选择地址，二者不能同时使用。退出服务时，在终端按 `Ctrl+C`。
+
+## 真实发送/接收示例
+
+下面的流程演示电脑向手机发送一个文件。网页操作使用真实的上传、分享和下载流程。
+
+1. 在发送端电脑创建示例文件并启动服务：
+
+   ```sh
+   mkdir -p ./share ./outgoing
+   printf '来自 Lanparcel 的文件\n' > ./outgoing/readme.txt
+   go run github.com/zhyzx35607/lanparcel@latest serve --dir ./share
+   ```
+
+2. 让手机和电脑连接到同一局域网。手机扫描终端二维码，或打开类似 `http://192.168.1.23:8080?token=...` 的完整局域网地址。
+
+3. 在发送端网页选择本地的 `outgoing/readme.txt` 并上传到分享目录。上传完成后点击“分享”，选择有效期，再复制短链接或下载二维码。
+
+4. 将短链接或二维码发给手机。手机打开分享页后点击“下载”，即可收到 `readme.txt`。文件夹或多个文件也可以用同样的流程上传，接收端还可以选择“打包下载”。
+
+5. 发送文字时，在工作台的“文字便签”中填写内容并点击“发送便签”。接收端刷新同一服务页面即可阅读，或使用“创建临时文字分享”生成独立链接。
+
+访客向电脑上传文件时，在工作台的“限时上传请求”中创建请求并复制访客链接。访客打开该链接后选择文件并上传，创建者可以在请求卡片中查看文件，或使用 CLI 查看请求详情和下载链接。
 
 ## 在新电脑上启动
 
@@ -190,6 +234,93 @@ lanparcel request close <请求编号>
 
 `--expires` 使用 Go 时长格式，例如 `30m`、`24h` 或 `72h`。`--dir` 是相对于分享目录的接收路径。运行 `lanparcel request --help` 查看命令说明。访客链接本身是上传凭据，请只发送给预期的接收者。
 
+## CLI 帮助
+
+下面的输出与当前命令行程序一致。`lanparcel` 也可以替换为源码构建后的 `./lanparcel`。
+
+查看顶层命令：
+
+```text
+$ lanparcel --help
+lanparcel：通过局域网在电脑与手机之间传输文件与文字
+
+快速开始：
+  1. 运行 lanparcel serve --dir ./share
+  2. 在同一局域网内扫描终端显示的二维码，或在浏览器打开局域网地址。
+  3. 在工作台上传文件/文件夹或发送文字，再把生成的短链接或二维码交给接收方。
+  4. 接收方打开链接或扫码后即可查看、下载文件，或阅读并复制文字。
+
+文件夹上传会保留目录结构；空目录不会上传。也可创建限时上传请求，让对方
+通过独立访客链接向指定目录发送文件，而无需浏览分享目录。
+
+用法：
+  lanparcel serve --dir ./share [选项]
+  lanparcel request <create|list|show|close> [选项]
+
+命令：
+  serve                 启动文件与文字传输工作台，终端显示局域网地址和二维码
+  request               创建访客上传链接，并查看、下载或关闭收到的文件请求
+
+运行 "lanparcel serve --help" 或 "lanparcel request --help" 查看选项。
+```
+
+服务选项：
+
+```text
+$ lanparcel serve --help
+用法：lanparcel serve --dir ./share [选项]
+
+启动后在同一局域网内打开终端显示的地址，即可在网页上传文件或文件夹、发送文字。
+上传文件后可创建短链接或二维码交给接收方；接收方打开后可下载文件或查看文字。
+
+选项：
+  -dir string
+        要共享的目录（不存在时自动创建） (default "./share")
+  -interface string
+        从指定网卡选择局域网 IPv4 地址
+  -lan-ip string
+        指定扫码访问使用的局域网 IPv4 地址
+  -port int
+        监听端口；设为 0 可自动选择空闲端口 (default 8080)
+```
+
+限时上传请求：
+
+```text
+$ lanparcel request --help
+用法：lanparcel request <create|list|show|close> [选项]
+
+创建者可将访客链接发送给对方，对方打开链接后可以向指定目录上传文件。
+收到的文件可用 show 查看下载链接，也可在工作台中打开或下载。
+
+命令：
+  create              创建限时上传请求（--expires 24h --dir PATH）并显示访客链接
+  list                查看尚未过期的上传请求
+  show ID             查看请求详情和文件下载链接
+  close ID            关闭上传请求
+
+连接运行中的服务时，默认使用 http://127.0.0.1:8080。可用 LANPARCEL_URL 指定地址，
+并通过 LANPARCEL_TOKEN 设置服务启动时显示的访问口令；也可将完整访问地址
+（包含 ?token=...）直接设为 LANPARCEL_URL。
+
+示例：
+  lanparcel request create --expires 24h --dir 收件箱
+  lanparcel request list
+  lanparcel request show <请求编号>
+  lanparcel request close <请求编号>
+```
+
+创建请求的选项：
+
+```text
+$ lanparcel request create --help
+用法：lanparcel request create [--expires 24h] [--dir PATH]
+  -dir string
+        接收目录，相对于 serve 的 --dir；默认使用根目录
+  -expires string
+        有效期，例如 30m、24h (default "24h")
+```
+
 ## 构建可执行程序
 
 在项目源码目录中运行以下命令，当前操作系统会生成可执行程序：
@@ -220,6 +351,14 @@ go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 ```
 
 该测试会构建并启动真实 Go 服务，通过 HTTP 请求检查文件上传、分享详情与下载，以及限时文件到期后的简体中文提示和 HTTP 410 状态。
+
+验证真实命令行程序的文件传输与重启后再次传输，可运行：
+
+```sh
+bash scripts/smoke_ci_transfer_recovery.sh
+```
+
+该脚本需要 Go、`curl`、`sha256sum` 和 Bash。它会在临时目录构建并启动真实服务进程，通过 HTTP 上传和下载含中文文件名的文件、比对 SHA-256，重启服务后再完成一次传输；结束时会清理临时文件。
 
 真实浏览器验证上传流程需要 Node.js、npm 和 Chromium。安装 Node 依赖后运行：
 
