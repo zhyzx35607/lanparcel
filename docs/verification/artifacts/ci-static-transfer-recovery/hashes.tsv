@@ -1,0 +1,3 @@
+传输	文件名	发送端 SHA-256	接收端 SHA-256	结果
+first	发送文件-第一次.txt	a309e5c6e18841fa63b2a162cd73aadac8c78c5475d1b91b5c914843aaa9e574	a309e5c6e18841fa63b2a162cd73aadac8c78c5475d1b91b5c914843aaa9e574	匹配
+restart	重启后文件-第二次.txt	c4902df84114a8f1b0e5486a6660afc5b94dab481394674e05bbe1edc6bfec9b	c4902df84114a8f1b0e5486a6660afc5b94dab481394674e05bbe1edc6bfec9b	匹配
