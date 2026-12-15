@@ -44,6 +44,8 @@ func run(args []string) error {
 		return serve(args[1:])
 	case "request":
 		return requestCommand(args[1:])
+	case "transfer":
+		return transferCommand(args[1:])
 	default:
 		return fmt.Errorf("未知命令 %q；运行 lanparcel --help 查看用法", args[0])
 	}
@@ -58,12 +60,14 @@ func printUsage() {
 用法：
   lanparcel serve --dir ./share [选项]
   lanparcel request <create|list|show|close> [选项]
+  lanparcel transfer <upload|download|resume> [选项]
 
 命令：
   serve                 启动文件与文字传输工作台
   request               管理限时上传请求
+  transfer              上传、下载并恢复中断的文件传输
 
-运行 "lanparcel serve --help" 或 "lanparcel request --help" 查看选项。
+运行 "lanparcel serve --help"、"lanparcel request --help" 或 "lanparcel transfer --help" 查看选项。
 `)
 }
 
