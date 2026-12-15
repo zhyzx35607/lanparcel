@@ -4,8 +4,10 @@ package server
 import (
 	"archive/zip"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,6 +47,58 @@ type server struct {
 	textTransfer http.Handler
 	requestMu    sync.Mutex
 	requests     map[string]*uploadRequestState
+	uploadMu     sync.RWMutex
+	uploads      map[string]*resumableUpload
+}
+
+const (
+	resumableUploadLifetime = 24 * time.Hour
+	resumableChunkLimit     = 4 << 20
+)
+
+// resumableUpload is persisted in .lanparcel/uploads.json. The mutex is
+// process-local and serializes PATCH and complete for one session.
+type resumableUpload struct {
+	mu             sync.Mutex `json:"-"`
+	ID             string     `json:"id"`
+	Name           string     `json:"name"`
+	Path           string     `json:"path"`
+	Size           int64      `json:"size"`
+	Offset         int64      `json:"offset"`
+	SHA256         string     `json:"sha256,omitempty"`
+	FileExpiresIn  string     `json:"fileExpiresIn,omitempty"`
+	ShareExpiresIn string     `json:"shareExpiresIn,omitempty"`
+	ShareExpiresAt string     `json:"shareExpiresAt,omitempty"`
+	ExpiresAt      time.Time  `json:"expiresAt"`
+}
+
+type resumableUploadInput struct {
+	Name           string `json:"name"`
+	Size           int64  `json:"size"`
+	SHA256         string `json:"sha256"`
+	Path           string `json:"path"`
+	ExpiresIn      string `json:"expiresIn"`
+	ShareExpiresIn string `json:"shareExpiresIn"`
+	ShareExpiresAt string `json:"shareExpiresAt"`
+}
+
+type resumableUploadResponse struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Path      string    `json:"path"`
+	Size      int64     `json:"size"`
+	Offset    int64     `json:"offset"`
+	ChunkSize int64     `json:"chunkSize"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+type resumableUploadListItem struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Path      string    `json:"path"`
+	Size      int64     `json:"size"`
+	Offset    int64     `json:"offset"`
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 // New creates a file-transfer handler rooted at dir. assets must contain the
@@ -84,7 +138,10 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("初始化最近传输: %w", err)
 	}
-	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), texts: texts, expiration: expiration, shares: shares, recent: recent, textTransfer: textTransfer}
+	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), uploads: make(map[string]*resumableUpload), texts: texts, expiration: expiration, shares: shares, recent: recent, textTransfer: textTransfer}
+	if err := s.loadResumableUploads(); err != nil {
+		return nil, fmt.Errorf("初始化断点上传: %w", err)
+	}
 	if assets != nil {
 		s.files = http.FileServer(http.FS(assets))
 	}
@@ -238,6 +295,14 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (s *server) api(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api/uploads" {
+		s.resumableUploads(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/uploads/") {
+		s.resumableUploadByID(w, r, strings.TrimPrefix(r.URL.Path, "/api/uploads/"))
+		return
+	}
 	if r.URL.Path == "/api/text-transfer" || strings.HasPrefix(r.URL.Path, "/api/text-transfer/") {
 		s.textTransfer.ServeHTTP(w, r)
 		return
@@ -283,7 +348,7 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		}
 		s.folderUpload(w, r)
 	case "/api/download":
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			methodNotAllowed(w)
 			return
 		}
@@ -355,6 +420,451 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		}
 		http.NotFound(w, r)
 	}
+}
+
+func (s *server) resumableUploadPath() string {
+	return filepath.Join(s.root, ".lanparcel", "uploads.json")
+}
+
+func (s *server) loadResumableUploads() error {
+	data, err := os.ReadFile(s.resumableUploadPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var stored map[string]*resumableUpload
+	if err := json.Unmarshal(data, &stored); err != nil {
+		return err
+	}
+	now := time.Now()
+	for id, up := range stored {
+		if up == nil || !validRequestID(id) || up.ID != id || !up.ExpiresAt.After(now) || up.Size < 0 || up.Offset < 0 || up.Offset > up.Size || !validFilename(up.Name) {
+			if up != nil {
+				_ = os.Remove(filepath.Join(s.root, ".lanparcel", "uploads", id+".part"))
+			}
+			delete(stored, id)
+			continue
+		}
+		part := filepath.Join(s.root, ".lanparcel", "uploads", id+".part")
+		info, statErr := os.Stat(part)
+		if statErr != nil || !info.Mode().IsRegular() {
+			delete(stored, id)
+			continue
+		}
+		if info.Size() < up.Offset {
+			up.Offset = info.Size()
+		}
+		if info.Size() > up.Offset {
+			if err := os.Truncate(part, up.Offset); err != nil {
+				delete(stored, id)
+				_ = os.Remove(part)
+			}
+		}
+		up.mu = sync.Mutex{}
+	}
+	s.uploadMu.Lock()
+	s.uploads = stored
+	s.uploadMu.Unlock()
+	return s.writeResumableUploads()
+}
+
+func (s *server) writeResumableUploads() error {
+	return s.writeResumableUploadsSkipping(nil)
+}
+
+func (s *server) writeResumableUploadsSkipping(skip *resumableUpload) error {
+	s.uploadMu.RLock()
+	stored := make(map[string]*resumableUpload, len(s.uploads))
+	for id, up := range s.uploads {
+		if up != skip {
+			up.mu.Lock()
+		}
+		copy := &resumableUpload{
+			ID:             up.ID,
+			Name:           up.Name,
+			Path:           up.Path,
+			Size:           up.Size,
+			Offset:         up.Offset,
+			SHA256:         up.SHA256,
+			FileExpiresIn:  up.FileExpiresIn,
+			ShareExpiresIn: up.ShareExpiresIn,
+			ShareExpiresAt: up.ShareExpiresAt,
+			ExpiresAt:      up.ExpiresAt,
+		}
+		if up != skip {
+			up.mu.Unlock()
+		}
+		stored[id] = copy
+	}
+	s.uploadMu.RUnlock()
+	data, err := json.MarshalIndent(stored, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(s.resumableUploadPath())
+	tmp, err := os.CreateTemp(dir, ".uploads-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, s.resumableUploadPath())
+}
+
+func (s *server) getResumableUpload(id string) *resumableUpload {
+	s.uploadMu.RLock()
+	up := s.uploads[id]
+	s.uploadMu.RUnlock()
+	return up
+}
+
+func (s *server) removeResumableUpload(id string, up *resumableUpload) error {
+	s.uploadMu.Lock()
+	if current := s.uploads[id]; current == up {
+		delete(s.uploads, id)
+	}
+	s.uploadMu.Unlock()
+	_ = os.Remove(filepath.Join(s.root, ".lanparcel", "uploads", id+".part"))
+	return s.writeResumableUploads()
+}
+
+func (s *server) resumableUploadResponse(up *resumableUpload) resumableUploadResponse {
+	return resumableUploadResponse{ID: up.ID, Name: up.Name, Path: up.Path, Size: up.Size, Offset: up.Offset, ChunkSize: resumableChunkLimit, ExpiresAt: up.ExpiresAt}
+}
+
+func (s *server) resumableUploads(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		var list []resumableUploadListItem
+		now := time.Now()
+		s.uploadMu.RLock()
+		items := make([]*resumableUpload, 0, len(s.uploads))
+		for _, up := range s.uploads {
+			items = append(items, up)
+		}
+		s.uploadMu.RUnlock()
+		for _, up := range items {
+			up.mu.Lock()
+			if !up.ExpiresAt.After(now) {
+				up.mu.Unlock()
+				continue
+			}
+			list = append(list, resumableUploadListItem{ID: up.ID, Name: up.Name, Path: up.Path, Size: up.Size, Offset: up.Offset, ExpiresAt: up.ExpiresAt})
+			up.mu.Unlock()
+		}
+		if list == nil {
+			list = []resumableUploadListItem{}
+		}
+		writeJSON(w, http.StatusOK, list)
+	case http.MethodPost:
+		var input resumableUploadInput
+		decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+		if err := decoder.Decode(&input); err != nil {
+			http.Error(w, "请求格式无效", http.StatusBadRequest)
+			return
+		}
+		if !validFilename(input.Name) || input.Size < 0 || input.Size > 1<<50 {
+			http.Error(w, "文件名或大小无效", http.StatusBadRequest)
+			return
+		}
+		if input.SHA256 != "" {
+			if len(input.SHA256) != sha256.Size*2 {
+				http.Error(w, "SHA-256 格式无效", http.StatusBadRequest)
+				return
+			}
+			if _, err := hex.DecodeString(input.SHA256); err != nil {
+				http.Error(w, "SHA-256 格式无效", http.StatusBadRequest)
+				return
+			}
+			input.SHA256 = strings.ToLower(input.SHA256)
+		}
+		rel, err := cleanRel(input.Path)
+		if err != nil {
+			http.Error(w, "目录路径无效", http.StatusBadRequest)
+			return
+		}
+		dir, err := s.safePath(rel)
+		if err != nil {
+			http.Error(w, "无法访问该目录", http.StatusBadRequest)
+			return
+		}
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			http.Error(w, "目录不存在", http.StatusNotFound)
+			return
+		}
+		if input.ExpiresIn != "" {
+			d, parseErr := time.ParseDuration(input.ExpiresIn)
+			if parseErr != nil || d <= 0 {
+				http.Error(w, "有效期格式无效，请使用 1h、24h 等写法", http.StatusBadRequest)
+				return
+			}
+		}
+		if _, _, err := parseShareExpiration(input.ShareExpiresIn, input.ShareExpiresAt, time.Now()); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		id, err := newRequestID()
+		if err != nil {
+			http.Error(w, "创建上传会话失败", http.StatusInternalServerError)
+			return
+		}
+		uploadDir := filepath.Join(s.root, ".lanparcel", "uploads")
+		if err := os.MkdirAll(uploadDir, 0700); err != nil {
+			http.Error(w, "创建上传会话失败", http.StatusInternalServerError)
+			return
+		}
+		part := filepath.Join(uploadDir, id+".part")
+		f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			http.Error(w, "创建上传会话失败", http.StatusInternalServerError)
+			return
+		}
+		if err := f.Close(); err != nil {
+			_ = os.Remove(part)
+			http.Error(w, "创建上传会话失败", http.StatusInternalServerError)
+			return
+		}
+		up := &resumableUpload{ID: id, Name: input.Name, Path: rel, Size: input.Size, SHA256: input.SHA256, FileExpiresIn: input.ExpiresIn, ShareExpiresIn: input.ShareExpiresIn, ShareExpiresAt: input.ShareExpiresAt, ExpiresAt: time.Now().Add(resumableUploadLifetime)}
+		s.uploadMu.Lock()
+		s.uploads[id] = up
+		s.uploadMu.Unlock()
+		if err := s.writeResumableUploads(); err != nil {
+			_ = s.removeResumableUpload(id, up)
+			http.Error(w, "保存上传会话失败", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusCreated, s.resumableUploadResponse(up))
+	default:
+		methodNotAllowed(w)
+	}
+}
+
+func (s *server) resumableUploadByID(w http.ResponseWriter, r *http.Request, id string) {
+	parts := strings.Split(id, "/")
+	if len(parts) == 2 && parts[1] == "complete" {
+		id = parts[0]
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w)
+			return
+		}
+		s.completeResumableUpload(w, r, id)
+		return
+	}
+	if len(parts) != 1 || !validRequestID(id) {
+		http.NotFound(w, r)
+		return
+	}
+	up := s.getResumableUpload(id)
+	if up == nil {
+		http.NotFound(w, r)
+		return
+	}
+	up.mu.Lock()
+	if !up.ExpiresAt.After(time.Now()) {
+		up.mu.Unlock()
+		go s.removeResumableUpload(id, up)
+		http.Error(w, "上传会话已过期", http.StatusGone)
+		return
+	}
+	switch r.Method {
+	case http.MethodHead:
+		w.Header().Set("Upload-Offset", strconv.FormatInt(up.Offset, 10))
+		w.Header().Set("Upload-Length", strconv.FormatInt(up.Size, 10))
+		w.Header().Set("Upload-Expires-At", up.ExpiresAt.UTC().Format(time.RFC3339))
+		up.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	case http.MethodPatch:
+		s.patchResumableUpload(w, r, up)
+		up.mu.Unlock()
+	case http.MethodDelete:
+		up.mu.Unlock()
+		if err := s.removeResumableUpload(id, up); err != nil {
+			http.Error(w, "取消上传失败", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	default:
+		methodNotAllowed(w)
+	}
+}
+
+func (s *server) patchResumableUpload(w http.ResponseWriter, r *http.Request, up *resumableUpload) {
+	if r.Header.Get("Content-Type") != "application/offset+octet-stream" {
+		http.Error(w, "Content-Type 必须为 application/offset+octet-stream", http.StatusUnsupportedMediaType)
+		return
+	}
+	offsetText := r.Header.Get("Upload-Offset")
+	offset, err := strconv.ParseInt(offsetText, 10, 64)
+	if err != nil || offset < 0 || offset != up.Offset {
+		w.Header().Set("Upload-Offset", strconv.FormatInt(up.Offset, 10))
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	if offset > up.Size {
+		http.Error(w, "偏移超出文件大小", http.StatusConflict)
+		return
+	}
+	body := io.LimitReader(r.Body, resumableChunkLimit+1)
+	chunk, err := io.ReadAll(body)
+	if err != nil {
+		http.Error(w, "读取上传分块失败", http.StatusBadRequest)
+		return
+	}
+	if len(chunk) > resumableChunkLimit || int64(len(chunk)) > up.Size-offset {
+		http.Error(w, "上传分块大小无效", http.StatusRequestEntityTooLarge)
+		return
+	}
+	part := filepath.Join(s.root, ".lanparcel", "uploads", up.ID+".part")
+	f, err := os.OpenFile(part, os.O_WRONLY, 0600)
+	if err != nil {
+		http.Error(w, "打开上传分块失败", http.StatusInternalServerError)
+		return
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err == nil {
+		_, err = f.Write(chunk)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		_ = os.Truncate(part, offset)
+		http.Error(w, "写入上传分块失败", http.StatusInternalServerError)
+		return
+	}
+	up.Offset += int64(len(chunk))
+	if err := s.writeResumableUploadsSkipping(up); err != nil {
+		up.Offset -= int64(len(chunk))
+		_ = os.Truncate(part, up.Offset)
+		http.Error(w, "保存上传进度失败", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Upload-Offset", strconv.FormatInt(up.Offset, 10))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) completeResumableUpload(w http.ResponseWriter, r *http.Request, id string) {
+	up := s.getResumableUpload(id)
+	if up == nil {
+		http.NotFound(w, r)
+		return
+	}
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	if !up.ExpiresAt.After(time.Now()) {
+		go s.removeResumableUpload(id, up)
+		http.Error(w, "上传会话已过期", http.StatusGone)
+		return
+	}
+	if up.Offset != up.Size {
+		http.Error(w, "文件尚未上传完成", http.StatusConflict)
+		return
+	}
+	part := filepath.Join(s.root, ".lanparcel", "uploads", id+".part")
+	f, err := os.Open(part)
+	if err != nil {
+		http.Error(w, "上传临时文件不存在", http.StatusGone)
+		return
+	}
+	hash := sha256.New()
+	_, copyErr := io.Copy(hash, io.LimitReader(f, up.Size+1))
+	closeErr := f.Close()
+	if copyErr != nil || closeErr != nil {
+		http.Error(w, "计算文件摘要失败", http.StatusInternalServerError)
+		return
+	}
+	if digest := hex.EncodeToString(hash.Sum(nil)); up.SHA256 != "" && !strings.EqualFold(digest, up.SHA256) {
+		http.Error(w, "文件 SHA-256 校验失败", http.StatusUnprocessableEntity)
+		return
+	}
+	digest := hex.EncodeToString(hash.Sum(nil))
+	dir, err := s.safePath(up.Path)
+	if err != nil {
+		http.Error(w, "无法访问目标目录", http.StatusBadRequest)
+		return
+	}
+	if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
+		http.Error(w, "目标目录不存在", http.StatusNotFound)
+		return
+	}
+	destination, finalPath, err := createUniqueFile(dir, up.Name)
+	if err != nil {
+		http.Error(w, "无法创建目标文件", http.StatusInternalServerError)
+		return
+	}
+	_ = destination.Close()
+	_ = os.Remove(finalPath)
+	if err := os.Rename(part, finalPath); err != nil {
+		_ = os.Remove(finalPath)
+		http.Error(w, "保存目标文件失败", http.StatusInternalServerError)
+		return
+	}
+	relative := filepath.ToSlash(filepath.Join(filepath.FromSlash(up.Path), filepath.Base(finalPath)))
+	uploaded := uploadedFile{Name: filepath.Base(finalPath), Path: relative, Size: up.Size}
+	var expiresAt *time.Time
+	var remaining *int64
+	if up.FileExpiresIn != "" {
+		duration, parseErr := time.ParseDuration(up.FileExpiresIn)
+		if parseErr != nil || duration <= 0 {
+			_ = os.Remove(finalPath)
+			http.Error(w, "有效期格式无效", http.StatusBadRequest)
+			return
+		}
+		expirationTime := time.Now().Add(duration)
+		if err := s.expiration.Set([]string{relative}, expirationTime); err != nil {
+			_ = os.Remove(finalPath)
+			http.Error(w, "保存文件有效期失败", http.StatusInternalServerError)
+			return
+		}
+		remainingValue := remainingSeconds(expirationTime, time.Now())
+		remaining = &remainingValue
+		expiresAt = &expirationTime
+		uploaded.ExpiresAt = expiresAt
+	} else if err := s.expiration.Clear([]string{relative}); err != nil {
+		_ = os.Remove(finalPath)
+		http.Error(w, "清除文件有效期失败", http.StatusInternalServerError)
+		return
+	}
+	share, err := s.createShareResponseWithExpiration(r, []string{relative}, up.ShareExpiresIn, up.ShareExpiresAt)
+	if err != nil {
+		_ = s.expiration.Clear([]string{relative})
+		_ = os.Remove(finalPath)
+		http.Error(w, "生成分享链接失败", http.StatusInternalServerError)
+		return
+	}
+	setUploadedShare(&uploaded, share)
+	s.uploadMu.Lock()
+	if current := s.uploads[id]; current == up {
+		delete(s.uploads, id)
+	}
+	s.uploadMu.Unlock()
+	if err := s.writeResumableUploadsSkipping(up); err != nil {
+		log.Printf("清理断点上传会话失败（%s）: %v", id, err)
+	}
+	writeJSON(w, http.StatusCreated, uploadResponse{
+		Files: []uploadedFile{uploaded}, OwnerToken: share.OwnerToken, ExpiresAt: expiresAt,
+		ShareExpiresAt: share.ExpiresAt, RemainingSeconds: remaining, ShareID: share.ID,
+		ShareURL: share.URL, ShortURL: share.ShortURL, QRURL: share.QRURL, ZipURL: share.ZipURL, SHA256: digest,
+	})
 }
 
 type publicShareFile struct {
@@ -2498,6 +3008,7 @@ type uploadedFile struct {
 
 type uploadResponse struct {
 	Files            []uploadedFile `json:"files"`
+	SHA256           string         `json:"sha256,omitempty"`
 	OwnerToken       string         `json:"ownerToken,omitempty"`
 	ExpiresAt        *time.Time     `json:"expiresAt,omitempty"`
 	ShareExpiresAt   *time.Time     `json:"shareExpiresAt,omitempty"`
@@ -2585,6 +3096,26 @@ func (s *server) download(w http.ResponseWriter, r *http.Request) {
 	if err != nil || !info.Mode().IsRegular() {
 		http.Error(w, "仅支持下载普通文件", http.StatusBadRequest)
 		return
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, f); err != nil {
+		http.Error(w, "读取文件摘要失败", http.StatusInternalServerError)
+		return
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		http.Error(w, "读取文件失败", http.StatusInternalServerError)
+		return
+	}
+	etag := `"` + hex.EncodeToString(hash.Sum(nil)) + `"`
+	w.Header().Set("ETag", etag)
+	if match := r.Header.Get("If-None-Match"); match != "" {
+		for _, candidate := range strings.Split(match, ",") {
+			candidate = strings.TrimSpace(candidate)
+			if candidate == etag || candidate == "*" {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
 	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name()}))
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)

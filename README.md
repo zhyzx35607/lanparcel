@@ -6,6 +6,7 @@ Lanparcel 是一个开源的局域网传输工具。电脑启动服务后，手�
 
 - 浏览分享目录及子目录，搜索、上传和下载文件；文件列表与分享接收页都可将多项内容加入下载队列，集中打包为 ZIP 获取。
 - 一次选择或拖放多个文件，查看上传进度和处理结果。普通文件遇到重名时会另存副本，不会覆盖已有文件。
+- 大文件上传与下载支持断点续传；网络中断或服务重启后，可从已完成的位置继续。
 - 文件、文件夹和文字均可创建短链接与二维码分享；分享创建时可选 10 分钟、1 小时、今天结束前或不过期。
 - 分享页展示文件、到期时间和剩余有效时间，支持单文件下载及多文件打包下载；创建者可延长分享或立即结束。
 - 分享详情可直接预览 JPEG、PNG 图片并按需播放 MP3 音频，播放器支持跳播；原有下载按钮保留，其他文件类型仍可直接下载。
@@ -44,6 +45,58 @@ go run github.com/zhyzx35607/lanparcel@latest serve --dir ./share --interface wl
 ```
 
 运行 `lanparcel serve --help` 可查看服务选项。退出服务时，在终端按 `Ctrl+C`。
+
+## 在新电脑上启动
+
+新电脑需要安装 Go 1.22.2 或更高版本，并能访问 Go 模块下载源。克隆项目后，在源码目录运行：
+
+```sh
+git clone https://github.com/zhyzx35607/lanparcel.git
+cd lanparcel
+go run . serve --dir ./share --port 8080
+```
+
+也可先构建可执行程序，再启动服务：
+
+```sh
+go build -o lanparcel .
+./lanparcel serve --dir ./share --port 8080
+```
+
+Windows 将输出名改为 `lanparcel.exe`，并运行 `lanparcel.exe serve --dir .\\share --port 8080`。启动后，终端会显示局域网访问地址和本次启动的访问口令；其他设备应连接到可访问这台电脑的同一局域网。重启服务时继续使用相同的 `--dir`，这样分享文件和未完成的上传会话仍可用。每次启动都会生成新的访问口令；重启后使用终端显示的新地址打开网页，并将 CLI 的 `LANPARCEL_TOKEN` 更新为新口令。
+
+## 大文件断点续传
+
+网页和 CLI 都支持单个大文件的上传、下载续传。上传开始时客户端提交文件名、大小和 SHA-256 校验值；文件按最多 4 MiB 的分块传输，完整文件校验通过后才会完成上传。服务端在分享目录的 `.lanparcel/uploads` 中保存未完成的数据，并在 `.lanparcel/uploads.json` 中记录会话。会话有效期为 24 小时。服务重启后使用原来的分享目录启动，未过期会话可继续；不要在续传期间删除或移动 `.lanparcel`。下载续传会使用文件校验标识，避免把不同版本的文件拼接在一起。
+
+### 在网页中续传
+
+在工作台选择文件并上传。网络中断时，可在页面任务中重试；如果只重载网页，使用原地址重新打开工作台；如果服务重启，则先使用终端显示的新访问地址打开工作台。找到未完成任务后，重新选择原始文件。页面会核对 SHA-256，并从服务端已接收的位置继续；重新选择的文件必须与原文件内容相同。浏览器本地任务记录被清除后，页面无法找回对应会话；会话过期或服务端已删除会话时也需重新开始上传。
+
+### 使用 CLI 上传和下载
+
+CLI 的传输状态默认保存在当前系统用户主目录的 `.lanparcel/transfers`（Unix 路径为 `$HOME/.lanparcel/transfers`）。请保留该目录以及 CLI 输出的传输编号，才能从另一终端或重启后继续。服务端地址和访问口令可通过环境变量设置：
+
+```sh
+export LANPARCEL_URL='http://192.168.1.23:8080'
+export LANPARCEL_TOKEN='替换为服务启动时显示的访问口令'
+```
+
+上传文件时，`--dir` 是相对于分享目录的目标目录。命令在初始化会话后会显示传输编号和当前偏移；如果传输中断，使用该编号继续：
+
+```sh
+lanparcel transfer upload ./大型归档.zip --dir 收件/项目A
+lanparcel transfer resume upload <上传传输编号>
+```
+
+从服务下载时，将 URL 指向文件的 `/api/download` 地址，并以 `--output` 指定本地文件路径：
+
+```sh
+lanparcel transfer download 'http://192.168.1.23:8080/api/download?path=%E6%94%B6%E4%BB%B6%2F%E9%A1%B9%E7%9B%AEA%2F%E5%A4%A7%E5%9E%8B%E5%BD%92%E6%A1%A3.zip' --output ./大型归档.zip
+lanparcel transfer resume download <下载传输编号>
+```
+
+如需更改 CLI 的本地状态目录，可在各个传输命令上使用 `--state-dir PATH`；之后续传时也要指定同一个目录。上传的服务器会话通过 `POST /api/uploads` 创建，`HEAD /api/uploads/{id}` 查询已接收偏移，`PATCH /api/uploads/{id}` 追加最多 4 MiB 的分块，`POST /api/uploads/{id}/complete` 校验并完成文件。下载支持 HTTP Range 与 ETag 校验。CLI 和网页会自动向服务端核对偏移；如果会话已过期、源文件不可用或下载源已变化，按错误提示重新选择文件或创建新的传输任务。
 
 ## 分享文件与二维码
 
