@@ -5,6 +5,12 @@
 .recent-transfers-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex:none}
 #refresh-recent-transfers,#clear-recent-transfers{flex:none}
 .recent-transfers-actions :disabled{cursor:not-allowed;opacity:.55}
+.recent-transfer-download{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:12px;padding:10px 12px;border-radius:9px;background:#f5f8f6}
+.recent-zip-hint{margin:0;color:#75847a;font-size:10px;line-height:1.5}
+.recent-transfer-download .button{flex:none;padding:8px 12px;font-size:11px}
+.recent-transfer-download .button:disabled{cursor:not-allowed;opacity:.5;transform:none}
+.recent-transfer-select{width:16px;height:16px;margin:0 2px 0 0;flex:none;accent-color:var(--green);cursor:pointer}
+.recent-transfer-select:disabled{cursor:not-allowed;opacity:.45}
 .recent-transfer-list{display:grid;gap:8px;margin-top:13px}
 .recent-transfer-card{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 13px;border:1px solid var(--line);border-radius:10px;background:#fff}
 .recent-transfer-card:hover{border-color:#d6e4da}
@@ -29,10 +35,13 @@
   .recent-transfers-heading h2{font-size:14px}
   .recent-transfers-actions{gap:7px}
   .recent-transfers-actions .text-button{padding:5px 4px;font-size:10px}
-  .recent-transfer-card{align-items:flex-start;flex-direction:column;gap:8px;padding:11px}
-  .recent-transfer-info{width:100%}
+  .recent-transfer-download{align-items:flex-start;flex-direction:column;gap:8px}
+  .recent-transfer-download .button{min-height:36px}
+  .recent-transfer-card{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;gap:8px;padding:11px}
+  .recent-transfer-select{grid-column:1;grid-row:1;margin-top:2px}
+  .recent-transfer-info{grid-column:2;grid-row:1;width:auto}
   .recent-transfer-info .recent-transfer-meta{gap:4px 10px}
-  .recent-transfer-actions{width:100%;gap:18px}
+  .recent-transfer-actions{grid-column:2;grid-row:2;width:100%;justify-content:flex-start;gap:18px}
   .recent-transfer-share,.recent-transfer-delete{min-height:34px;padding:8px 0;font-size:11px}
 }
 
@@ -41,5 +50,5 @@
   .recent-transfers-heading{gap:6px}
   .recent-transfers-actions{gap:3px}
   .recent-transfers-actions .text-button{padding-right:2px;padding-left:2px;font-size:9px}
-  .recent-transfer-card{padding:10px}
+  .recent-transfer-card{gap:7px;padding:10px}
 }

@@ -11,6 +11,8 @@
   const uploadJobs = new Map();
   const shareResults = new Map();
   let recentTransfers = [];
+  const selectedRecentTransferIds = new Set();
+  let recentZipDownloading = false;
   let folderFiles = [];
   let folderDestination = '';
   let folderResults = [];
@@ -181,7 +183,7 @@
 
   function normalizeRecentTransfer(item) {
     return {
-      id: item.id,
+      id: item.id || '',
       name: item.name,
       size: item.size,
       isDir: item.isDir,
@@ -194,14 +196,29 @@
     const list = $('#recent-transfer-list');
     const empty = $('#recent-transfers-empty');
     const clear = $('#clear-recent-transfers');
+    const selectableIds = new Set(recentTransfers.filter((item) => item.exists).map((item) => item.id));
+    for (const id of selectedRecentTransferIds) {
+      if (!selectableIds.has(id)) selectedRecentTransferIds.delete(id);
+    }
     list.replaceChildren();
     empty.hidden = recentTransfers.length !== 0;
     clear.disabled = recentTransfers.length === 0;
 
     for (const item of recentTransfers) {
       const card = document.createElement('article');
-      card.className = 'recent-transfer-card';
+      card.className = `recent-transfer-card${item.exists ? '' : ' is-missing'}`;
       card.dataset.recentId = item.id;
+
+      const select = document.createElement('input');
+      select.type = 'checkbox';
+      select.className = 'recent-transfer-select';
+      select.dataset.recentId = item.id;
+      select.setAttribute('aria-label', `选择“${item.name}”用于 ZIP 下载`);
+      select.title = item.exists
+        ? (item.isDir ? '将文件夹内容加入 ZIP 下载' : '加入 ZIP 下载')
+        : '源文件已不存在，无法打包';
+      select.checked = selectedRecentTransferIds.has(item.id);
+      select.disabled = recentZipDownloading || !item.exists;
 
       const info = document.createElement('div');
       info.className = 'recent-transfer-info';
@@ -234,8 +251,76 @@
       remove.dataset.recentAction = 'delete';
       remove.textContent = '删除记录';
       actions.append(share, remove);
-      card.append(info, actions);
+      card.append(select, info, actions);
       list.append(card);
+    }
+    updateRecentZipControls();
+  }
+
+  function updateRecentZipControls() {
+    const hint = $('#recent-zip-hint');
+    const button = $('#download-recent-zip');
+    const availableCount = recentTransfers.filter((item) => item.exists).length;
+    const selectedCount = selectedRecentTransferIds.size;
+    if (selectedCount === 0) {
+      hint.textContent = availableCount === 0
+        ? '当前没有可打包的文件或文件夹；已删除的源文件无法选择。'
+        : '尚未选择项目。请至少勾选 2 个仍存在的文件或文件夹。';
+    } else if (selectedCount === 1) {
+      hint.textContent = '已选 1 个项目，请再选至少 1 个文件或文件夹后下载 ZIP。';
+    } else {
+      hint.textContent = `已选 ${selectedCount} 个项目，可打包下载 ZIP。`;
+    }
+    button.disabled = recentZipDownloading || selectedCount < 2;
+    button.textContent = recentZipDownloading ? '正在打包…' : '下载 ZIP';
+    for (const checkbox of $('#recent-transfer-list').querySelectorAll('.recent-transfer-select')) {
+      const item = recentTransfers.find((entry) => entry.id === checkbox.dataset.recentId);
+      checkbox.disabled = recentZipDownloading || !item?.exists;
+    }
+  }
+
+  function recentZipFilename(response) {
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const encoded = disposition.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+    if (encoded) {
+      try {
+        return decodeURIComponent(encoded[1].trim().replace(/^"|"$/g, ''));
+      } catch (_) {}
+    }
+    const plain = disposition.match(/filename\s*=\s*(?:"([^"]+)"|([^;]+))/i);
+    return (plain?.[1] || plain?.[2] || 'lanparcel.zip').trim();
+  }
+
+  async function downloadRecentZip() {
+    if (recentZipDownloading || selectedRecentTransferIds.size < 2) return;
+    const ids = [...selectedRecentTransferIds];
+    const error = $('#recent-zip-error');
+    recentZipDownloading = true;
+    error.hidden = true;
+    updateRecentZipControls();
+    try {
+      const response = await fetch(apiURL('/api/recent-transfers/zip'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const blob = await response.blob();
+      const objectURL = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectURL;
+      link.download = recentZipFilename(response);
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+    } catch (failure) {
+      error.textContent = `打包下载失败：${failure.message}`;
+      error.hidden = false;
+    } finally {
+      recentZipDownloading = false;
+      updateRecentZipControls();
     }
   }
 
@@ -1672,8 +1757,22 @@
       if (removeButton.isConnected) removeButton.disabled = false;
     }
   });
+  $('#recent-transfer-list').addEventListener('change', (event) => {
+    const checkbox = event.target.closest('.recent-transfer-select');
+    if (!checkbox || recentZipDownloading) return;
+    const item = recentTransfers.find((entry) => entry.id === checkbox.dataset.recentId);
+    if (!item || !item.exists) {
+      checkbox.checked = false;
+      return;
+    }
+    if (checkbox.checked) selectedRecentTransferIds.add(item.id);
+    else selectedRecentTransferIds.delete(item.id);
+    $('#recent-zip-error').hidden = true;
+    updateRecentZipControls();
+  });
   $('#refresh-recent-transfers').addEventListener('click', loadRecentTransfers);
   $('#clear-recent-transfers').addEventListener('click', clearRecentTransfers);
+  $('#download-recent-zip').addEventListener('click', downloadRecentZip);
   $('#create-share').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     if (!selected.size) return;

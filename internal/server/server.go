@@ -245,6 +245,8 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/recent-transfers":
 		s.recentTransfers(w, r)
+	case "/api/recent-transfers/zip":
+		s.zipRecentTransfers(w, r)
 	case "/api/share-links":
 		if r.Method != http.MethodPost {
 			methodNotAllowed(w)
@@ -2161,6 +2163,91 @@ func (s *server) manageRecentTransfer(w http.ResponseWriter, r *http.Request, re
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
+func (s *server) zipRecentTransfers(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var request struct {
+		IDs []string `json:"ids"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "打包请求格式无效", http.StatusBadRequest)
+		return
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		http.Error(w, "打包请求格式无效", http.StatusBadRequest)
+		return
+	}
+	if len(request.IDs) < 2 || len(request.IDs) > 100 {
+		http.Error(w, "请选择至少两个有效的最近传输项目", http.StatusBadRequest)
+		return
+	}
+
+	files := make([]zipInput, 0, len(request.IDs))
+	seenIDs := make(map[string]bool, len(request.IDs))
+	seenPaths := make(map[string]bool)
+	for _, id := range request.IDs {
+		if !validRecentTransferID(id) || seenIDs[id] {
+			http.Error(w, "最近传输 ID 无效", http.StatusBadRequest)
+			return
+		}
+		seenIDs[id] = true
+		item, ok := s.recent.Get(id)
+		if !ok {
+			http.Error(w, "最近传输项目不存在", http.StatusNotFound)
+			return
+		}
+		rel, err := cleanRel(item.Path)
+		if err != nil || rel == "" || rel != item.Path {
+			http.Error(w, "源文件或文件夹已移动或删除，无法打包", http.StatusGone)
+			return
+		}
+		full, err := s.safePath(rel)
+		if err != nil {
+			http.Error(w, "源文件或文件夹已移动或删除，无法打包", http.StatusGone)
+			return
+		}
+		info, err := os.Lstat(full)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() != item.IsDir || (!info.IsDir() && !info.Mode().IsRegular()) {
+			http.Error(w, "源文件或文件夹已移动或删除，无法打包", http.StatusGone)
+			return
+		}
+		if info.IsDir() {
+			if err := s.collectDir(full, rel, &files); err != nil {
+				http.Error(w, "读取所选目录失败", http.StatusGone)
+				return
+			}
+		} else {
+			zipPath := filepath.ToSlash(rel)
+			files = append(files, zipInput{diskPath: full, zipPath: zipPath, info: info})
+		}
+	}
+	if len(files) == 0 {
+		http.Error(w, "所选内容为空", http.StatusBadRequest)
+		return
+	}
+	uniqueFiles := files[:0]
+	for _, item := range files {
+		if seenPaths[item.zipPath] {
+			continue
+		}
+		seenPaths[item.zipPath] = true
+		uniqueFiles = append(uniqueFiles, item)
+	}
+	for _, item := range uniqueFiles {
+		if expiresAt, ok := s.expiration.Get(item.zipPath); ok && !expiresAt.After(time.Now()) {
+			shareExpired(w)
+			return
+		}
+	}
+	writeZipFiles(w, uniqueFiles, "lanparcel.zip")
+}
+
 func validRecentTransferID(id string) bool {
 	if len(id) != 24 {
 		return false
@@ -2575,6 +2662,10 @@ func (s *server) zipFiles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	writeZipFiles(w, files, archiveName)
+}
+
+func writeZipFiles(w http.ResponseWriter, files []zipInput, archiveName string) {
 	opened := make([]*os.File, 0, len(files))
 	for i := range files {
 		f, err := os.Open(files[i].diskPath)
