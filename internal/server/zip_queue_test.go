@@ -61,3 +61,22 @@ func TestZipQueueFormDownloadKeepsOriginalFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestZipDownloadRequiresAuthentication(t *testing.T) {
+	root := t.TempDir()
+	for name, contents := range map[string]string{"one.txt": "one", "two.txt": "two"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler, err := New(root, "owner-secret", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	form := url.Values{"path": {"one.txt", "two.txt"}}
+	response := call(handler, http.MethodPost, "/api/zip", bytes.NewBufferString(form.Encode()), "application/x-www-form-urlencoded", false)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("匿名 ZIP 下载应返回 401，实际 HTTP %d", response.Code)
+	}
+}

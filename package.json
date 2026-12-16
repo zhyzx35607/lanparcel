@@ -7,7 +7,8 @@
     "test:recent-transfers": "node scripts/verify-recent-transfers.mjs",
     "test:text-share": "node scripts/verify-text-share.mjs",
     "test:print-card": "node scripts/verify-print-card.mjs",
-    "test:upload-request": "node scripts/verify-upload-request.mjs"
+    "test:upload-request": "node scripts/verify-upload-request.mjs",
+    "test:selected-files-zip": "bash scripts/smoke_selected_files_zip.sh"
   },
   "devDependencies": {
     "playwright": "1.65.2"

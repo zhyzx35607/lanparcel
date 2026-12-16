@@ -336,7 +336,11 @@ func TestFolderUploadCreatesOneShareWithBatchDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][]byte{"资料/说明.txt": []byte("说明"), "照片/原图.bin": {0, 1, 2, 255}}
+	want := map[string][]byte{
+		"资料/说明.txt": []byte("说明"),
+		"副本/说明.txt": []byte("另一份说明"),
+		"照片/原图.bin": {0, 1, 2, 255},
+	}
 	share := uploadFolderShare(t, handler, want)
 	if share.ShareID == "" || share.ShareURL == "" || share.QRURL == "" {
 		t.Fatalf("文件夹上传响应缺少分享链接或二维码：%+v", share)
@@ -351,9 +355,9 @@ func TestFolderUploadCreatesOneShareWithBatchDownload(t *testing.T) {
 	}
 	gotNames := make([]string, 0, len(metadata.Files))
 	for _, file := range metadata.Files {
-		gotNames = append(gotNames, filepath.Base(file.Name))
+		gotNames = append(gotNames, file.Name)
 	}
-	wantNames := []string{"说明.txt", "原图.bin"}
+	wantNames := []string{"资料/说明.txt", "副本/说明.txt", "照片/原图.bin"}
 	if metadata.ID != share.ShareID || metadata.ItemCount != len(want) || !sameStrings(gotNames, wantNames) {
 		t.Fatalf("文件夹分享未包含全部成员：%+v", metadata)
 	}
@@ -377,14 +381,132 @@ func TestFolderUploadCreatesOneShareWithBatchDownload(t *testing.T) {
 		if readErr != nil || closeErr != nil {
 			t.Fatalf("读取压缩文件 %q 失败：%v", file.Name, readErr)
 		}
-		gotFiles[filepath.Base(file.Name)] = contents
+		gotFiles[file.Name] = contents
 	}
-	wantContents := make(map[string][]byte, len(want))
-	for name, contents := range want {
-		wantContents[filepath.Base(name)] = contents
-	}
-	if !reflect.DeepEqual(gotFiles, wantContents) {
+	if !reflect.DeepEqual(gotFiles, want) {
 		t.Fatalf("批量下载内容不匹配：%v", gotFiles)
+	}
+}
+
+func TestPublicShareSelectedZIPKeepsChineseRelativePathsAndDuplicateBasenames(t *testing.T) {
+	root := t.TempDir()
+	stageDirectory := t.TempDir()
+	t.Setenv("TMPDIR", stageDirectory)
+	t.Setenv("TMP", stageDirectory)
+	t.Setenv("TEMP", stageDirectory)
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]byte{
+		"资料/说明.txt": []byte("说明"),
+		"副本/说明.txt": []byte("另一份说明"),
+		"照片/原图.bin": {0, 1, 2, 255},
+	}
+	share := uploadFolderShare(t, handler, want)
+	metadataResponse := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID), nil, "", false)
+	if metadataResponse.Code != http.StatusOK {
+		t.Fatalf("读取分享文件列表失败：HTTP %d，%s", metadataResponse.Code, metadataResponse.Body.String())
+	}
+	var metadata publicShareMetadata
+	if err := json.Unmarshal(metadataResponse.Body.Bytes(), &metadata); err != nil {
+		t.Fatalf("分享文件列表无效：%v", err)
+	}
+	indexes := make([]int, 0, 2)
+	expected := make(map[string][]byte, 2)
+	for index, file := range metadata.Files {
+		if file.Name == "资料/说明.txt" || file.Name == "副本/说明.txt" {
+			indexes = append(indexes, index)
+			expected[file.Name] = want[file.Name]
+		}
+	}
+	if len(indexes) != 2 {
+		t.Fatalf("分享文件列表缺少相同 basename 的两条中文相对路径：%+v", metadata.Files)
+	}
+	body, err := json.Marshal(struct {
+		Indexes []int `json:"indexes"`
+	}{Indexes: indexes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := call(handler, http.MethodPost, "/api/public-share/"+url.PathEscape(share.ShareID)+"/zip", bytes.NewReader(body), "application/json", false)
+	if archive.Code != http.StatusOK || !strings.HasPrefix(archive.Header().Get("Content-Type"), "application/zip") {
+		t.Fatalf("选择文件打包失败：HTTP %d，Content-Type=%q，%s", archive.Code, archive.Header().Get("Content-Type"), archive.Body.String())
+	}
+	if entries, err := os.ReadDir(stageDirectory); err != nil || len(entries) != 0 {
+		t.Fatalf("发送 selected ZIP 后暂存文件未清理：err=%v，文件=%v", err, entries)
+	}
+	reader, err := zip.NewReader(bytes.NewReader(archive.Body.Bytes()), int64(archive.Body.Len()))
+	if err != nil {
+		t.Fatalf("选择文件响应不是有效 ZIP：%v", err)
+	}
+	got := make(map[string][]byte, len(reader.File))
+	for _, file := range reader.File {
+		stream, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		contents, readErr := io.ReadAll(stream)
+		closeErr := stream.Close()
+		if readErr != nil || closeErr != nil {
+			t.Fatalf("读取 ZIP 文件 %q 失败：%v", file.Name, readErr)
+		}
+		got[file.Name] = contents
+	}
+	if !reflect.DeepEqual(got, expected) {
+		t.Fatalf("选择文件 ZIP 内容或完整相对路径不匹配：%v", got)
+	}
+}
+
+func TestPublicShareSelectedZIPRejectsInvalidIndexes(t *testing.T) {
+	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	share := uploadForShare(t, handler, "选择.txt", []byte("内容"), "24h")
+	path := "/api/public-share/" + url.PathEscape(share.ShareID) + "/zip"
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "malformed", body: `{"indexes":`},
+		{name: "empty", body: `{"indexes":[]}`},
+		{name: "duplicate", body: `{"indexes":[0,0]}`},
+		{name: "negative", body: `{"indexes":[-1]}`},
+		{name: "out of range", body: `{"indexes":[1]}`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			response := call(handler, http.MethodPost, path, strings.NewReader(test.body), "application/json", false)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("无效所选文件应返回 400：HTTP %d，%s", response.Code, response.Body.String())
+			}
+			var result map[string]string
+			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result["error"] == "" {
+				t.Fatalf("无效选择应返回 JSON 错误：err=%v，内容=%s", err, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestPublicShareSelectedZIPReportsRemovedFileWithoutZIP(t *testing.T) {
+	root := t.TempDir()
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	share := uploadForShare(t, handler, "已移除.txt", []byte("内容"), "24h")
+	if err := os.Remove(filepath.Join(root, "已移除.txt")); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/public-share/" + url.PathEscape(share.ShareID) + "/zip"
+	response := call(handler, http.MethodPost, path, strings.NewReader(`{"indexes":[0]}`), "application/json", false)
+	if response.Code != http.StatusNotFound || strings.HasPrefix(response.Header().Get("Content-Type"), "application/zip") {
+		t.Fatalf("已移除文件应返回非 ZIP 的 404：HTTP %d，Content-Type=%q，%s", response.Code, response.Header().Get("Content-Type"), response.Body.String())
+	}
+	var result map[string]string
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || !strings.Contains(result["error"], "已不存在") {
+		t.Fatalf("已移除文件错误应提示用户重新选择：err=%v，内容=%s", err, response.Body.String())
 	}
 }
 

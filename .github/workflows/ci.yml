@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
+    branches: [main, 'ai/**']
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read
@@ -10,6 +12,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -33,13 +36,14 @@ jobs:
           - os: ubuntu-latest
             goos: linux
             goarch: amd64
-          - os: macos-latest
+          - os: ubuntu-latest
             goos: darwin
             goarch: arm64
-          - os: windows-latest
+          - os: ubuntu-latest
             goos: windows
             goarch: amd64
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -47,4 +51,37 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: 构建可执行程序
-        run: go build .
+        run: go build ./...
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+
+  selected-files-zip-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 安装浏览器测试依赖
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: 运行所选文件 ZIP 浏览器冒烟测试
+        run: npm run test:selected-files-zip
+        env:
+          TMPDIR: ${{ runner.temp }}
+      - name: 保存冒烟测试报告和截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selected-files-zip-smoke
+          path: ${{ runner.temp }}/lanparcel-selected-files-zip-artifacts/
+          if-no-files-found: ignore

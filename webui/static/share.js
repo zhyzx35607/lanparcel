@@ -192,12 +192,30 @@
     } catch (_) { return body; }
   }
 
+  function updateSelectionControls() {
+    const checkboxes = Array.from($('#public-share-files').querySelectorAll('.public-share-file-select'));
+    const selectedCount = checkboxes.filter((checkbox) => checkbox.checked).length;
+    const selectAll = $('#select-all-share-files');
+    selectAll.checked = checkboxes.length > 0 && selectedCount === checkboxes.length;
+    selectAll.indeterminate = selectedCount > 0 && selectedCount < checkboxes.length;
+    $('#selected-share-count').textContent = `已选 ${selectedCount} 个文件`;
+    $('#public-share-selection').hidden = checkboxes.length === 0;
+  }
+
   function renderFiles(files, emptyMessage = '此分享中没有可下载的文件。') {
     const list = $('#public-share-files');
     list.replaceChildren();
     for (const file of files) {
       const row = document.createElement('article');
       row.className = 'public-share-file';
+      const checkbox = document.createElement('input');
+      checkbox.className = 'public-share-file-select';
+      checkbox.type = 'checkbox';
+      checkbox.setAttribute('aria-label', `选择 ${file.name || '未命名文件'}`);
+      checkbox.addEventListener('change', () => {
+        $('#download-selected-status').textContent = '';
+        updateSelectionControls();
+      });
       const info = document.createElement('div');
       info.className = 'public-share-file-info';
       const name = document.createElement('strong');
@@ -211,7 +229,7 @@
       download.href = absoluteURL(file.downloadURL || file.downloadUrl || file.download_url);
       download.textContent = '下载';
       download.setAttribute('aria-label', `下载 ${name.textContent}`);
-      row.append(info, download);
+      row.append(checkbox, info, download);
       list.append(row);
     }
     if (!files.length && emptyMessage) {
@@ -219,6 +237,57 @@
       empty.className = 'public-share-empty';
       empty.textContent = emptyMessage;
       list.append(empty);
+    }
+    $('#select-all-share-files').checked = false;
+    $('#select-all-share-files').indeterminate = false;
+    $('#download-selected-status').textContent = '';
+    updateSelectionControls();
+  }
+
+  async function downloadSelectedFiles() {
+    const status = $('#download-selected-status');
+    const checkboxes = Array.from($('#public-share-files').querySelectorAll('.public-share-file-select'));
+    const indexes = checkboxes.reduce((selected, checkbox, index) => {
+      if (checkbox.checked) selected.push(index);
+      return selected;
+    }, []);
+    if (!indexes.length) {
+      status.textContent = '请先勾选要下载的文件。';
+      return;
+    }
+
+    const button = $('#download-selected-files');
+    button.disabled = true;
+    status.textContent = '正在打包所选文件…';
+    try {
+      const response = await fetch(`/api/public-share/${encodeURIComponent(shareID)}/zip`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ indexes }),
+      });
+      if (!response.ok) {
+        status.textContent = response.status === 410
+          ? '此分享已到期，无法下载所选文件。'
+          : await errorMessage(response);
+        return;
+      }
+
+      const archive = await response.blob();
+      const archiveURL = URL.createObjectURL(archive);
+      const download = document.createElement('a');
+      download.href = archiveURL;
+      download.download = 'lanparcel.zip';
+      download.hidden = true;
+      document.body.append(download);
+      download.click();
+      download.remove();
+      window.setTimeout(() => URL.revokeObjectURL(archiveURL), 1000);
+      status.textContent = `已开始下载所选 ${indexes.length} 个文件的 ZIP。`;
+    } catch (_) {
+      status.textContent = '下载所选文件失败，请检查网络后重试。';
+    } finally {
+      button.disabled = false;
     }
   }
 
@@ -360,6 +429,15 @@
   }
 
   $('#copy-public-share').addEventListener('click', copyLink);
+  $('#select-all-share-files').addEventListener('change', (event) => {
+    const checked = event.currentTarget.checked;
+    $('#public-share-files').querySelectorAll('.public-share-file-select').forEach((checkbox) => {
+      checkbox.checked = checked;
+    });
+    $('#download-selected-status').textContent = '';
+    updateSelectionControls();
+  });
+  $('#download-selected-files').addEventListener('click', downloadSelectedFiles);
   const copySharedTextButton = $('#copy-shared-text');
   if (copySharedTextButton) copySharedTextButton.addEventListener('click', copySharedText);
   $('#print-share-card').addEventListener('click', printCard);

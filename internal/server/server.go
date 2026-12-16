@@ -465,13 +465,21 @@ func (s *server) publicShortLink(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	rest := strings.TrimPrefix(r.URL.Path, "/api/public-share/")
+	parts := strings.Split(rest, "/")
+	if len(parts) == 2 && parts[1] == "zip" && validRequestID(parts[0]) {
+		if r.Method != http.MethodGet && r.Method != http.MethodPost {
+			methodNotAllowed(w)
+			return
+		}
+		s.publicShareZIP(w, r, parts[0])
+		return
+	}
 	if r.Method != http.MethodGet {
 		methodNotAllowed(w)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	rest := strings.TrimPrefix(r.URL.Path, "/api/public-share/")
-	parts := strings.Split(rest, "/")
 	if len(parts) == 1 && validRequestID(parts[0]) {
 		share, ok := s.shares.Get(parts[0])
 		if !ok {
@@ -488,10 +496,6 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.publicShareDownload(w, r, parts[0], index)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "zip" && validRequestID(parts[0]) {
-		s.publicShareZIP(w, r, parts[0])
 		return
 	}
 	http.NotFound(w, r)
@@ -558,6 +562,30 @@ func (s *server) publicShareDownload(w http.ResponseWriter, r *http.Request, id 
 }
 
 func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id string) {
+	var selectedIndexes []int
+	selected := r.Method == http.MethodPost
+	if selected {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		decoder := json.NewDecoder(r.Body)
+		var input struct {
+			Indexes []int `json:"indexes"`
+		}
+		if err := decoder.Decode(&input); err != nil {
+			writePublicShareZIPError(w, http.StatusBadRequest, "选择文件列表无效，请重新选择后再试")
+			return
+		}
+		var extra any
+		if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+			writePublicShareZIPError(w, http.StatusBadRequest, "选择文件列表无效，请重新选择后再试")
+			return
+		}
+		if len(input.Indexes) == 0 {
+			writePublicShareZIPError(w, http.StatusBadRequest, "请至少选择一个文件")
+			return
+		}
+		selectedIndexes = input.Indexes
+	}
+
 	share, ok := s.shares.Get(id)
 	if !ok {
 		http.NotFound(w, r)
@@ -567,19 +595,38 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 		shareExpired(w)
 		return
 	}
-	files := make([]*os.File, 0, len(share.Files))
-	infos := make([]os.FileInfo, 0, len(share.Files))
+	members := share.Files
+	if selected {
+		members = make([]qr_share.File, 0, len(selectedIndexes))
+		seen := make(map[int]struct{}, len(selectedIndexes))
+		for _, index := range selectedIndexes {
+			if index < 0 || index >= len(share.Files) {
+				writePublicShareZIPError(w, http.StatusBadRequest, "所选文件已失效，请重新选择后再试")
+				return
+			}
+			if _, ok := seen[index]; ok {
+				writePublicShareZIPError(w, http.StatusBadRequest, "所选文件列表重复，请重新选择后再试")
+				return
+			}
+			seen[index] = struct{}{}
+			members = append(members, share.Files[index])
+		}
+	}
+	files := make([]*os.File, 0, len(members))
+	infos := make([]os.FileInfo, 0, len(members))
 	cleanup := func() {
 		for _, file := range files {
 			_ = file.Close()
 		}
 	}
-	for _, member := range share.Files {
+	for _, member := range members {
 		file, err := s.openShareFile(member)
 		if err != nil {
 			cleanup()
 			if errors.Is(err, errShareExpired) {
 				shareExpired(w)
+			} else if selected {
+				writePublicShareZIPError(w, http.StatusNotFound, "所选文件已不存在，请重新选择后再试")
 			} else {
 				http.NotFound(w, r)
 			}
@@ -589,7 +636,11 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 		if err != nil || !info.Mode().IsRegular() {
 			_ = file.Close()
 			cleanup()
-			http.NotFound(w, r)
+			if selected {
+				writePublicShareZIPError(w, http.StatusNotFound, "所选文件已不可用，请重新选择后再试")
+			} else {
+				http.NotFound(w, r)
+			}
 			return
 		}
 		files = append(files, file)
@@ -600,14 +651,34 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 		shareExpired(w)
 		return
 	}
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="lanparcel.zip"`)
-	response := expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
-	archive := zip.NewWriter(response)
-	for i, member := range share.Files {
+	var archiveOutput io.Writer
+	var stagedArchive *os.File
+	if selected {
+		var err error
+		stagedArchive, err = os.CreateTemp("", "lanparcel-selected-*.zip")
+		if err != nil {
+			writePublicShareZIPError(w, http.StatusInternalServerError, "暂存所选文件失败，请重新选择后再试")
+			return
+		}
+		stagedArchivePath := stagedArchive.Name()
+		defer func() {
+			_ = stagedArchive.Close()
+			_ = os.Remove(stagedArchivePath)
+		}()
+		archiveOutput = stagedArchive
+	} else {
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", `attachment; filename="lanparcel.zip"`)
+		archiveOutput = expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
+	}
+	archive := zip.NewWriter(archiveOutput)
+	for i, member := range members {
 		name, err := cleanRel(member.Name)
 		if err != nil || name == "" || name != member.Name {
 			_ = archive.Close()
+			if selected {
+				writePublicShareZIPError(w, http.StatusBadRequest, "分享文件信息已失效，请重新选择后再试")
+			}
 			return
 		}
 		header, err := zip.FileInfoHeader(infos[i])
@@ -617,15 +688,49 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 			var dst io.Writer
 			dst, err = archive.CreateHeader(header)
 			if err == nil {
-				_, err = io.Copy(dst, files[i])
+				var copied int64
+				copied, err = io.Copy(dst, files[i])
+				if err == nil && selected && copied != infos[i].Size() {
+					err = errors.New("分享文件在打包期间发生变化")
+				}
 			}
 		}
 		if err != nil {
 			_ = archive.Close()
+			if selected {
+				writePublicShareZIPError(w, http.StatusInternalServerError, "打包所选文件失败，请重新选择后再试")
+			}
 			return
 		}
 	}
-	_ = archive.Close()
+	if err := archive.Close(); err != nil {
+		if selected {
+			writePublicShareZIPError(w, http.StatusInternalServerError, "打包所选文件失败，请重新选择后再试")
+		}
+		return
+	}
+	if !selected {
+		return
+	}
+	if _, err := stagedArchive.Seek(0, io.SeekStart); err != nil {
+		writePublicShareZIPError(w, http.StatusInternalServerError, "读取所选文件压缩包失败，请重新选择后再试")
+		return
+	}
+	if !s.shareAvailableNow(id) {
+		shareExpired(w)
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="lanparcel.zip"`)
+	response := expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
+	written, err := io.Copy(response, stagedArchive)
+	if written == 0 && errors.Is(err, errShareExpired) {
+		shareExpired(w)
+	}
+}
+
+func writePublicShareZIPError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
 }
 
 var errShareExpired = errors.New("分享已到期")

@@ -76,6 +76,15 @@
         <a id="download-all" class="button button-secondary" href="#" hidden>打包下载全部文件</a>
       </div>
       <pre id="public-share-text" class="public-share-text" hidden></pre>
+      <div id="public-share-selection" class="public-share-selection" hidden>
+        <label class="public-share-select-all">
+          <input id="select-all-share-files" type="checkbox">
+          <span>全选当前列表</span>
+        </label>
+        <span id="selected-share-count" class="public-share-selection-count" aria-live="polite">已选 0 个文件</span>
+        <button id="download-selected-files" class="button button-secondary" type="button">下载所选文件</button>
+        <p id="download-selected-status" class="public-share-selection-status" role="status" aria-live="polite"></p>
+      </div>
       <div id="public-share-files" class="public-share-files"></div>
     </section>
 
