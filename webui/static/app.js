@@ -187,6 +187,7 @@
       isDir: item.isDir,
       sharedAt: item.sharedAt,
       exists: item.exists,
+      canDownload: item.canDownload,
     };
   }
 
@@ -215,11 +216,22 @@
       const status = document.createElement('span');
       status.className = `recent-transfer-status ${item.exists ? 'is-available' : 'is-missing'}`;
       status.setAttribute('role', 'status');
-      status.textContent = item.exists ? '源文件仍存在，可以再次分享' : '源文件已移动或删除，无法再次分享';
+      status.textContent = !item.exists
+        ? (item.isDir ? '源文件夹已移动或删除，无法再次分享' : '源文件已移动或删除，无法下载或再次分享')
+        : (item.isDir
+          ? '源文件夹仍存在，可以再次分享'
+          : (item.canDownload ? '源文件仍存在，可以下载或再次分享' : '源文件已到期，无法下载'));
       info.append(name, meta, status);
 
       const actions = document.createElement('div');
       actions.className = 'recent-transfer-actions';
+      if (item.canDownload) {
+        const download = document.createElement('a');
+        download.className = 'button button-secondary recent-transfer-download';
+        download.href = apiURL(`/api/recent-transfers/${encodeURIComponent(item.id)}/download`);
+        download.textContent = '下载文件';
+        actions.append(download);
+      }
       const share = document.createElement('button');
       share.type = 'button';
       share.className = 'button button-primary recent-transfer-share';

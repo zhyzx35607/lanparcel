@@ -2067,12 +2067,13 @@ func (s *server) recordRecentFolderUpload(destination string, results []folderUp
 }
 
 type recentTransferResponse struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Size     int64     `json:"size"`
-	IsDir    bool      `json:"isDir"`
-	SharedAt time.Time `json:"sharedAt"`
-	Exists   bool      `json:"exists"`
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Size        int64     `json:"size"`
+	IsDir       bool      `json:"isDir"`
+	SharedAt    time.Time `json:"sharedAt"`
+	Exists      bool      `json:"exists"`
+	CanDownload bool      `json:"canDownload"`
 }
 
 func (s *server) recentTransfers(w http.ResponseWriter, r *http.Request) {
@@ -2081,9 +2082,11 @@ func (s *server) recentTransfers(w http.ResponseWriter, r *http.Request) {
 		items := s.recent.List()
 		response := make([]recentTransferResponse, 0, len(items))
 		for _, item := range items {
+			exists := s.recentTransferExists(item)
 			response = append(response, recentTransferResponse{
 				ID: item.ID, Name: item.Name, Size: item.Size, IsDir: item.IsDir,
-				SharedAt: item.SharedAt, Exists: s.recentTransferExists(item),
+				SharedAt: item.SharedAt, Exists: exists,
+				CanDownload: exists && !item.IsDir && s.recentTransferNotExpired(item),
 			})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": response})
@@ -2099,6 +2102,19 @@ func (s *server) recentTransfers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) manageRecentTransfer(w http.ResponseWriter, r *http.Request, rest string) {
+	if strings.HasSuffix(rest, "/download") {
+		id := strings.TrimSuffix(rest, "/download")
+		if !validRecentTransferID(id) {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w)
+			return
+		}
+		s.downloadRecentTransfer(w, r, id)
+		return
+	}
 	if strings.HasSuffix(rest, "/share") {
 		id := strings.TrimSuffix(rest, "/share")
 		if !validRecentTransferID(id) {
@@ -2159,6 +2175,56 @@ func (s *server) manageRecentTransfer(w http.ResponseWriter, r *http.Request, re
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *server) downloadRecentTransfer(w http.ResponseWriter, r *http.Request, id string) {
+	item, ok := s.recent.Get(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if item.IsDir {
+		http.Error(w, "仅支持下载普通文件", http.StatusBadRequest)
+		return
+	}
+	if !s.recentTransferExists(item) {
+		http.Error(w, "源文件已移动或删除，无法下载", http.StatusGone)
+		return
+	}
+	rel, err := cleanRel(item.Path)
+	if err != nil || rel == "" || rel != item.Path {
+		http.Error(w, "源文件不可用，无法下载", http.StatusGone)
+		return
+	}
+	full, err := s.safePath(rel)
+	if err != nil {
+		http.Error(w, "源文件不可用，无法下载", http.StatusGone)
+		return
+	}
+	if !s.recentTransferNotExpired(item) {
+		shareExpired(w)
+		return
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		http.Error(w, "源文件已移动或删除，无法下载", http.StatusGone)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.Error(w, "仅支持下载普通文件", http.StatusGone)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name()}))
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+}
+
+func (s *server) recentTransferNotExpired(item recent_transfers.Entry) bool {
+	expiresAt, ok := s.expiration.Get(item.Path)
+	return !ok || expiresAt.After(time.Now())
 }
 
 func validRecentTransferID(id string) bool {

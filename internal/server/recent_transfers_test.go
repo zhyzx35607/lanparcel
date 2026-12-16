@@ -157,6 +157,115 @@ func TestRecentTransfersSurviveRestartAndReshare(t *testing.T) {
 	}
 }
 
+func TestRecentTransferDirectDownload(t *testing.T) {
+	root := t.TempDir()
+	want := []byte("本地历史记录直接下载")
+	if err := os.WriteFile(filepath.Join(root, "direct.txt"), want, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "folder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := handler.(*server)
+	created := call(handler, http.MethodPost, "/api/share-links", strings.NewReader(`{"paths":["direct.txt","folder"]}`), "application/json", true)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("创建历史记录失败：HTTP %d，%s", created.Code, created.Body.String())
+	}
+	listed := call(handler, http.MethodGet, "/api/recent-transfers", nil, "", true)
+	if listed.Code != http.StatusOK {
+		t.Fatalf("读取最近传输失败：HTTP %d，%s", listed.Code, listed.Body.String())
+	}
+	var history struct {
+		Items []struct {
+			ID          string `json:"id"`
+			Name        string `json:"name"`
+			IsDir       bool   `json:"isDir"`
+			CanDownload bool   `json:"canDownload"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(listed.Body.Bytes(), &history); err != nil {
+		t.Fatal(err)
+	}
+	var fileID, folderID string
+	for _, item := range history.Items {
+		if item.Name == "direct.txt" {
+			fileID = item.ID
+		}
+		if item.Name == "folder" && item.IsDir {
+			folderID = item.ID
+		}
+	}
+	if fileID == "" || folderID == "" {
+		t.Fatalf("历史记录缺少文件或文件夹：%s", listed.Body.String())
+	}
+	for _, item := range history.Items {
+		if item.ID == fileID && !item.CanDownload {
+			t.Fatalf("可用文件应标记为可下载：%s", listed.Body.String())
+		}
+		if item.ID == folderID && item.CanDownload {
+			t.Fatalf("文件夹不应标记为可下载：%s", listed.Body.String())
+		}
+	}
+	if strings.Contains(listed.Body.String(), root) || bytes.Contains(listed.Body.Bytes(), []byte(`"path"`)) {
+		t.Fatalf("最近传输 JSON 不应暴露服务端路径：%s", listed.Body.String())
+	}
+
+	endpoint := "/api/recent-transfers/" + fileID + "/download"
+	unauthorized := call(handler, http.MethodGet, endpoint, nil, "", false)
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("未认证的直接下载应拒绝访问：HTTP %d", unauthorized.Code)
+	}
+	download := call(handler, http.MethodGet, endpoint, nil, "", true)
+	if download.Code != http.StatusOK || !bytes.Equal(download.Body.Bytes(), want) {
+		t.Fatalf("直接下载内容错误：HTTP %d，%q", download.Code, download.Body.Bytes())
+	}
+	if !strings.Contains(download.Header().Get("Content-Disposition"), `filename=direct.txt`) {
+		t.Fatalf("直接下载缺少文件名附件头：%q", download.Header().Get("Content-Disposition"))
+	}
+	if download.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("直接下载应禁止共享缓存：%q", download.Header().Get("Cache-Control"))
+	}
+	if err := app.expiration.Set([]string{"direct.txt"}, time.Now().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	expired := call(handler, http.MethodGet, endpoint, nil, "", true)
+	if expired.Code != http.StatusGone {
+		t.Fatalf("到期文件应停止直接下载：HTTP %d，%s", expired.Code, expired.Body.String())
+	}
+	listed = call(handler, http.MethodGet, "/api/recent-transfers", nil, "", true)
+	if err := json.Unmarshal(listed.Body.Bytes(), &history); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range history.Items {
+		if item.ID == fileID && item.CanDownload {
+			t.Fatalf("到期文件不应标记为可下载：%s", listed.Body.String())
+		}
+	}
+	if err := app.expiration.Clear([]string{"direct.txt"}); err != nil {
+		t.Fatal(err)
+	}
+
+	folder := call(handler, http.MethodGet, "/api/recent-transfers/"+folderID+"/download", nil, "", true)
+	if folder.Code != http.StatusBadRequest {
+		t.Fatalf("文件夹直接下载应被拒绝：HTTP %d，%s", folder.Code, folder.Body.String())
+	}
+	if err := os.Remove(filepath.Join(root, "direct.txt")); err != nil {
+		t.Fatal(err)
+	}
+	deleted := call(handler, http.MethodGet, endpoint, nil, "", true)
+	if deleted.Code != http.StatusGone || strings.Contains(deleted.Body.String(), root) {
+		t.Fatalf("已删除文件应安全拒绝下载且不泄露路径：HTTP %d，%s", deleted.Code, deleted.Body.String())
+	}
+	wrongMethod := call(handler, http.MethodPost, endpoint, nil, "", true)
+	if wrongMethod.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("直接下载应仅允许 GET：HTTP %d", wrongMethod.Code)
+	}
+}
+
 func TestFolderUploadRecordsUploadedDirectory(t *testing.T) {
 	root := t.TempDir()
 	handler, err := New(root, "owner-secret", webui.FS())

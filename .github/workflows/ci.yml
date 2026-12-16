@@ -3,13 +3,19 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -26,6 +32,7 @@ jobs:
         run: go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 
   build:
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       matrix:
@@ -33,10 +40,10 @@ jobs:
           - os: ubuntu-latest
             goos: linux
             goarch: amd64
-          - os: macos-latest
+          - os: ubuntu-latest
             goos: darwin
             goarch: arm64
-          - os: windows-latest
+          - os: ubuntu-latest
             goos: windows
             goarch: amd64
     runs-on: ${{ matrix.os }}
@@ -47,4 +54,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: 构建可执行程序
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         run: go build .
