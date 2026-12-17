@@ -37,7 +37,7 @@ jobs:
           - os: ubuntu-latest
             goos: linux
             goarch: amd64
-          - os: macos-latest
+          - os: ubuntu-latest
             goos: darwin
             goarch: arm64
           - os: windows-latest
@@ -50,8 +50,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: 构建可执行程序
+      - name: 构建目标程序
+        if: matrix.goos != 'darwin'
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+        run: go build .
+      - name: 交叉构建 macOS ARM64 程序
+        if: matrix.goos == 'darwin'
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
         run: go build .
