@@ -44,10 +44,19 @@ Windows 可将输出文件命名为 `lanparcel.exe`。项目运行时不需要 N
 Apple 芯片 Mac 可直接在本机执行上述构建命令。也可在其他系统交叉构建 macOS ARM64 版本：
 
 ```sh
-CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o lanparcel .
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
 ```
 
-交叉构建得到的程序只能在 macOS Apple 芯片设备上运行；可用 `bash scripts/smoke_macos_arm64_build.sh` 在本机临时构建并核对目标系统与架构。
+CI 在 Ubuntu 上以 `CGO_ENABLED=0` 交叉构建所有 Go 包，不依赖 macOS Runner。交叉构建得到的程序只能在 macOS Apple 芯片设备上运行。可单独复现 CI 构建目标，也可运行完整恢复检查：
+
+```sh
+# 单独复现 CI 的 macOS ARM64 构建
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
+# 运行 Go 检查、端到端测试及 macOS ARM64 构建
+bash scripts/smoke_macos_arm64_ci_recovery.sh
+```
+
+恢复冒烟脚本会运行格式检查、静态检查、Go 测试、CLI 端到端测试及 macOS ARM64 交叉构建。
 
 ## 一键运行
 

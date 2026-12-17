@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches:
-      - '**'
+      - main
   pull_request:
     branches:
       - main
@@ -38,8 +38,7 @@ jobs:
         include:
           - goos: linux
             goarch: amd64
-          - os: ubuntu-latest
-            goos: darwin
+          - goos: darwin
             goarch: arm64
           - goos: windows
             goarch: amd64
@@ -62,4 +61,4 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '0'
-        run: go build .
+        run: go build ./...
