@@ -88,6 +88,21 @@ lanparcel serve --dir ./share --interface wlan0
 
 5. 发送文字时，在工作台的“文字便签”中填写内容并点击“发送便签”。接收端刷新同一服务页面即可阅读，或使用“创建临时文字分享”生成独立链接。
 
+### 在手机上一次上传多个文件
+
+此流程将手机中的文件上传到运行服务的电脑：
+
+1. 在电脑上启动服务：
+
+   ```sh
+   go run github.com/zhyzx35607/lanparcel@latest serve --dir ./share
+   ```
+
+2. 确认手机和电脑连接到同一可互相访问的局域网。手机扫描终端二维码，或在浏览器打开终端显示的完整局域网地址；地址中的 `?token=...` 需要保留。
+3. 在手机工作台点“选择文件”，在系统文件选择器中一次选中多个文件并确认。每个文件会单独显示上传进度和结果。
+4. 某个文件上传失败时，在该文件的任务旁点“重试”；重试只针对这一项，请保持当前页面打开。
+5. 上传成功后，每个文件都会显示各自的分享链接和二维码，可将对应链接发给接收者。也可以在工作台文件列表中找到文件并点“下载 ↓”下载单个文件。若遇到同名文件，系统会另存为带编号的副本，不会覆盖已有文件。
+
 访客向电脑上传文件时，在工作台的“限时上传请求”中创建请求并复制访客链接。访客打开该链接后选择文件并上传，创建者可以在请求卡片中查看文件，或使用 CLI 查看请求详情和下载链接。
 
 ## 在新电脑上启动
@@ -360,21 +375,26 @@ bash scripts/smoke_ci_transfer_recovery.sh
 
 该脚本需要 Go、`sha256sum` 和 Bash。它会在临时目录构建并启动真实服务进程，通过 CLI 上传含中文文件名的文件并比对 SHA-256，重启服务后再完成一次传输；结束时会清理临时文件。
 
-真实浏览器验证上传流程需要 Node.js、npm 和 Chromium。安装 Node 依赖后运行：
+真实浏览器验证需要 Node.js、npm、Chromium 和 `unzip`（仅下载队列验证需要）。先安装锁定的 Node 依赖；没有 Chromium 时可运行 `npx playwright install chromium`。若运行环境已通过 `PLAYWRIGHT_BROWSERS_PATH` 提供 Chromium，可直接复用，无需重复下载浏览器：
 
 ```sh
 npm ci
-npx playwright install chromium
 npm run test:browser
 ```
 
 浏览器测试会在系统临时目录创建样例文件、构建并启动服务，通过 Chromium 验证真实页面中的上传流程、目录结构、文件内容、进度以及重名跳过和另存行为。
 
-验证下载队列和 ZIP 内容需要 Node.js、npm、Chromium 及 `unzip`。安装 Node 依赖和 Chromium 后运行：
+多文件上传、失败重试和成功文件下载可使用以下真实服务冒烟脚本验证。它会临时构建并启动 Go 服务，在移动端视口中选择两个文件，通过浏览器拦截让其中一项首次失败，然后下载并比对成功项、重试失败项并确认成功项没有重复上传；临时文件和脱敏截图保存在 `$TMPDIR`：
 
 ```sh
 npm ci
-npx playwright install chromium
+bash scripts/smoke_multi_file_upload.sh
+```
+
+验证下载队列和 ZIP 内容需要 Node.js、npm、Chromium 及 `unzip`。安装 Node 依赖后运行：
+
+```sh
+npm ci
 node scripts/verify-download-queue.mjs
 ```
 
@@ -392,7 +412,6 @@ npm run test:recent-transfers
 
 ```sh
 npm ci
-npx playwright install chromium
 npm run test:text-share
 ```
 
@@ -402,7 +421,6 @@ npm run test:text-share
 
 ```sh
 npm ci
-npx playwright install chromium
 npm run test:print-card
 ```
 
@@ -412,7 +430,6 @@ npm run test:print-card
 
 ```sh
 npm ci
-npx playwright install chromium
 npm run test:upload-request
 ```
 

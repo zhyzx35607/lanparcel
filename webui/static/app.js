@@ -1488,7 +1488,7 @@
     $('#folder-choose').hidden = true;
     $('#upload-help').textContent = '此浏览器不支持选择文件夹，可使用“选择文件”一次多选文件。';
   } else {
-    $('#upload-help').textContent = '选择整个文件夹即可保留目录结构，空目录不会上传或保留。';
+    $('#upload-help').textContent = '手机或电脑都可一次多选文件，也可选择文件夹保留目录结构。';
   }
   folderInput.addEventListener('change', (event) => {
     const files = [...event.target.files];
