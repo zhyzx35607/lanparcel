@@ -51,4 +51,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: 构建可执行程序
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         run: go build .
