@@ -267,6 +267,18 @@ func uploadTransfer(fileName, dir, stateDir string) error {
 var transferHTTPClient = &http.Client{Timeout: 45 * time.Second}
 
 func continueUpload(state *transferState, stateDir string) error {
+	if err := syncUploadOffset(state); err != nil {
+		return err
+	}
+	if state.Complete {
+		state.Offset = state.Size
+		state.Updated = time.Now().UTC().Format(time.RFC3339)
+		if err := writeTransferState(stateDir, state); err != nil {
+			return err
+		}
+		fmt.Printf("上传完成：%s\n", state.ID)
+		return nil
+	}
 	file, err := os.Open(state.Source)
 	if err != nil {
 		return fmt.Errorf("打开待上传文件失败：%w", err)
@@ -274,9 +286,6 @@ func continueUpload(state *transferState, stateDir string) error {
 	defer file.Close()
 	if info, statErr := file.Stat(); statErr != nil || info.Size() != state.Size {
 		return fmt.Errorf("本地文件已改变，无法安全恢复上传")
-	}
-	if err := syncUploadOffset(state); err != nil {
-		return err
 	}
 	buf := make([]byte, transferChunkSize)
 	for state.Offset < state.Size {
@@ -348,6 +357,12 @@ func syncUploadOffset(state *transferState) error {
 			return fmt.Errorf("服务端返回无效上传位置")
 		}
 		state.Offset = offset
+	}
+	completed := strings.EqualFold(resp.Header.Get("Upload-Complete"), "true") ||
+		strings.EqualFold(resp.Header.Get("Upload-Status"), "completed")
+	state.Complete = completed
+	if completed {
+		state.Offset = state.Size
 	}
 	return nil
 }

@@ -59,17 +59,19 @@ const (
 // resumableUpload is persisted in .lanparcel/uploads.json. The mutex is
 // process-local and serializes PATCH and complete for one session.
 type resumableUpload struct {
-	mu             sync.Mutex `json:"-"`
-	ID             string     `json:"id"`
-	Name           string     `json:"name"`
-	Path           string     `json:"path"`
-	Size           int64      `json:"size"`
-	Offset         int64      `json:"offset"`
-	SHA256         string     `json:"sha256,omitempty"`
-	FileExpiresIn  string     `json:"fileExpiresIn,omitempty"`
-	ShareExpiresIn string     `json:"shareExpiresIn,omitempty"`
-	ShareExpiresAt string     `json:"shareExpiresAt,omitempty"`
-	ExpiresAt      time.Time  `json:"expiresAt"`
+	mu             sync.Mutex      `json:"-"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	Path           string          `json:"path"`
+	Size           int64           `json:"size"`
+	Offset         int64           `json:"offset"`
+	SHA256         string          `json:"sha256,omitempty"`
+	FileExpiresIn  string          `json:"fileExpiresIn,omitempty"`
+	ShareExpiresIn string          `json:"shareExpiresIn,omitempty"`
+	ShareExpiresAt string          `json:"shareExpiresAt,omitempty"`
+	ExpiresAt      time.Time       `json:"expiresAt"`
+	Completed      bool            `json:"completed,omitempty"`
+	Result         *uploadResponse `json:"result,omitempty"`
 }
 
 type resumableUploadInput struct {
@@ -83,13 +85,16 @@ type resumableUploadInput struct {
 }
 
 type resumableUploadResponse struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Path      string    `json:"path"`
-	Size      int64     `json:"size"`
-	Offset    int64     `json:"offset"`
-	ChunkSize int64     `json:"chunkSize"`
-	ExpiresAt time.Time `json:"expiresAt"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Path      string          `json:"path"`
+	Size      int64           `json:"size"`
+	Offset    int64           `json:"offset"`
+	ChunkSize int64           `json:"chunkSize"`
+	ExpiresAt time.Time       `json:"expiresAt"`
+	Status    string          `json:"status"`
+	Completed bool            `json:"completed"`
+	Result    *uploadResponse `json:"result,omitempty"`
 }
 
 type resumableUploadListItem struct {
@@ -99,6 +104,8 @@ type resumableUploadListItem struct {
 	Size      int64     `json:"size"`
 	Offset    int64     `json:"offset"`
 	ExpiresAt time.Time `json:"expiresAt"`
+	Status    string    `json:"status"`
+	Completed bool      `json:"completed"`
 }
 
 // New creates a file-transfer handler rooted at dir. assets must contain the
@@ -447,6 +454,10 @@ func (s *server) loadResumableUploads() error {
 			delete(stored, id)
 			continue
 		}
+		if up.Completed {
+			up.mu = sync.Mutex{}
+			continue
+		}
 		part := filepath.Join(s.root, ".lanparcel", "uploads", id+".part")
 		info, statErr := os.Stat(part)
 		if statErr != nil || !info.Mode().IsRegular() {
@@ -492,6 +503,8 @@ func (s *server) writeResumableUploadsSkipping(skip *resumableUpload) error {
 			ShareExpiresIn: up.ShareExpiresIn,
 			ShareExpiresAt: up.ShareExpiresAt,
 			ExpiresAt:      up.ExpiresAt,
+			Completed:      up.Completed,
+			Result:         up.Result,
 		}
 		if up != skip {
 			up.mu.Unlock()
@@ -546,7 +559,15 @@ func (s *server) removeResumableUpload(id string, up *resumableUpload) error {
 }
 
 func (s *server) resumableUploadResponse(up *resumableUpload) resumableUploadResponse {
-	return resumableUploadResponse{ID: up.ID, Name: up.Name, Path: up.Path, Size: up.Size, Offset: up.Offset, ChunkSize: resumableChunkLimit, ExpiresAt: up.ExpiresAt}
+	status := "in-progress"
+	if up.Completed {
+		status = "completed"
+	}
+	return resumableUploadResponse{
+		ID: up.ID, Name: up.Name, Path: up.Path, Size: up.Size, Offset: up.Offset,
+		ChunkSize: resumableChunkLimit, ExpiresAt: up.ExpiresAt, Status: status,
+		Completed: up.Completed, Result: up.Result,
+	}
 }
 
 func (s *server) resumableUploads(w http.ResponseWriter, r *http.Request) {
@@ -566,7 +587,14 @@ func (s *server) resumableUploads(w http.ResponseWriter, r *http.Request) {
 				up.mu.Unlock()
 				continue
 			}
-			list = append(list, resumableUploadListItem{ID: up.ID, Name: up.Name, Path: up.Path, Size: up.Size, Offset: up.Offset, ExpiresAt: up.ExpiresAt})
+			status := "in-progress"
+			if up.Completed {
+				status = "completed"
+			}
+			list = append(list, resumableUploadListItem{
+				ID: up.ID, Name: up.Name, Path: up.Path, Size: up.Size, Offset: up.Offset,
+				ExpiresAt: up.ExpiresAt, Status: status, Completed: up.Completed,
+			})
 			up.mu.Unlock()
 		}
 		if list == nil {
@@ -689,9 +717,21 @@ func (s *server) resumableUploadByID(w http.ResponseWriter, r *http.Request, id 
 		w.Header().Set("Upload-Offset", strconv.FormatInt(up.Offset, 10))
 		w.Header().Set("Upload-Length", strconv.FormatInt(up.Size, 10))
 		w.Header().Set("Upload-Expires-At", up.ExpiresAt.UTC().Format(time.RFC3339))
+		w.Header().Set("Upload-Status", resumableUploadStatus(up))
+		w.Header().Set("Upload-Complete", strconv.FormatBool(up.Completed))
 		up.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
+	case http.MethodGet:
+		response := s.resumableUploadResponse(up)
+		up.mu.Unlock()
+		writeJSON(w, http.StatusOK, response)
 	case http.MethodPatch:
+		if up.Completed {
+			w.Header().Set("Upload-Offset", strconv.FormatInt(up.Offset, 10))
+			up.mu.Unlock()
+			http.Error(w, "上传已经完成", http.StatusConflict)
+			return
+		}
 		s.patchResumableUpload(w, r, up)
 		up.mu.Unlock()
 	case http.MethodDelete:
@@ -705,6 +745,13 @@ func (s *server) resumableUploadByID(w http.ResponseWriter, r *http.Request, id 
 	default:
 		methodNotAllowed(w)
 	}
+}
+
+func resumableUploadStatus(up *resumableUpload) string {
+	if up.Completed {
+		return "completed"
+	}
+	return "in-progress"
 }
 
 func (s *server) patchResumableUpload(w http.ResponseWriter, r *http.Request, up *resumableUpload) {
@@ -769,12 +816,23 @@ func (s *server) completeResumableUpload(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	up.mu.Lock()
-	defer up.mu.Unlock()
 	if !up.ExpiresAt.After(time.Now()) {
+		up.mu.Unlock()
 		go s.removeResumableUpload(id, up)
 		http.Error(w, "上传会话已过期", http.StatusGone)
 		return
 	}
+	if up.Completed {
+		result := up.Result
+		up.mu.Unlock()
+		if result == nil {
+			writeJSON(w, http.StatusOK, s.resumableUploadResponse(up))
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
+	defer up.mu.Unlock()
 	if up.Offset != up.Size {
 		http.Error(w, "文件尚未上传完成", http.StatusConflict)
 		return
@@ -852,19 +910,18 @@ func (s *server) completeResumableUpload(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	setUploadedShare(&uploaded, share)
-	s.uploadMu.Lock()
-	if current := s.uploads[id]; current == up {
-		delete(s.uploads, id)
-	}
-	s.uploadMu.Unlock()
-	if err := s.writeResumableUploadsSkipping(up); err != nil {
-		log.Printf("清理断点上传会话失败（%s）: %v", id, err)
-	}
-	writeJSON(w, http.StatusCreated, uploadResponse{
+	result := uploadResponse{
 		Files: []uploadedFile{uploaded}, OwnerToken: share.OwnerToken, ExpiresAt: expiresAt,
 		ShareExpiresAt: share.ExpiresAt, RemainingSeconds: remaining, ShareID: share.ID,
 		ShareURL: share.URL, ShortURL: share.ShortURL, QRURL: share.QRURL, ZipURL: share.ZipURL, SHA256: digest,
-	})
+	}
+	up.Completed = true
+	up.Offset = up.Size
+	up.Result = &result
+	if err := s.writeResumableUploadsSkipping(up); err != nil {
+		log.Printf("保存已完成断点上传会话失败（%s）: %v", id, err)
+	}
+	writeJSON(w, http.StatusCreated, result)
 }
 
 type publicShareFile struct {

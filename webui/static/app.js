@@ -5,10 +5,12 @@
   let entries = [];
   let searchTimer;
   let requestsLoading = false;
+  let resumableUploadsLoading = false;
   let requestPickerPath = '';
   let requestPickerReturnFocus = null;
   const selected = new Map();
   const uploadJobs = new Map();
+  const dismissedResumableUploads = new Set();
   const shareResults = new Map();
   let recentTransfers = [];
   let folderFiles = [];
@@ -52,6 +54,26 @@
       shareURL: item.shareURL || item.shareUrl || item.share_url || '',
       shortURL: item.shortURL || item.shortUrl || item.short_url || '',
       qrURL: item.qrURL || item.qrUrl || item.qr_url || '',
+    };
+  }
+
+  function normalizeResumableUpload(item) {
+    const sessionId = String(item.id || item.ID || '');
+    const size = Number(item.size ?? item.Size);
+    const offset = Number(item.offset ?? item.Offset);
+    if (!sessionId || !Number.isSafeInteger(size) || size < 0 || !Number.isSafeInteger(offset) || offset < 0) return null;
+    const completed = Boolean(item.completed ?? item.Completed) || String(item.status || item.Status || '').toLowerCase() === 'completed';
+    return {
+      id: `resumable-${sessionId}`,
+      sessionId,
+      source: 'resumable',
+      name: String(item.name || item.Name || '未命名文件'),
+      path: String(item.path || item.Path || ''),
+      size,
+      offset: Math.min(offset, size),
+      progress: size ? Math.min(100, Math.floor((Math.min(offset, size) / size) * 100)) : 0,
+      expiresAt: item.expiresAt || item.expires_at || '',
+      state: completed ? 'completed' : 'resumable',
     };
   }
 
@@ -1114,13 +1136,25 @@
     list.replaceChildren();
     for (const job of uploadJobs.values()) {
       const item = document.createElement('div');
-      item.className = `upload-item ${job.state}`;
+      item.className = job.source === 'resumable'
+        ? `upload-item ${job.state === 'completed' ? 'success resumable-completed' : 'resumable'}`
+        : `upload-item ${job.state}`;
       const name = document.createElement('span');
       name.className = 'upload-name';
-      name.textContent = job.file.name;
+      name.textContent = job.file?.name || job.name || '未命名文件';
       const status = document.createElement('span');
       status.className = 'upload-status';
-      status.textContent = job.state === 'uploading' ? `上传中 ${job.progress}%` : job.state === 'success' ? (job.shareError ? `已完成 · 分享链接生成失败：${job.shareError}` : job.shareStatus === 'creating' ? '已完成 · 正在生成分享链接…' : '已完成') : `上传失败：${job.error}`;
+      if (job.source === 'resumable') {
+        status.textContent = job.actionError
+          ? `操作失败：${job.actionError}`
+          : job.state === 'completed'
+            ? '已完成'
+            : job.offset >= job.size
+              ? '正在完成…'
+              : `上传中 ${job.progress}% · ${formatSize(job.offset)} / ${formatSize(job.size)}`;
+      } else {
+        status.textContent = job.state === 'uploading' ? `上传中 ${job.progress}%` : job.state === 'success' ? (job.shareError ? `已完成 · 分享链接生成失败：${job.shareError}` : job.shareStatus === 'creating' ? '已完成 · 正在生成分享链接…' : '已完成') : `上传失败：${job.error}`;
+      }
       if (job.state === 'success' && job.expiresAt) {
         const expires = document.createElement('small');
         expires.className = 'upload-expiration';
@@ -1136,17 +1170,75 @@
         retry.addEventListener('click', () => uploadFile(job));
         status.append(retry);
       }
+      if (job.source === 'resumable') {
+        const remove = document.createElement('button');
+        remove.className = 'retry-button resumable-action';
+        remove.type = 'button';
+        remove.textContent = job.state === 'completed' ? '清除记录' : '取消上传';
+        remove.disabled = Boolean(job.removing);
+        remove.addEventListener('click', () => removeResumableUpload(job));
+        status.append(remove);
+      }
       const track = document.createElement('div');
       track.className = 'progress-track';
       const bar = document.createElement('div');
       bar.className = 'progress-bar';
-      bar.style.width = `${job.state === 'success' ? 100 : job.progress}%`;
+      bar.style.width = `${job.state === 'success' || job.state === 'completed' ? 100 : job.progress}%`;
       track.append(bar);
       item.append(name, status, track);
-      if (job.state === 'success' && job.share) appendShareDetails(item, job.share, job.shareExpiresAt);
+      if (job.source !== 'resumable' && job.state === 'success' && job.share) appendShareDetails(item, job.share, job.shareExpiresAt);
       list.append(item);
     }
     $('#uploads').hidden = uploadJobs.size === 0;
+  }
+
+  async function loadResumableUploads() {
+    if (document.hidden || resumableUploadsLoading) return;
+    resumableUploadsLoading = true;
+    try {
+      const data = await requestJSON(apiURL('/api/uploads'));
+      const sessions = Array.isArray(data) ? data : data.uploads || data.items || [];
+      const visibleIds = new Set();
+      for (const item of sessions) {
+        const job = normalizeResumableUpload(item);
+        if (!job) continue;
+        if (dismissedResumableUploads.has(job.sessionId)) {
+          uploadJobs.delete(job.id);
+          continue;
+        }
+        visibleIds.add(job.id);
+        const existing = uploadJobs.get(job.id);
+        if (existing?.removing) continue;
+        uploadJobs.set(job.id, { ...existing, ...job, actionError: existing?.actionError || '' });
+      }
+      for (const [id, job] of uploadJobs) {
+        if (job.source === 'resumable' && !visibleIds.has(id) && !job.removing) uploadJobs.delete(id);
+      }
+      updateUploadView();
+    } catch (_) {
+    } finally {
+      resumableUploadsLoading = false;
+    }
+  }
+
+  async function removeResumableUpload(job) {
+    if (job.removing) return;
+    job.removing = true;
+    job.actionError = '';
+    updateUploadView();
+    try {
+      const response = await fetch(apiURL(`/api/uploads/${encodeURIComponent(job.sessionId)}`), {
+        method: 'DELETE',
+        credentials: 'same-origin',
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      dismissedResumableUploads.add(job.sessionId);
+      uploadJobs.delete(job.id);
+    } catch (error) {
+      job.removing = false;
+      job.actionError = error.message;
+    }
+    updateUploadView();
   }
 
   function uploadFile(job) {
@@ -1614,9 +1706,14 @@
   dropzone.addEventListener('dragover', (event) => { event.preventDefault(); dropzone.classList.add('dragging'); });
   dropzone.addEventListener('dragleave', (event) => { if (!dropzone.contains(event.relatedTarget)) dropzone.classList.remove('dragging'); });
   dropzone.addEventListener('drop', (event) => { event.preventDefault(); dropzone.classList.remove('dragging'); enqueueFiles(event.dataTransfer.files); });
-  $('#clear-uploads').addEventListener('click', () => {
-    for (const [id, job] of uploadJobs) if (job.state === 'success') uploadJobs.delete(id);
+  $('#clear-uploads').addEventListener('click', async () => {
+    const removals = [];
+    for (const [id, job] of uploadJobs) {
+      if (job.source === 'resumable' && job.state === 'completed') removals.push(removeResumableUpload(job));
+      else if (job.state === 'success') uploadJobs.delete(id);
+    }
     updateUploadView();
+    await Promise.all(removals);
   });
   $('#clear-selection').addEventListener('click', () => {
     if (archiveDownloading) return;
@@ -1828,10 +1925,14 @@
   window.setInterval(() => {
     if (!document.hidden) loadRequests();
   }, 10000);
+  window.setInterval(() => {
+    if (!document.hidden) loadResumableUploads();
+  }, 1000);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       loadRequests();
       loadRecentTransfers();
+      loadResumableUploads();
       refreshExpirationLabels();
     }
   });
@@ -1842,6 +1943,7 @@
     try { localStorage.setItem('lanparcel-device-name', event.target.value.trim()); } catch (_) {}
   });
   loadFiles();
+  loadResumableUploads();
   loadRequests();
   loadRecentTransfers();
 })();
