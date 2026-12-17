@@ -105,3 +105,18 @@
 .archive-error{margin:0}
 @keyframes archive-progress{from{transform:translateX(0)}to{transform:translateX(185%)}}
 @media(max-width:650px){.selection-bar{gap:8px;padding:10px 14px}.selection-overview{justify-content:space-between}.selection-actions{justify-content:space-between;gap:5px}.selection-actions .button{padding:7px 9px}.selection-list{grid-template-columns:1fr}.archive-controls{grid-template-columns:1fr;gap:8px}.archive-controls>label{grid-template-columns:1fr;gap:5px}.selection-actions{justify-content:flex-start}.zip-hint{font-size:9px}}
+
+.receive-address{display:grid;grid-template-columns:minmax(0,1fr) 112px;align-items:center;gap:20px;margin:0 0 20px;padding:17px 20px;background:#fff;border:1px solid rgba(32,64,46,.07);border-radius:14px;box-shadow:var(--shadow)}
+.receive-address .eyebrow{margin-bottom:5px}
+.receive-address h2{margin:0;font-size:15px}
+.receive-address-intro{margin:5px 0 11px;color:var(--muted);font-size:11px}
+.receive-address-content[hidden],.receive-address-qr[hidden]{display:none}
+.receive-address-link-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;max-width:580px}
+.receive-address-url{min-width:0;width:100%;height:38px;padding:0 10px;border:1px solid #dce7df;border-radius:8px;background:#f9fbf9;color:#35483b;font:11px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace}
+.receive-address-url:focus-visible{outline:2px solid #16835c55;border-color:var(--green)}
+.receive-address-link-row .button{padding:9px 12px;font-size:11px}
+.receive-address-status{margin:9px 0 0;color:#728078;font-size:11px}
+.receive-address-status.is-error{color:#a63636}
+.receive-address-qr{display:block;width:112px;height:112px;padding:5px;object-fit:contain;border:1px solid var(--line);border-radius:10px;background:#fff}
+@media(max-width:650px){.receive-address{grid-template-columns:minmax(0,1fr) 78px;gap:12px;margin-bottom:17px;padding:15px 14px}.receive-address-url{height:36px;padding:0 7px;font-size:10px}.receive-address-link-row .button{padding:8px 9px;font-size:10px}.receive-address-qr{width:78px;height:78px;padding:3px}}
+@media(max-width:370px){.receive-address{grid-template-columns:minmax(0,1fr) 64px;gap:9px;padding:13px 11px}.receive-address-qr{width:64px;height:64px}.receive-address-link-row{gap:5px}.receive-address-link-row .button{padding:7px;font-size:9px}}

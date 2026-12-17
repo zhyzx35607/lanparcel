@@ -31,6 +31,23 @@
       <button id="refresh" class="icon-button" type="button" title="刷新文件列表" aria-label="刷新文件列表">⟳</button>
     </section>
 
+    <section id="receive-address" class="receive-address" aria-labelledby="receive-address-title">
+      <div class="receive-address-copy">
+        <p class="eyebrow">用手机打开本页</p>
+        <h2 id="receive-address-title">局域网接收地址</h2>
+        <p class="receive-address-intro">扫码访问此设备，或复制地址到手机浏览器。</p>
+        <div id="receive-address-content" class="receive-address-content" hidden>
+          <label class="sr-only" for="receive-address-url">局域网接收地址</label>
+          <div class="receive-address-link-row">
+            <input id="receive-address-url" class="receive-address-url" type="text" readonly spellcheck="false">
+            <button id="receive-address-copy" class="button button-primary" type="button">复制地址</button>
+          </div>
+        </div>
+        <p id="receive-address-status" class="receive-address-status" role="status" aria-live="polite">正在获取接收地址…</p>
+      </div>
+      <img id="receive-address-qr" class="receive-address-qr" alt="局域网接收地址二维码" hidden>
+    </section>
+
     <section id="recent-transfers" class="recent-transfers" aria-labelledby="recent-transfers-title">
       <div class="section-heading recent-transfers-heading">
         <h2 id="recent-transfers-title">最近分享过</h2>
