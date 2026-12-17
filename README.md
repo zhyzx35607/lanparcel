@@ -56,7 +56,7 @@ go build -o lanparcel .
 GOOS=darwin GOARCH=arm64 go build -o "${TMPDIR:-/tmp}/lanparcel-darwin-arm64" .
 ```
 
-交叉构建只验证目标平台编译，生成的程序需要在 macOS ARM64 上运行。仓库的 CI 会在 macOS runner 上显式对 `darwin/arm64` 目标执行构建。
+交叉构建只验证目标平台编译，生成的程序需要在 macOS ARM64 上运行。仓库的 CI 会在 Ubuntu runner 上交叉构建 `darwin/arm64` 目标，避免受 macOS ARM64 runner 容量影响；各 CI job 限时 6 分钟。
 
 开发者可运行以下脚本，在当前工作区执行 CI 的 Go 检查、macOS ARM64 交叉构建，并通过真实 CLI 与本地服务验证文件传输：
 
