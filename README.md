@@ -53,7 +53,7 @@ go build -o lanparcel .
 也可在其他 Go 支持的平台交叉检查 macOS ARM64 构建：
 
 ```sh
-GOOS=darwin GOARCH=arm64 go build -o "$TMPDIR/lanparcel-darwin-arm64" .
+GOOS=darwin GOARCH=arm64 go build -o "${TMPDIR:-/tmp}/lanparcel-darwin-arm64" .
 ```
 
 交叉构建只验证目标平台编译，生成的程序需要在 macOS ARM64 上运行。仓库的 CI 会在 macOS runner 上显式对 `darwin/arm64` 目标执行构建。
