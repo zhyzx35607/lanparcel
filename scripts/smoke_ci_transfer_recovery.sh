@@ -44,12 +44,21 @@ while (($# > 0)); do
   esac
 done
 
-for command_name in go sha256sum mktemp awk sed grep head cp find date; do
+for command_name in go mktemp awk sed grep head cp find date; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
     printf '冒烟验证失败：找不到必需命令 %s\n' "$command_name" >&2
     exit 1
   fi
 done
+
+if command -v sha256sum >/dev/null 2>&1; then
+  hash_command=sha256sum
+elif command -v shasum >/dev/null 2>&1; then
+  hash_command=shasum
+else
+  printf '冒烟验证失败：找不到 sha256sum 或 shasum\n' >&2
+  exit 1
+fi
 
 temporary_directory=$(mktemp -d "${TMPDIR:-/tmp}/lanparcel-smoke.XXXXXX")
 output_directory=''
@@ -206,8 +215,7 @@ fail() {
     printf 'Git：'; git --version
   fi
   printf 'Bash：'; bash --version | head -n 1
-  printf 'sha256sum：'; sha256sum --version | head -n 1
-  printf 'Awk：'; awk --version | head -n 1
+  printf 'SHA-256 工具：%s\n' "$hash_command"
 } >"$temporary_directory/tool-versions.raw.log"
 record_event '开始真实文件传输与重启恢复验证'
 
@@ -277,8 +285,13 @@ upload_and_verify() {
 
   [[ -f "$received_path" ]] || fail "$label 上传文件没有落盘"
 
-  expected_hash=$(sha256sum "$source_path" | awk '{print $1}')
-  actual_hash=$(sha256sum "$received_path" | awk '{print $1}')
+  if [[ "$hash_command" == sha256sum ]]; then
+    expected_hash=$(sha256sum "$source_path" | awk '{print $1}')
+    actual_hash=$(sha256sum "$received_path" | awk '{print $1}')
+  else
+    expected_hash=$(shasum -a 256 "$source_path" | awk '{print $1}')
+    actual_hash=$(shasum -a 256 "$received_path" | awk '{print $1}')
+  fi
   [[ "$expected_hash" == "$actual_hash" ]] || \
     fail "$label 接收文件 SHA-256 不匹配"
   printf '%s\t%s\t%s\t%s\t匹配\n' \

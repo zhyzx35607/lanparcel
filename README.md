@@ -41,6 +41,29 @@ go build -o lanparcel .
 
 Windows 可将输出文件命名为 `lanparcel.exe`。项目运行时不需要 Node.js，Node.js 和 npm 只用于运行浏览器验证脚本。
 
+### macOS ARM64 构建
+
+在 Apple 芯片 Mac 上，从源码构建并启动：
+
+```sh
+go build -o lanparcel .
+./lanparcel serve --dir ./share --port 8080
+```
+
+也可在其他 Go 支持的平台交叉检查 macOS ARM64 构建：
+
+```sh
+GOOS=darwin GOARCH=arm64 go build -o "${TMPDIR:-/tmp}/lanparcel-darwin-arm64" .
+```
+
+交叉构建只验证目标平台编译，生成的程序需要在 macOS ARM64 上运行。仓库的 CI 会在 Ubuntu runner 上交叉构建 `darwin/arm64` 目标，避免受 macOS ARM64 runner 容量影响；各 CI job 限时 6 分钟。
+
+开发者可运行以下脚本，在当前工作区执行 CI 的 Go 检查、macOS ARM64 交叉构建，并通过真实 CLI 与本地服务验证文件传输：
+
+```sh
+bash scripts/smoke_current_head_ci_repair.sh
+```
+
 ## 一键运行
 
 不安装可执行文件，直接运行下面的命令即可启动服务。命令会自动创建 `./share` 分享目录，默认监听 `8080` 端口：
