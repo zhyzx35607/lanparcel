@@ -555,6 +555,9 @@ func hasEntry(entries []entry, name string, directory bool) bool {
 func verifyFileExpiration(t *testing.T, client *http.Client, base *url.URL) {
 	t.Helper()
 	const name = "限时分享.txt"
+	const expirationWindow = 5 * time.Second
+	verifyFolderExpiration(t, client, base)
+
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	part, err := writer.CreateFormFile("files", name)
@@ -567,7 +570,7 @@ func verifyFileExpiration(t *testing.T, client *http.Client, base *url.URL) {
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	u := apiURL(base, "/api/upload", url.Values{"expiresIn": []string{"2s"}})
+	u := apiURL(base, "/api/upload", url.Values{"expiresIn": []string{expirationWindow.String()}})
 	request, err := http.NewRequest(http.MethodPost, u, &body)
 	if err != nil {
 		t.Fatal(err)
@@ -598,6 +601,9 @@ func verifyFileExpiration(t *testing.T, client *http.Client, base *url.URL) {
 		t.Fatalf("限时上传结果缺少到期时间或剩余时长：%+v", uploaded.Files)
 	}
 	expiresAt := *uploaded.Files[0].ExpiresAt
+	if got := downloadFile(t, client, base, name); string(got) != "到期后应停止下载" {
+		t.Fatalf("到期前的限时文件下载内容错误：%q", got)
+	}
 	entries := listDirectory(t, client, base, "")
 	var listed *entry
 	for i := range entries {
@@ -608,10 +614,6 @@ func verifyFileExpiration(t *testing.T, client *http.Client, base *url.URL) {
 	}
 	if listed == nil || listed.ExpiresAt == nil || !listed.ExpiresAt.Equal(expiresAt) || listed.RemainingSeconds <= 0 {
 		t.Fatalf("文件列表没有展示有效期和剩余时间：%+v", entries)
-	}
-	verifyFolderExpiration(t, client, base)
-	if got := downloadFile(t, client, base, name); string(got) != "到期后应停止下载" {
-		t.Fatalf("到期前的限时文件下载内容错误：%q", got)
 	}
 	if wait := time.Until(expiresAt.Add(25 * time.Millisecond)); wait > 0 {
 		time.Sleep(wait)
