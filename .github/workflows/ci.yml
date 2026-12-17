@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   test:
+    timeout-minutes: 6
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,6 +31,7 @@ jobs:
         run: go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 
   build:
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       matrix:
