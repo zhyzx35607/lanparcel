@@ -41,6 +41,14 @@ go build -o lanparcel .
 
 Windows 可将输出文件命名为 `lanparcel.exe`。项目运行时不需要 Node.js，Node.js 和 npm 只用于运行浏览器验证脚本。
 
+Apple 芯片 Mac 可直接在本机执行上述构建命令。也可在其他系统交叉构建 macOS ARM64 版本：
+
+```sh
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o lanparcel .
+```
+
+交叉构建得到的程序只能在 macOS Apple 芯片设备上运行；可用 `bash scripts/smoke_macos_arm64_build.sh` 在本机临时构建并核对目标系统与架构。
+
 ## 一键运行
 
 不安装可执行文件，直接运行下面的命令即可启动服务。命令会自动创建 `./share` 分享目录，默认监听 `8080` 端口：
@@ -359,6 +367,12 @@ go test ./...
 go vet ./...
 ```
 
+验证 macOS Apple 芯片目标构建（在非 macOS 主机上交叉编译，不会尝试运行目标程序）：
+
+```sh
+bash scripts/smoke_macos_arm64_build.sh
+```
+
 如需单独实跑文件上传与分享生命周期流程，可运行：
 
 ```sh
@@ -373,7 +387,7 @@ go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 bash scripts/smoke_ci_transfer_recovery.sh
 ```
 
-该脚本需要 Go、`sha256sum` 和 Bash。它会在临时目录构建并启动真实服务进程，通过 CLI 上传含中文文件名的文件并比对 SHA-256，重启服务后再完成一次传输；结束时会清理临时文件。
+该脚本需要 Go、Bash，以及 `sha256sum` 或 `shasum`（macOS 自带）。它会在临时目录构建并启动真实服务进程，通过 CLI 上传含中文文件名的文件并比对 SHA-256，重启服务后再完成一次传输；结束时会清理临时文件。
 
 真实浏览器验证需要 Node.js、npm、Chromium 和 `unzip`（仅下载队列验证需要）。先安装锁定的 Node 依赖；没有 Chromium 时可运行 `npx playwright install chromium`。若运行环境已通过 `PLAYWRIGHT_BROWSERS_PATH` 提供 Chromium，可直接复用，无需重复下载浏览器：
 
