@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -8,12 +9,10 @@ import { chromium } from 'playwright';
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const temporaryRoot = path.join(repositoryRoot, '.tmp-browser');
 const redactDiagnostics = (value) => value
   .replace(/访问口令：[^\s]+/g, '访问口令：[已脱敏]')
   .replace(/([?&]token=)[^\s&]*/g, '$1[已脱敏]');
-await fs.mkdir(temporaryRoot, { recursive: true });
-const temporaryDirectory = await fs.mkdtemp(path.join(temporaryRoot, 'download-queue-'));
+const temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'lanparcel-download-queue-'));
 const shareDirectory = path.join(temporaryDirectory, 'share');
 const binaryPath = path.join(temporaryDirectory, 'lanparcel');
 const fixtures = new Map([
@@ -40,7 +39,7 @@ const startServer = async () => {
     const url = await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error(`服务启动超时：${redactDiagnostics(`${output}\n${errorOutput}`)}`)), 15_000);
       const checkOutput = () => {
-        const match = output.match(/访问地址：(http:\/\/127\.0\.0\.1:\d+\?token=[^\s]+)/);
+        const match = output.match(/访问地址：(http:\/\/127\.0\.0\.1:\d+\/?\?token=[^\s]+)/);
         if (match) {
           clearTimeout(timeout);
           resolve(match[1]);

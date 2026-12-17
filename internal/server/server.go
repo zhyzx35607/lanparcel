@@ -37,19 +37,20 @@ import (
 const tokenCookie = "lanparcel_token"
 
 type server struct {
-	root         string
-	token        string
-	receiveURL   string
-	files        http.Handler
-	texts        *text_transfer.Store
-	expiration   *file_expiration.Store
-	shares       *qr_share.Store
-	recent       *recent_transfers.Store
-	textTransfer http.Handler
-	requestMu    sync.Mutex
-	requests     map[string]*uploadRequestState
-	uploadMu     sync.RWMutex
-	uploads      map[string]*resumableUpload
+	root            string
+	token           string
+	receiveURL      string
+	files           http.Handler
+	texts           *text_transfer.Store
+	expiration      *file_expiration.Store
+	shares          *qr_share.Store
+	recent          *recent_transfers.Store
+	textTransfer    http.Handler
+	requestMu       sync.Mutex
+	requests        map[string]*uploadRequestState
+	uploadMu        sync.RWMutex
+	uploadPersistMu sync.Mutex
+	uploads         map[string]*resumableUpload
 }
 
 // Config supplies runtime information that is only available after the
@@ -540,10 +541,12 @@ func (s *server) loadResumableUploads() error {
 }
 
 func (s *server) writeResumableUploads() error {
-	return s.writeResumableUploadsSkipping(nil)
+	s.uploadPersistMu.Lock()
+	defer s.uploadPersistMu.Unlock()
+	return s.persistResumableUploads(nil)
 }
 
-func (s *server) writeResumableUploadsSkipping(skip *resumableUpload) error {
+func (s *server) persistResumableUploads(skip *resumableUpload) error {
 	s.uploadMu.RLock()
 	stored := make(map[string]*resumableUpload, len(s.uploads))
 	for id, up := range s.uploads {
@@ -605,13 +608,15 @@ func (s *server) getResumableUpload(id string) *resumableUpload {
 }
 
 func (s *server) removeResumableUpload(id string, up *resumableUpload) error {
+	s.uploadPersistMu.Lock()
+	defer s.uploadPersistMu.Unlock()
 	s.uploadMu.Lock()
 	if current := s.uploads[id]; current == up {
 		delete(s.uploads, id)
 	}
 	s.uploadMu.Unlock()
 	_ = os.Remove(filepath.Join(s.root, ".lanparcel", "uploads", id+".part"))
-	return s.writeResumableUploads()
+	return s.persistResumableUploads(nil)
 }
 
 func (s *server) resumableUploadResponse(up *resumableUpload) resumableUploadResponse {
@@ -712,10 +717,13 @@ func (s *server) resumableUploads(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		up := &resumableUpload{ID: id, Name: input.Name, Path: rel, Size: input.Size, SHA256: input.SHA256, FileExpiresIn: input.ExpiresIn, ShareExpiresIn: input.ShareExpiresIn, ShareExpiresAt: input.ShareExpiresAt, ExpiresAt: time.Now().Add(resumableUploadLifetime)}
+		s.uploadPersistMu.Lock()
 		s.uploadMu.Lock()
 		s.uploads[id] = up
 		s.uploadMu.Unlock()
-		if err := s.writeResumableUploads(); err != nil {
+		persistErr := s.persistResumableUploads(nil)
+		s.uploadPersistMu.Unlock()
+		if persistErr != nil {
 			_ = s.removeResumableUpload(id, up)
 			http.Error(w, "保存上传会话失败", http.StatusInternalServerError)
 			return
@@ -746,6 +754,10 @@ func (s *server) resumableUploadByID(w http.ResponseWriter, r *http.Request, id 
 		http.NotFound(w, r)
 		return
 	}
+	if r.Method == http.MethodPatch {
+		s.patchResumableUpload(w, r, id, up)
+		return
+	}
 	up.mu.Lock()
 	if !up.ExpiresAt.After(time.Now()) {
 		up.mu.Unlock()
@@ -760,9 +772,6 @@ func (s *server) resumableUploadByID(w http.ResponseWriter, r *http.Request, id 
 		w.Header().Set("Upload-Expires-At", up.ExpiresAt.UTC().Format(time.RFC3339))
 		up.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
-	case http.MethodPatch:
-		s.patchResumableUpload(w, r, up)
-		up.mu.Unlock()
 	case http.MethodDelete:
 		up.mu.Unlock()
 		if err := s.removeResumableUpload(id, up); err != nil {
@@ -772,30 +781,65 @@ func (s *server) resumableUploadByID(w http.ResponseWriter, r *http.Request, id 
 		w.WriteHeader(http.StatusNoContent)
 		return
 	default:
+		up.mu.Unlock()
 		methodNotAllowed(w)
 	}
 }
 
-func (s *server) patchResumableUpload(w http.ResponseWriter, r *http.Request, up *resumableUpload) {
+func (s *server) patchResumableUpload(w http.ResponseWriter, r *http.Request, id string, up *resumableUpload) {
 	if r.Header.Get("Content-Type") != "application/offset+octet-stream" {
 		http.Error(w, "Content-Type 必须为 application/offset+octet-stream", http.StatusUnsupportedMediaType)
 		return
 	}
 	offsetText := r.Header.Get("Upload-Offset")
 	offset, err := strconv.ParseInt(offsetText, 10, 64)
+	up.mu.Lock()
+	if !up.ExpiresAt.After(time.Now()) {
+		up.mu.Unlock()
+		go s.removeResumableUpload(id, up)
+		http.Error(w, "上传会话已过期", http.StatusGone)
+		return
+	}
 	if err != nil || offset < 0 || offset != up.Offset {
+		w.Header().Set("Upload-Offset", strconv.FormatInt(up.Offset, 10))
+		up.mu.Unlock()
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	if offset > up.Size {
+		up.mu.Unlock()
+		http.Error(w, "偏移超出文件大小", http.StatusConflict)
+		return
+	}
+	up.mu.Unlock()
+
+	body := io.LimitReader(r.Body, resumableChunkLimit+1)
+	chunk, err := io.ReadAll(body)
+	if err != nil {
+		http.Error(w, "读取上传分块失败", http.StatusBadRequest)
+		return
+	}
+
+	s.uploadPersistMu.Lock()
+	defer s.uploadPersistMu.Unlock()
+	if s.getResumableUpload(id) != up {
+		http.NotFound(w, r)
+		return
+	}
+	up.mu.Lock()
+	defer up.mu.Unlock()
+	if !up.ExpiresAt.After(time.Now()) {
+		go s.removeResumableUpload(id, up)
+		http.Error(w, "上传会话已过期", http.StatusGone)
+		return
+	}
+	if offset != up.Offset {
 		w.Header().Set("Upload-Offset", strconv.FormatInt(up.Offset, 10))
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
 	if offset > up.Size {
 		http.Error(w, "偏移超出文件大小", http.StatusConflict)
-		return
-	}
-	body := io.LimitReader(r.Body, resumableChunkLimit+1)
-	chunk, err := io.ReadAll(body)
-	if err != nil {
-		http.Error(w, "读取上传分块失败", http.StatusBadRequest)
 		return
 	}
 	if len(chunk) > resumableChunkLimit || int64(len(chunk)) > up.Size-offset {
@@ -821,7 +865,7 @@ func (s *server) patchResumableUpload(w http.ResponseWriter, r *http.Request, up
 		return
 	}
 	up.Offset += int64(len(chunk))
-	if err := s.writeResumableUploadsSkipping(up); err != nil {
+	if err := s.persistResumableUploads(up); err != nil {
 		up.Offset -= int64(len(chunk))
 		_ = os.Truncate(part, up.Offset)
 		http.Error(w, "保存上传进度失败", http.StatusInternalServerError)
@@ -832,8 +876,14 @@ func (s *server) patchResumableUpload(w http.ResponseWriter, r *http.Request, up
 }
 
 func (s *server) completeResumableUpload(w http.ResponseWriter, r *http.Request, id string) {
+	s.uploadPersistMu.Lock()
+	defer s.uploadPersistMu.Unlock()
 	up := s.getResumableUpload(id)
 	if up == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if s.getResumableUpload(id) != up {
 		http.NotFound(w, r)
 		return
 	}
@@ -926,7 +976,7 @@ func (s *server) completeResumableUpload(w http.ResponseWriter, r *http.Request,
 		delete(s.uploads, id)
 	}
 	s.uploadMu.Unlock()
-	if err := s.writeResumableUploadsSkipping(up); err != nil {
+	if err := s.persistResumableUploads(up); err != nil {
 		log.Printf("清理断点上传会话失败（%s）: %v", id, err)
 	}
 	writeJSON(w, http.StatusCreated, uploadResponse{

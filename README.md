@@ -174,6 +174,28 @@ lanparcel transfer resume download <下载传输编号>
 
 如需更改 CLI 的本地状态目录，可在各个传输命令上使用 `--state-dir PATH`；之后续传时也要指定同一个目录。上传的服务器会话通过 `POST /api/uploads` 创建，`HEAD /api/uploads/{id}` 查询已接收偏移，`PATCH /api/uploads/{id}` 追加最多 4 MiB 的分块，`POST /api/uploads/{id}/complete` 校验并完成文件。下载支持 HTTP Range 与 ETag 校验。CLI 和网页会自动向服务端核对偏移；如果会话已过期、源文件不可用或下载源已变化，按错误提示重新选择文件或创建新的传输任务。
 
+### 本机完整传输示例
+
+在源码目录的一个终端启动服务：
+
+```sh
+go run . serve --dir ./transfer-demo/share --port 8080
+```
+
+在另一个同样位于源码目录的终端中创建文件，设置服务地址和启动时显示的访问口令，然后通过 CLI 上传、下载并比较文件内容：
+
+```sh
+mkdir -p ./transfer-demo
+printf 'Lanparcel 本机传输验证\n' > ./transfer-demo/source.txt
+export LANPARCEL_URL='http://127.0.0.1:8080'
+export LANPARCEL_TOKEN='替换为服务启动时显示的访问口令'
+go run . transfer upload ./transfer-demo/source.txt
+go run . transfer download 'http://127.0.0.1:8080/api/download?path=source.txt' --output ./transfer-demo/downloaded.txt
+cmp ./transfer-demo/source.txt ./transfer-demo/downloaded.txt
+```
+
+`cmp` 无输出且退出状态为 0 时，表示下载文件与本地源文件一致。上传默认保存到服务的 `--dir` 根目录；如服务使用其他端口，请同步修改 `LANPARCEL_URL` 和下载 URL。
+
 ## 分享文件与二维码
 
 在工作台选择文件或文件夹并完成上传，再从上传结果或文件列表中的“分享”操作创建分享。创建时可选择 10 分钟、1 小时、今天结束前或不过期，这项设置统一应用于文件、文件夹和文字分享。成功创建后，真实分享结果和详情页会显示二维码及接收地址。接收方扫码或打开复制的接收地址都会进入该分享页面，可按原有流程预览或下载文件、查看文字。上传结果和分享管理卡片会显示到期时间，分享详情页会显示到期时间及剩余有效时间。
@@ -396,7 +418,13 @@ go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 bash scripts/smoke_ci_transfer_recovery.sh
 ```
 
-该脚本需要 Go、Bash，以及 `sha256sum` 或 `shasum`（macOS 自带）。它会在临时目录构建并启动真实服务进程，通过 CLI 上传含中文文件名的文件并比对 SHA-256，重启服务后再完成一次传输；结束时会清理临时文件。
+完整实测服务端重启后的断点续传进度、CLI 完成提示及接收文件 SHA-256，可运行：
+
+```sh
+go run ./scripts/smoke_transfer_progress.go
+```
+
+`bash scripts/smoke_ci_transfer_recovery.sh` 需要 Go、Bash，以及 `sha256sum` 或 `shasum`（macOS 自带）。它会在临时目录构建并启动真实服务进程，通过 CLI 上传含中文文件名的文件并比对 SHA-256，重启服务后再完成一次传输；结束时会清理临时文件。上面的 Go 冒烟命令会进一步验证服务端重启后的续传进度、CLI 完成提示和接收文件内容。
 
 真实浏览器验证需要 Node.js、npm、Chromium 和 `unzip`（仅下载队列验证需要）。先安装锁定的 Node 依赖；没有 Chromium 时可运行 `npx playwright install chromium`。若运行环境已通过 `PLAYWRIGHT_BROWSERS_PATH` 提供 Chromium，可直接复用，无需重复下载浏览器：
 
