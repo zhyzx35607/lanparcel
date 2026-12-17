@@ -149,6 +149,14 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/favicon.ico" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			methodNotAllowed(w)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/s/") {
 		s.publicShortLink(w, r)
 		return
