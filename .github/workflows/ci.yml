@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches:
-      - main
+      - '**'
   pull_request:
     branches:
       - main
@@ -38,7 +38,8 @@ jobs:
         include:
           - goos: linux
             goarch: amd64
-          - goos: darwin
+          - os: ubuntu-latest
+            goos: darwin
             goarch: arm64
           - goos: windows
             goarch: amd64
