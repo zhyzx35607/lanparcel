@@ -1,0 +1,33 @@
+{
+  "audit": "真实网页入口移动端多文件上传冒烟",
+  "entry": "/",
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "filesSelected": 3,
+  "injectedFailures": 1,
+  "uploadRequests": {
+    "sample-success.txt": 1,
+    "sample-retry.txt": 2,
+    "sample-collision.txt": 1
+  },
+  "resultsVisiblePerItem": true,
+  "retryOnlyFailedItem": true,
+  "successfulFileDownloadByteEqual": true,
+  "downloadedBytesSha256": {
+    "successfulFile": "2465eae8c2afe48cda9831a10ac46be0ceae68e66d116d1fa1719f478409634b",
+    "renamedDuplicate": "830cf591f2ce970a607fca25e5ad7b4a96afd1c971a948f5c8ad00a96b7921c4",
+    "preservedOriginal": "b3af5d3baa7cefa2c20b153b185d7d5bb09a0adf096a461bdf99e9488b44636d"
+  },
+  "duplicateName": {
+    "original": "sample-collision.txt",
+    "newUploadStoredAs": "sample-collision (1).txt",
+    "originalPreserved": true,
+    "newUploadDownloadByteEqual": true,
+    "originalDownloadByteEqual": true
+  },
+  "screenshot": "mobile-results.png",
+  "screenshotSha256": "def398cf4deca6a255f99b3a89a8ab76fd48946fe97d24537bf59797b9b946be",
+  "accessTokenRecorded": false
+}

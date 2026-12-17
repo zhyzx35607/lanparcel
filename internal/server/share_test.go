@@ -70,6 +70,81 @@ func TestUploadCreatesPublicShareAndQRCode(t *testing.T) {
 	}
 }
 
+func TestRepeatedSingleFileUploadsPreserveSameNamedFiles(t *testing.T) {
+	root := t.TempDir()
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	postUpload := func(contents []byte) uploadResponse {
+		t.Helper()
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		part, err := writer.CreateFormFile("files", "same.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(contents); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		response := call(handler, http.MethodPost, "/api/upload?expiresIn=24h", &body, writer.FormDataContentType(), true)
+		if response.Code != http.StatusCreated {
+			t.Fatalf("上传失败：HTTP %d，%s", response.Code, response.Body.String())
+		}
+		var result uploadResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+			t.Fatalf("解析上传响应失败：%v；内容=%s", err, response.Body.String())
+		}
+		if len(result.Files) != 1 {
+			t.Fatalf("上传响应文件数错误：%+v", result.Files)
+		}
+		return result
+	}
+
+	wants := [][]byte{[]byte("first upload"), []byte("second upload")}
+	first, second := postUpload(wants[0]), postUpload(wants[1])
+	if first.Files[0].Name != "same.txt" || second.Files[0].Name != "same (1).txt" || first.Files[0].Path == second.Files[0].Path {
+		t.Fatalf("重名上传应分配不同路径且递增重命名：first=%+v second=%+v", first.Files[0], second.Files[0])
+	}
+	if first.ShareID == "" || second.ShareID == "" || first.ShareID == second.ShareID {
+		t.Fatalf("每次上传应创建独立分享：first=%q second=%q", first.ShareID, second.ShareID)
+	}
+
+	for index, result := range []uploadResponse{first, second} {
+		file := result.Files[0]
+		got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file.Path)))
+		if err != nil || !bytes.Equal(got, wants[index]) {
+			t.Fatalf("上传文件内容被覆盖：path=%q err=%v content=%q", file.Path, err, got)
+		}
+		metadata := call(handler, http.MethodGet, "/api/public-share/"+result.ShareID, nil, "", false)
+		if metadata.Code != http.StatusOK {
+			t.Fatalf("读取上传分享失败：HTTP %d，%s", metadata.Code, metadata.Body.String())
+		}
+		var share publicShareMetadata
+		if err := json.Unmarshal(metadata.Body.Bytes(), &share); err != nil || len(share.Files) != 1 {
+			t.Fatalf("分享应仅包含本次上传文件：err=%v share=%+v", err, share)
+		}
+		download := call(handler, http.MethodGet, routePath(t, share.Files[0].DownloadURL), nil, "", false)
+		if download.Code != http.StatusOK || !bytes.Equal(download.Body.Bytes(), wants[index]) {
+			t.Fatalf("本次上传分享下载内容错误：HTTP %d 内容=%q", download.Code, download.Body.Bytes())
+		}
+	}
+
+	history := call(handler, http.MethodGet, "/api/recent-transfers", nil, "", true)
+	var listed struct {
+		Items []struct {
+			Name string `json:"name"`
+		} `json:"items"`
+	}
+	if history.Code != http.StatusOK || json.Unmarshal(history.Body.Bytes(), &listed) != nil || len(listed.Items) != 2 {
+		t.Fatalf("两次成功上传应各自产生最近传输记录：HTTP %d，%s", history.Code, history.Body.String())
+	}
+}
+
 func TestPublicMediaPreviewsSupportRangesAndKeepTextAsDownload(t *testing.T) {
 	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
 	if err != nil {
