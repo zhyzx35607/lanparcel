@@ -345,6 +345,10 @@ func TestExpiredTextShareHidesContentsAndRejectsDownloads(t *testing.T) {
 	if downloading.Code != http.StatusGone {
 		t.Fatalf("过期分享下载应被拒绝：HTTP %d，%s", downloading.Code, downloading.Body.String())
 	}
+	alias := call(handler, http.MethodGet, "/api/share/"+url.PathEscape(expired.ID), nil, "", false)
+	if alias.Code != http.StatusGone {
+		t.Fatalf("过期分享详情别名应被拒绝：HTTP %d，%s", alias.Code, alias.Body.String())
+	}
 	qr := call(handler, http.MethodGet, "/api/share/"+url.PathEscape(expired.ID)+"/qr.png", nil, "", false)
 	if qr.Code != http.StatusGone {
 		t.Fatalf("过期分享二维码应停止提供：HTTP %d，%s", qr.Code, qr.Body.String())

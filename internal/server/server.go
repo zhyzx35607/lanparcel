@@ -1041,6 +1041,10 @@ func (s *server) publicShareAlias(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if !s.shareAvailable(share, time.Now()) {
+		shareExpired(w)
+		return
+	}
 	if r.Method == http.MethodHead {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)

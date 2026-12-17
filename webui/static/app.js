@@ -1554,7 +1554,7 @@
   $('#file-input').addEventListener('change', (event) => enqueueFiles(event.target.files));
   $('#refresh').addEventListener('click', () => { loadFiles(); loadTextNotes(); });
   $('#text-note-refresh').addEventListener('click', loadTextNotes);
-  $('#create-text-share').addEventListener('click', async (event) => {
+  $('#create-note-text-share').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     const text = $('#text-body').value;
     if (!text.trim()) {
