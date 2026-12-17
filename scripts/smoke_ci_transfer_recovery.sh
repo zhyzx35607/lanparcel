@@ -44,7 +44,7 @@ while (($# > 0)); do
   esac
 done
 
-for command_name in go mktemp awk sed grep head cp find date; do
+for command_name in go mktemp awk sed grep head cp date; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
     printf '冒烟验证失败：找不到必需命令 %s\n' "$command_name" >&2
     exit 1
@@ -52,13 +52,31 @@ for command_name in go mktemp awk sed grep head cp find date; do
 done
 
 if command -v sha256sum >/dev/null 2>&1; then
-  hash_command=sha256sum
+  checksum_tool=sha256sum
 elif command -v shasum >/dev/null 2>&1; then
-  hash_command=shasum
+  checksum_tool=shasum
 else
-  printf '冒烟验证失败：找不到 sha256sum 或 shasum\n' >&2
+  printf '冒烟验证失败：找不到必需的 SHA-256 命令（sha256sum 或 shasum）\n' >&2
   exit 1
 fi
+
+directory_is_empty() {
+  local entry
+  for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    if [[ -e "$entry" || -L "$entry" ]]; then
+      return 1
+    fi
+  done
+  return 0
+}
+
+sha256_file() {
+  if [[ "$checksum_tool" == sha256sum ]]; then
+    sha256sum "$1" | awk '{ print $1 }'
+  else
+    shasum -a 256 "$1" | awk '{ print $1 }'
+  fi
+}
 
 temporary_directory=$(mktemp -d "${TMPDIR:-/tmp}/lanparcel-smoke.XXXXXX")
 output_directory=''
@@ -69,7 +87,7 @@ if [[ -n "$requested_output_directory" ]]; then
     output_directory="$PWD/$requested_output_directory"
   fi
   mkdir -p -- "$output_directory"
-  if [[ -n "$(find "$output_directory" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+  if ! directory_is_empty "$output_directory"; then
     printf '冒烟验证失败：证据目录必须为空：%s\n' "$output_directory" >&2
     rm -rf -- "$temporary_directory"
     exit 2
@@ -215,7 +233,7 @@ fail() {
     printf 'Git：'; git --version
   fi
   printf 'Bash：'; bash --version | head -n 1
-  printf 'SHA-256 工具：%s\n' "$hash_command"
+  printf 'SHA-256 工具：%s\n' "$checksum_tool"
 } >"$temporary_directory/tool-versions.raw.log"
 record_event '开始真实文件传输与重启恢复验证'
 
@@ -285,13 +303,8 @@ upload_and_verify() {
 
   [[ -f "$received_path" ]] || fail "$label 上传文件没有落盘"
 
-  if [[ "$hash_command" == sha256sum ]]; then
-    expected_hash=$(sha256sum "$source_path" | awk '{print $1}')
-    actual_hash=$(sha256sum "$received_path" | awk '{print $1}')
-  else
-    expected_hash=$(shasum -a 256 "$source_path" | awk '{print $1}')
-    actual_hash=$(shasum -a 256 "$received_path" | awk '{print $1}')
-  fi
+  expected_hash=$(sha256_file "$source_path")
+  actual_hash=$(sha256_file "$received_path")
   [[ "$expected_hash" == "$actual_hash" ]] || \
     fail "$label 接收文件 SHA-256 不匹配"
   printf '%s\t%s\t%s\t%s\t匹配\n' \

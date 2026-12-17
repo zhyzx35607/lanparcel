@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches:
-      - main
+      - '**'
   pull_request:
     branches:
       - main
@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   test:
+    timeout-minutes: 6
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -31,13 +32,15 @@ jobs:
         run: go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 
   build:
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       matrix:
         include:
           - goos: linux
             goarch: amd64
-          - goos: darwin
+          - os: ubuntu-latest
+            goos: darwin
             goarch: arm64
           - goos: windows
             goarch: amd64
@@ -49,8 +52,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: 构建可执行程序
+      - name: 构建目标程序
+        if: matrix.goos != 'darwin'
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+        run: go build .
+      - name: 交叉构建 macOS ARM64 程序
+        if: matrix.goos == 'darwin'
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
         run: go build .

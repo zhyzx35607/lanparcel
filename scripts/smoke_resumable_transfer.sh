@@ -44,8 +44,8 @@ require_command() {
 header_value() {
   local header_file=$1
   local header_name=$2
-  awk -v wanted="${header_name,,}" '
-    BEGIN { FS = ":" }
+  awk -v wanted="$header_name" '
+    BEGIN { FS = ":"; wanted = tolower(wanted) }
     tolower($1) == wanted {
       sub(/^[^:]*:[[:space:]]*/, "")
       gsub(/\r/, "")
@@ -140,22 +140,15 @@ CREATE_STATUS=$(curl --silent --show-error --max-time 15 \
   -o "$UPLOAD_RESPONSE" -w '%{http_code}' \
   "$BASE_URL/api/uploads") || fail '创建续传上传会话时连接失败'
 [[ "$CREATE_STATUS" == 201 ]] || fail "创建续传上传会话返回 HTTP $CREATE_STATUS：$(cat "$UPLOAD_RESPONSE")"
-readarray -t UPLOAD_METADATA < <(python3 - "$UPLOAD_RESPONSE" <<'PY'
+IFS='|' read -r SESSION_ID INITIAL_OFFSET SESSION_SIZE CHUNK_SIZE < <(python3 - "$UPLOAD_RESPONSE" <<'PY'
 import json
 import sys
 
 with open(sys.argv[1], encoding="utf-8") as response:
     value = json.load(response)
-print(value.get("id", ""))
-print(value.get("offset", ""))
-print(value.get("size", ""))
-print(value.get("chunkSize", ""))
+print("|".join(str(value.get(key, "")) for key in ("id", "offset", "size", "chunkSize")))
 PY
 )
-SESSION_ID=${UPLOAD_METADATA[0]:-}
-INITIAL_OFFSET=${UPLOAD_METADATA[1]:-}
-SESSION_SIZE=${UPLOAD_METADATA[2]:-}
-CHUNK_SIZE=${UPLOAD_METADATA[3]:-}
 [[ "$SESSION_ID" =~ ^[A-Za-z0-9_-]+$ ]] || fail '上传会话响应缺少有效 id'
 [[ "$INITIAL_OFFSET" == 0 && "$SESSION_SIZE" == "$SIZE_BYTES" ]] || fail '上传会话返回的初始 offset 或文件大小不正确'
 [[ "$CHUNK_SIZE" =~ ^[0-9]+$ ]] && (( CHUNK_SIZE > 0 && CHUNK_SIZE <= 4194304 )) \
