@@ -1554,28 +1554,6 @@
   $('#file-input').addEventListener('change', (event) => enqueueFiles(event.target.files));
   $('#refresh').addEventListener('click', () => { loadFiles(); loadTextNotes(); });
   $('#text-note-refresh').addEventListener('click', loadTextNotes);
-  $('#create-text-share').addEventListener('click', async (event) => {
-    const button = event.currentTarget;
-    const text = $('#text-body').value;
-    if (!text.trim()) {
-      $('#share-error').textContent = '请输入要分享的文字。';
-      $('#share-error').hidden = false;
-      return;
-    }
-    button.disabled = true;
-    $('#share-error').hidden = true;
-    try {
-      await createShare([], '文字分享', `text-${Date.now()}`, {
-        text,
-        ...readShareExpiry('text'),
-      });
-    } catch (failure) {
-      $('#share-error').textContent = `创建文字分享失败：${failure.message}`;
-      $('#share-error').hidden = false;
-    } finally {
-      button.disabled = false;
-    }
-  });
   $('#text-note-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const submit = $('#send-text-note');

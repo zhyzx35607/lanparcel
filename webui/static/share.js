@@ -324,6 +324,7 @@
     $('#share-download-queue').hidden = true;
     setQueueStatus(closed ? '分享已结束，队列下载已关闭。' : '分享已到期，队列下载已关闭。', true);
     $('#print-card-panel').hidden = true;
+    $('#public-share-text-panel').hidden = true;
     $('#public-share-text').textContent = '';
     $('#public-share-text').hidden = true;
     renderFiles([], closed ? '分享已结束，下载入口已关闭。' : '分享已到期，下载入口已关闭。');
@@ -513,9 +514,9 @@
     document.title = `${share.name || (textShare ? '文字分享' : '文件分享')} · Lanparcel`;
     $('#share-title').textContent = share.name || (textShare ? '文字分享' : '文件分享');
     const count = Number(share.itemCount ?? share.item_count ?? files.length);
-    const isTextShare = share.type === 'text';
-    $('#share-summary').textContent = isTextShare
-      ? '文字分享 · 可用手机扫码打开并查看内容'
+    const isTextShare = Boolean(textShare);
+    $('#share-summary').textContent = textShare
+      ? `${textShare.kind}分享 · 可用手机扫码打开并查看内容`
       : `共 ${count} 项 · 可先预览照片、试听音频，再选择文件下载`;
     $('#public-share-url').value = shortURL;
     const expiresAt = share.expiresAt || share.expires_at;
@@ -537,8 +538,10 @@
     downloadAll.href = zipURL;
     downloadAll.hidden = files.length < 2;
     const textContent = $('#public-share-text');
-    textContent.textContent = isTextShare ? (share.text || '') : '';
+    textContent.textContent = textShare ? textShare.content : '';
     textContent.hidden = !isTextShare;
+    $('#public-share-text-panel').hidden = !isTextShare;
+    textContent.classList.toggle('is-code', Boolean(textShare?.isCode));
     if (isTextShare) renderFiles([], null);
     else renderFiles(files);
     $('#public-share').hidden = false;

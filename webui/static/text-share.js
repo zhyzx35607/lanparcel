@@ -10,6 +10,9 @@
   const result = document.querySelector('#text-share-result');
   const status = document.querySelector('#text-share-status');
   const recent = document.querySelector('#recent-text-shares');
+  const noteContentInput = document.querySelector('#text-body');
+  const noteExpiryInput = document.querySelector('#text-note-share-expiry');
+  const noteShareButton = document.querySelector('#create-note-text-share');
 
   function absoluteURL(value, fallback = '') {
     try { return new URL(value || fallback, location.origin).href; }
@@ -115,6 +118,29 @@
     return item;
   }
 
+  async function createTextShare(text, kind, shareExpiration, submit, clearInput) {
+    if (!text.trim()) {
+      showStatus('请输入要分享的内容。', true);
+      return;
+    }
+
+    submit.disabled = true;
+    try {
+      const share = await requestJSON('/api/text-shares', {
+        method: 'POST',
+        body: JSON.stringify({ text, kind, ...shareExpiration }),
+      });
+      renderResult(share);
+      if (clearInput) clearInput.value = '';
+      showStatus('文字分享已创建，可以复制地址或扫码打开。');
+      await loadRecent();
+    } catch (error) {
+      showStatus(`创建失败：${error.message}`, true);
+    } finally {
+      submit.disabled = false;
+    }
+  }
+
   async function loadRecent() {
     const refresh = document.querySelector('#refresh-text-shares');
     refresh.disabled = true;
@@ -147,43 +173,31 @@
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const text = contentInput.value;
-    if (!text.trim()) {
-      showStatus('请输入要分享的内容。', true);
-      contentInput.focus();
-      return;
-    }
-
-    const submit = document.querySelector('#create-text-share');
-    const input = {
-      text,
-      kind: typeInput.value,
-      shareExpiresIn: expiryInput.value,
-    };
+    let shareExpiration = { shareExpiresIn: expiryInput.value };
     if (expiryInput.value === 'custom') {
       if (!customExpiryInput.value) {
         showStatus('请选择自定义失效时间。', true);
         customExpiryInput.focus();
         return;
       }
-      input.shareExpiresAt = new Date(customExpiryInput.value).toISOString();
+      shareExpiration = { shareExpiresAt: new Date(customExpiryInput.value).toISOString() };
     }
+    await createTextShare(
+      contentInput.value,
+      typeInput.value,
+      shareExpiration,
+      form.querySelector('[type="submit"]'),
+      contentInput,
+    );
+  });
 
-    submit.disabled = true;
-    try {
-      const share = await requestJSON('/api/text-shares', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      });
-      renderResult(share);
-      contentInput.value = '';
-      showStatus('文字分享已创建，可以复制地址或扫码打开。');
-      await loadRecent();
-    } catch (error) {
-      showStatus(`创建失败：${error.message}`, true);
-    } finally {
-      submit.disabled = false;
-    }
+  noteShareButton.addEventListener('click', () => {
+    void createTextShare(
+      noteContentInput.value,
+      'text',
+      { shareExpiresIn: noteExpiryInput.value },
+      noteShareButton,
+    );
   });
 
   document.querySelector('#copy-text-share-url').addEventListener('click', (event) => {
