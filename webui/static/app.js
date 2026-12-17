@@ -79,14 +79,14 @@
     const preview = document.createElement('img');
     preview.className = 'share-qr-preview';
     preview.src = qr;
-    preview.alt = '分享链接二维码';
+    preview.alt = '文件下载页面二维码';
     preview.loading = 'lazy';
 
     const details = document.createElement('div');
     details.className = 'share-result-details';
     const hint = document.createElement('span');
     hint.className = 'share-mobile-hint';
-    hint.textContent = '手机扫码即可打开分享页面';
+    hint.textContent = '手机扫码即可打开文件下载页面';
     const link = document.createElement('a');
     link.className = 'share-short-link';
     link.href = url;
@@ -98,7 +98,7 @@
     const copy = document.createElement('button');
     copy.type = 'button';
     copy.className = 'text-button share-copy';
-    copy.textContent = '复制短链接';
+    copy.textContent = '复制接收地址';
     copy.addEventListener('click', async () => {
       try {
         if (!navigator.clipboard?.writeText) throw new Error('当前浏览器不支持直接复制');
@@ -114,7 +114,7 @@
         field.select();
         copy.textContent = '链接已选中，请复制';
       }
-      window.setTimeout(() => { copy.textContent = '复制短链接'; }, 1800);
+      window.setTimeout(() => { copy.textContent = '复制接收地址'; }, 1800);
     });
     const download = document.createElement('a');
     download.className = 'text-button share-qr-download';
@@ -325,7 +325,7 @@
       title.textContent = share.name;
       const mobileHint = document.createElement('span');
       mobileHint.className = 'share-mobile-hint';
-      mobileHint.textContent = '用手机扫码即可打开分享页面';
+      mobileHint.textContent = '用手机扫码即可打开文件下载页面';
       const expiry = document.createElement('small');
       expiry.className = 'share-expiration';
       expiry.textContent = share.expiresAt ? expirationText(share.expiresAt) : '不限期';
@@ -338,12 +338,12 @@
       input.type = 'url';
       input.readOnly = true;
       input.value = share.url;
-      input.setAttribute('aria-label', '分享短链接');
+      input.setAttribute('aria-label', '文件接收地址');
       const copy = document.createElement('button');
       copy.type = 'button';
       copy.className = 'button button-primary share-copy';
       copy.dataset.url = share.url;
-      copy.textContent = '复制短链接';
+      copy.textContent = '复制接收地址';
       linkRow.append(input, copy);
 
       const qrActions = document.createElement('div');
@@ -356,7 +356,7 @@
       const qr = document.createElement('img');
       qr.className = 'share-qr-image';
       qr.src = share.qrURL;
-      qr.alt = '分享链接二维码';
+      qr.alt = '文件下载页面二维码';
       qrLink.append(qr);
       const qrDownload = document.createElement('a');
       qrDownload.className = 'text-button share-qr-download';
@@ -369,7 +369,7 @@
       open.href = share.url;
       open.target = '_blank';
       open.rel = 'noreferrer';
-      open.textContent = '打开分享页面';
+      open.textContent = '打开文件下载页面';
       qrActions.append(qrLink, qrDownload, open);
 
       const managementStatus = document.createElement('small');
@@ -431,7 +431,7 @@
       const hint = card.querySelector('.share-expiration');
       hint.textContent = '链接已选中，请使用设备的复制操作。';
     }
-    window.setTimeout(() => { button.textContent = '复制短链接'; }, 1800);
+    window.setTimeout(() => { button.textContent = '复制接收地址'; }, 1800);
   }
 
   function refreshExpirationLabels() {
