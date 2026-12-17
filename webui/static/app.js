@@ -18,6 +18,7 @@
   let folderProgress = 0;
   let folderUploading = false;
   let archiveDownloading = false;
+  let receiveAddressURL = '';
 
   function apiURL(path, params = {}) {
     const query = new URLSearchParams(params);
@@ -38,6 +39,35 @@
     const response = await fetch(url, { credentials: 'same-origin', ...options });
     if (!response.ok) throw new Error(await readError(response));
     return response.json();
+  }
+
+  async function loadReceiveAddress() {
+    const content = $('#receive-address-content');
+    const status = $('#receive-address-status');
+    const qr = $('#receive-address-qr');
+    content.hidden = true;
+    qr.hidden = true;
+    status.hidden = false;
+    status.classList.remove('is-error');
+    status.textContent = '正在获取接收地址…';
+
+    try {
+      const data = await requestJSON(apiURL('/api/receive-address'));
+      if (typeof data?.url !== 'string' || !data.url.trim() || typeof data?.qrURL !== 'string' || !data.qrURL.trim()) {
+        throw new Error('接收地址数据无效');
+      }
+
+      receiveAddressURL = new URL(data.url, location.origin).href;
+      $('#receive-address-url').value = receiveAddressURL;
+      qr.src = new URL(data.qrURL, location.origin).href;
+      content.hidden = false;
+      qr.hidden = false;
+      status.hidden = true;
+    } catch (_) {
+      receiveAddressURL = '';
+      status.textContent = '接收地址暂不可用，请稍后刷新页面重试。';
+      status.classList.add('is-error');
+    }
   }
 
   function normalizeEntry(item) {
@@ -1835,6 +1865,32 @@
       refreshExpirationLabels();
     }
   });
+  $('#receive-address-copy').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const status = $('#receive-address-status');
+    status.classList.remove('is-error');
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard API unavailable');
+      await navigator.clipboard.writeText(receiveAddressURL);
+      button.textContent = '已复制';
+      status.textContent = '接收地址已复制。';
+    } catch (_) {
+      const input = $('#receive-address-url');
+      input.focus();
+      input.select();
+      status.textContent = '无法自动复制，请手动复制已选中的地址。';
+    }
+    status.hidden = false;
+    window.setTimeout(() => { button.textContent = '复制地址'; }, 1800);
+  });
+  $('#receive-address-qr').addEventListener('error', () => {
+    if (!receiveAddressURL) return;
+    const status = $('#receive-address-status');
+    status.hidden = false;
+    status.classList.remove('is-error');
+    status.textContent = '二维码暂不可用，请复制地址到手机浏览器。';
+    $('#receive-address-qr').hidden = true;
+  });
   refreshExpirationLabels();
   window.setInterval(refreshExpirationLabels, 60000);
   try { $('#text-device').value = localStorage.getItem('lanparcel-device-name') || ''; } catch (_) {}
@@ -1844,4 +1900,5 @@
   loadFiles();
   loadRequests();
   loadRecentTransfers();
+  loadReceiveAddress();
 })();

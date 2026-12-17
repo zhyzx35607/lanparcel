@@ -39,6 +39,7 @@ const tokenCookie = "lanparcel_token"
 type server struct {
 	root         string
 	token        string
+	receiveURL   string
 	files        http.Handler
 	texts        *text_transfer.Store
 	expiration   *file_expiration.Store
@@ -49,6 +50,12 @@ type server struct {
 	requests     map[string]*uploadRequestState
 	uploadMu     sync.RWMutex
 	uploads      map[string]*resumableUpload
+}
+
+// Config supplies runtime information that is only available after the
+// listener has been created.
+type Config struct {
+	ReceiveURL string
 }
 
 const (
@@ -104,6 +111,12 @@ type resumableUploadListItem struct {
 // New creates a file-transfer handler rooted at dir. assets must contain the
 // web interface at its filesystem root (including index.html).
 func New(dir, token string, assets fs.FS) (http.Handler, error) {
+	return NewWithConfig(dir, token, assets, Config{})
+}
+
+// NewWithConfig creates a file-transfer handler with optional runtime
+// information such as the authenticated LAN receive URL.
+func NewWithConfig(dir, token string, assets fs.FS, config Config) (http.Handler, error) {
 	if token == "" {
 		return nil, errors.New("访问口令不能为空")
 	}
@@ -138,7 +151,7 @@ func New(dir, token string, assets fs.FS) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("初始化最近传输: %w", err)
 	}
-	s := &server{root: root, token: token, requests: make(map[string]*uploadRequestState), uploads: make(map[string]*resumableUpload), texts: texts, expiration: expiration, shares: shares, recent: recent, textTransfer: textTransfer}
+	s := &server{root: root, token: token, receiveURL: config.ReceiveURL, requests: make(map[string]*uploadRequestState), uploads: make(map[string]*resumableUpload), texts: texts, expiration: expiration, shares: shares, recent: recent, textTransfer: textTransfer}
 	if err := s.loadResumableUploads(); err != nil {
 		return nil, fmt.Errorf("初始化断点上传: %w", err)
 	}
@@ -308,6 +321,10 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/api/receive-address":
+		s.receiveAddress(w, r)
+	case "/api/receive-address/qr.png":
+		s.receiveQR(w, r)
 	case "/api/recent-transfers":
 		s.recentTransfers(w, r)
 	case "/api/share-links":
@@ -419,6 +436,58 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.NotFound(w, r)
+	}
+}
+
+func (s *server) receiveAddress(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w)
+		return
+	}
+	if s.receiveURL == "" {
+		http.Error(w, "接收地址不可用", http.StatusServiceUnavailable)
+		return
+	}
+
+	receiveURL, err := url.Parse(s.receiveURL)
+	if err != nil || !receiveURL.IsAbs() || receiveURL.Host == "" {
+		http.Error(w, "接收地址配置无效", http.StatusInternalServerError)
+		return
+	}
+	qrURL := *receiveURL
+	qrURL.Path = "/api/receive-address/qr.png"
+	qrURL.RawPath = ""
+	query := qrURL.Query()
+	query.Set("token", s.token)
+	qrURL.RawQuery = query.Encode()
+
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, struct {
+		URL   string `json:"url"`
+		QRURL string `json:"qrURL"`
+	}{URL: s.receiveURL, QRURL: qrURL.String()})
+}
+
+func (s *server) receiveQR(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		methodNotAllowed(w)
+		return
+	}
+	if s.receiveURL == "" {
+		http.Error(w, "接收地址不可用", http.StatusServiceUnavailable)
+		return
+	}
+	image, err := qr_share.PNG(s.receiveURL)
+	if err != nil {
+		http.Error(w, "生成二维码失败", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Content-Disposition", `inline; filename="lanparcel-receive-qr.png"`)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = w.Write(image)
 	}
 }
 

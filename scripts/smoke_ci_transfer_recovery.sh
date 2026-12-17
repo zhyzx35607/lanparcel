@@ -261,7 +261,7 @@ start_server() {
   local endpoint=''
   for _ in {1..300}; do
     if [[ -s "$server_log" ]]; then
-      endpoint=$(grep -Eo '访问地址：http://127\.0\.0\.1:[0-9]+\?token=[^[:space:]]+' "$server_log" \
+      endpoint=$(grep -Eo '访问地址：http://127\.0\.0\.1:[0-9]+/?\?token=[^[:space:]]+' "$server_log" \
         | head -n 1 | sed 's/^访问地址：//' || true)
       if [[ -n "$endpoint" ]]; then
         break
@@ -277,6 +277,7 @@ start_server() {
 
   [[ -n "$endpoint" ]] || fail '等待服务地址超时'
   server_base=${endpoint%%\?*}
+  server_base=${server_base%/}
   server_token=${endpoint#*\?token=}
   [[ -n "$server_base" && -n "$server_token" ]] || fail '服务地址缺少必要参数'
   record_event "接收服务 #$server_log_index 已监听；访问地址凭据仅用于本次进程通信"

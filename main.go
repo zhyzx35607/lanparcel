@@ -420,18 +420,19 @@ func serve(args []string) error {
 	if err != nil {
 		return fmt.Errorf("生成访问口令失败：%w", err)
 	}
-	handler, err := server.New(absDir, token, webui.FS())
-	if err != nil {
-		return fmt.Errorf("初始化服务失败：%w", err)
-	}
-
 	listener, err := net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(*port)))
 	if err != nil {
 		return fmt.Errorf("监听端口失败：%w", err)
 	}
+	defer listener.Close()
 	actualPort := listener.Addr().(*net.TCPAddr).Port
-	loopbackURL := fmt.Sprintf("http://127.0.0.1:%d?token=%s", actualPort, token)
-	lanURL := fmt.Sprintf("http://%s?token=%s", net.JoinHostPort(advertiseIP.String(), strconv.Itoa(actualPort)), token)
+	query := url.Values{"token": []string{token}}
+	loopbackURL := (&url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(actualPort)), Path: "/", RawQuery: query.Encode()}).String()
+	lanURL := (&url.URL{Scheme: "http", Host: net.JoinHostPort(advertiseIP.String(), strconv.Itoa(actualPort)), Path: "/", RawQuery: query.Encode()}).String()
+	handler, err := server.NewWithConfig(absDir, token, webui.FS(), server.Config{ReceiveURL: lanURL})
+	if err != nil {
+		return fmt.Errorf("初始化服务失败：%w", err)
+	}
 
 	fmt.Printf("分享目录：%s\n", absDir)
 	fmt.Printf("访问口令：%s\n", token)
@@ -439,7 +440,6 @@ func serve(args []string) error {
 	fmt.Printf("局域网地址：%s\n", lanURL)
 	fmt.Println("请在同一局域网内用手机扫描下方二维码，或打开局域网地址：")
 	if err := printQR(lanURL); err != nil {
-		_ = listener.Close()
 		return fmt.Errorf("生成二维码失败：%w", err)
 	}
 	fmt.Println("按 Ctrl+C 停止服务。")
