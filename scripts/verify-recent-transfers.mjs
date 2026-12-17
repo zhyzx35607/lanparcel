@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(process.env.PLAYWRIGHT_REQUIRE_FROM ?? import.meta.url);
+const { chromium } = require('playwright');
 const redactDiagnostics = (value) => value
   .replace(/访问口令：[^\s]+/g, '访问口令：[已脱敏]')
   .replace(/([?&]token=)[^\s&]*/g, '$1[已脱敏]');
-const temporaryDirectory = await fs.mkdtemp(path.join(repositoryRoot, '.tmp-recent-transfers-'));
+const temporaryDirectory = path.resolve(await fs.mkdtemp(path.join(os.tmpdir(), 'lanparcel-recent-transfers-')));
 const tempDirectory = path.join(temporaryDirectory, 'tmp');
-process.env.TMPDIR = tempDirectory;
 const shareDirectory = path.join(temporaryDirectory, 'share');
 const fixturePath = path.join(temporaryDirectory, '最近传输示例.txt');
 const binaryPath = path.join(temporaryDirectory, 'lanparcel');
@@ -23,7 +25,7 @@ const runtimeEnv = {
   TMPDIR: tempDirectory,
   TEMP: tempDirectory,
   TMP: tempDirectory,
-  GOCACHE: path.join(temporaryDirectory, 'go-cache'),
+  GOCACHE: process.env.GOCACHE ?? path.join(temporaryDirectory, 'go-cache'),
   GOTMPDIR: tempDirectory,
 };
 
@@ -89,6 +91,23 @@ const waitForImage = async (image) => image.evaluate((node) => new Promise((reso
   node.addEventListener('error', () => reject(new Error('分享二维码加载失败')), { once: true });
 }));
 
+const browserIssues = { console: [], page: [], http: [], responses: [] };
+const watchPage = (page) => {
+  page.on('console', (message) => {
+    if (message.type() === 'error') {
+      browserIssues.console.push(`${redactDiagnostics(message.text())} ${message.location().url}`.trim());
+    }
+  });
+  page.on('pageerror', (error) => browserIssues.page.push(redactDiagnostics(error.message)));
+  page.on('response', (response) => {
+    if (response.status() >= 400) browserIssues.responses.push(`${response.status()} ${redactDiagnostics(response.url())}`);
+    if (response.status() >= 500) {
+      browserIssues.http.push(`${response.status()} ${redactDiagnostics(response.url())}`);
+    }
+  });
+  return page;
+};
+
 let browser;
 let server;
 try {
@@ -104,15 +123,16 @@ try {
   server = started.server;
   browser = await chromium.launch({
     headless: true,
-    env: runtimeEnv,
+    env: {
+      ...runtimeEnv,
+      ...(process.env.PLAYWRIGHT_TMPDIR ? { TMPDIR: process.env.PLAYWRIGHT_TMPDIR } : {}),
+    },
     ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
       ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
       : {}),
   });
   const firstContext = await browser.newContext({ acceptDownloads: true });
-  const firstPage = await firstContext.newPage();
-  const pageErrors = [];
-  firstPage.on('pageerror', (error) => pageErrors.push(error.message));
+  const firstPage = watchPage(await firstContext.newPage());
   await firstPage.goto(started.url, { waitUntil: 'networkidle' });
   await firstPage.locator('#file-input').setInputFiles(fixturePath);
 
@@ -137,8 +157,7 @@ try {
   started = await startServer();
   server = started.server;
   const context = await browser.newContext({ acceptDownloads: true });
-  const ownerPage = await context.newPage();
-  ownerPage.on('pageerror', (error) => pageErrors.push(error.message));
+  const ownerPage = watchPage(await context.newPage());
   await ownerPage.goto(started.url, { waitUntil: 'networkidle' });
 
   const card = ownerPage.locator(`.recent-transfer-card[data-recent-id="${recentID}"]`);
@@ -154,8 +173,7 @@ try {
   const shareURL = await resultCard.locator('.share-link-input').inputValue();
   assert.ok(shareURL, '从最近记录再次分享后没有生成分享短链接');
 
-  const visitorPage = await context.newPage();
-  visitorPage.on('pageerror', (error) => pageErrors.push(error.message));
+  const visitorPage = watchPage(await context.newPage());
   await visitorPage.goto(shareURL, { waitUntil: 'networkidle' });
   assert.equal(await visitorPage.locator('#public-share-files .public-share-file').count(), 1,
     '再次分享的页面没有显示可下载文件');
@@ -184,7 +202,9 @@ try {
   assert.equal(await clearAllCard.locator('.recent-transfer-name').textContent(), path.basename(fixturePath));
   await ownerPage.locator('#clear-recent-transfers').click();
   await ownerPage.locator('#recent-transfers-empty').waitFor({ state: 'visible' });
-  assert.deepEqual(pageErrors, [], `浏览器页面报错：${pageErrors.join('; ')}`);
+  assert.deepEqual(browserIssues.console, [], `浏览器控制台错误：${browserIssues.console.join('; ')}；失败请求：${browserIssues.responses.join('; ')}`);
+  assert.deepEqual(browserIssues.page, [], `浏览器页面错误：${browserIssues.page.join('; ')}`);
+  assert.deepEqual(browserIssues.http, [], `浏览器 HTTP 5xx：${browserIssues.http.join('; ')}`);
 
   console.log(JSON.stringify({
     persistence: '程序重启后仍显示本地示例文件的最近分享记录',
@@ -193,6 +213,7 @@ try {
     missingSource: '源文件删除后显示中文状态并禁用再次分享',
     deletion: '删除单条记录后列表恢复为空状态',
     clearAll: '再次上传后清空全部记录，列表恢复为空状态',
+    browserErrors: '无控制台错误、页面异常或 HTTP 5xx',
   }, null, 2));
 } finally {
   try {
