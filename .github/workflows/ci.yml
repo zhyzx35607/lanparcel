@@ -33,13 +33,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - goos: linux
+          - os: ubuntu-latest
+            goos: linux
             goarch: amd64
-          - goos: darwin
+          - os: macos-latest
+            goos: darwin
             goarch: arm64
-          - goos: windows
+          - os: windows-latest
+            goos: windows
             goarch: amd64
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
