@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/makiuchi-d/gozxing"
+	qrreader "github.com/makiuchi-d/gozxing/qrcode"
 	"github.com/zhyzx35607/lanparcel/qr_share"
 	"github.com/zhyzx35607/lanparcel/text_transfer"
 	"github.com/zhyzx35607/lanparcel/webui"
@@ -512,6 +514,48 @@ func TestFolderUploadCreatesOneShareWithBatchDownload(t *testing.T) {
 	if metadata.ID != share.ShareID || metadata.ItemCount != len(want) || !sameStrings(gotNames, wantNames) {
 		t.Fatalf("文件夹分享未包含全部成员：%+v", metadata)
 	}
+	for index, file := range metadata.Files {
+		contents, ok := want[file.Name]
+		if !ok {
+			t.Fatalf("分享元数据包含未知文件：%q", file.Name)
+		}
+		expectedDownloadURL := "/api/public-share/" + share.ShareID + "/download/" + strconv.Itoa(index)
+		if file.DownloadURL != expectedDownloadURL {
+			t.Fatalf("文件下载地址与元数据索引不一致：got=%q want=%q", file.DownloadURL, expectedDownloadURL)
+		}
+		download := call(handler, http.MethodGet, routePath(t, file.DownloadURL), nil, "", false)
+		if download.Code != http.StatusOK || !bytes.Equal(download.Body.Bytes(), contents) {
+			t.Fatalf("文件 %q 下载内容不匹配：HTTP %d，内容=%q", file.Name, download.Code, download.Body.Bytes())
+		}
+		disposition, params, err := mime.ParseMediaType(download.Header().Get("Content-Disposition"))
+		if err != nil || disposition != "attachment" || params["filename"] != filepath.Base(file.Name) {
+			t.Fatalf("文件 %q 未作为附件返回：Content-Disposition=%q，err=%v", file.Name, download.Header().Get("Content-Disposition"), err)
+		}
+	}
+
+	aliasResponse := call(handler, http.MethodGet, "/api/share/"+url.PathEscape(share.ShareID), nil, "", false)
+	if aliasResponse.Code != http.StatusOK {
+		t.Fatalf("分享元数据兼容地址不可用：HTTP %d，%s", aliasResponse.Code, aliasResponse.Body.String())
+	}
+	var alias publicShareResponse
+	if err := json.Unmarshal(aliasResponse.Body.Bytes(), &alias); err != nil {
+		t.Fatalf("分享元数据兼容地址响应无效：%v", err)
+	}
+	var canonical publicShareResponse
+	if err := json.Unmarshal(metadataResponse.Body.Bytes(), &canonical); err != nil {
+		t.Fatalf("分享元数据响应无效：%v", err)
+	}
+	if !reflect.DeepEqual(alias, canonical) {
+		t.Fatalf("分享元数据兼容地址与公开地址不一致：canonical=%+v alias=%+v", canonical, alias)
+	}
+
+	qr := call(handler, http.MethodGet, routePath(t, metadata.QRURL), nil, "", false)
+	if qr.Code != http.StatusOK || !strings.HasPrefix(qr.Header().Get("Content-Type"), "image/png") {
+		t.Fatalf("文件夹分享二维码不可用：HTTP %d，Content-Type=%q", qr.Code, qr.Header().Get("Content-Type"))
+	}
+	if got := decodeQRCodeText(t, qr.Body.Bytes()); got != metadata.URL {
+		t.Fatalf("二维码内容与分享地址不一致：got=%q want=%q", got, metadata.URL)
+	}
 
 	archive := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID)+"/zip", nil, "", false)
 	if archive.Code != http.StatusOK || !strings.HasPrefix(archive.Header().Get("Content-Type"), "application/zip") {
@@ -590,6 +634,65 @@ func TestFolderUploadCreatesOneShareWithBatchDownload(t *testing.T) {
 	}
 	if !reflect.DeepEqual(gotSelected, wantSelected) {
 		t.Fatalf("选中项压缩内容不匹配：got=%q want=%q", gotSelected, wantSelected)
+	}
+}
+
+func TestPublicShareURLsHonorForwardedHTTPS(t *testing.T) {
+	root := t.TempDir()
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("files", "代理.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte("代理后的分享地址")
+	if _, err := part.Write(want); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/upload?expiresIn=24h", &body)
+	request.Host = "lanparcel.internal:8080"
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	request.Header.Set("X-Lanparcel-Token", "owner-secret")
+	request.Header.Set("X-Forwarded-Proto", "https")
+	request.Header.Set("X-Forwarded-Host", "lan.example.test:8443")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("代理 HTTPS 上传失败：HTTP %d，%s", response.Code, response.Body.String())
+	}
+	var uploaded uploadResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &uploaded); err != nil {
+		t.Fatalf("解析代理 HTTPS 上传响应失败：%v", err)
+	}
+	expectedShareURL := "https://lan.example.test:8443/s/" + uploaded.ShareID
+	expectedQRURL := "https://lan.example.test:8443/api/share/" + uploaded.ShareID + "/qr.png"
+	if uploaded.ShareURL != expectedShareURL || uploaded.QRURL != expectedQRURL {
+		t.Fatalf("代理 HTTPS 上传地址错误：shareURL=%q qrURL=%q", uploaded.ShareURL, uploaded.QRURL)
+	}
+
+	metadataRequest := httptest.NewRequest(http.MethodGet, "/api/public-share/"+url.PathEscape(uploaded.ShareID), nil)
+	metadataRequest.Host = "lanparcel.internal:8080"
+	metadataRequest.Header.Set("X-Forwarded-Proto", "https")
+	metadataRequest.Header.Set("X-Forwarded-Host", "lan.example.test:8443")
+	metadataResponse := httptest.NewRecorder()
+	handler.ServeHTTP(metadataResponse, metadataRequest)
+	if metadataResponse.Code != http.StatusOK {
+		t.Fatalf("代理 HTTPS 分享详情读取失败：HTTP %d，%s", metadataResponse.Code, metadataResponse.Body.String())
+	}
+	var metadata publicShareResponse
+	if err := json.Unmarshal(metadataResponse.Body.Bytes(), &metadata); err != nil {
+		t.Fatalf("解析代理 HTTPS 分享详情失败：%v", err)
+	}
+	if metadata.URL != expectedShareURL || metadata.ShareURL != expectedShareURL || metadata.QRURL != expectedQRURL || metadata.ZipURL != "https://lan.example.test:8443/s/"+uploaded.ShareID+"/zip" {
+		t.Fatalf("代理 HTTPS 分享详情地址错误：%+v", metadata)
 	}
 }
 
@@ -761,4 +864,30 @@ func routePath(t *testing.T, rawURL string) string {
 		t.Fatalf("分享地址无效：%q：%v", rawURL, err)
 	}
 	return parsed.RequestURI()
+}
+
+func decodeQRCodeText(t *testing.T, data []byte) string {
+	t.Helper()
+	decodedImage, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("二维码不是有效 PNG：%v", err)
+	}
+	bounds := decodedImage.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	pixels := make([]int, width*height)
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			r, g, b, _ := decodedImage.At(x+bounds.Min.X, y+bounds.Min.Y).RGBA()
+			pixels[y*width+x] = int((r>>8)<<16 | (g>>8)<<8 | b>>8)
+		}
+	}
+	bitmap, err := gozxing.NewBinaryBitmap(gozxing.NewHybridBinarizer(gozxing.NewRGBLuminanceSource(width, height, pixels)))
+	if err != nil {
+		t.Fatalf("读取二维码图像失败：%v", err)
+	}
+	decoded, err := qrreader.NewQRCodeReader().Decode(bitmap, nil)
+	if err != nil {
+		t.Fatalf("二维码无法解码：%v", err)
+	}
+	return decoded.GetText()
 }
