@@ -1,0 +1,13 @@
+Run #92 original-step-log access record
+Repository: zhyzx35607/lanparcel
+Run: 50112228939
+Failed commit: c362b5ff2d372c3d61e8fd393cc7408d16a9df46
+Target step: test / CLI E2E transfer test
+
+Recorded attempts (UTC, 2026-12-18):
+- Earlier log-download attempt: HTTP 403, `Must have admin rights to Repository.`
+- 08:14:57: unauthenticated GET of the run metadata API: HTTP 403, `API rate limit exceeded`.
+- 08:14:57: unauthenticated GET of the run logs API: HTTP 403, `API rate limit exceeded`.
+- Unauthenticated HTML run page: HTTP 200, but it exposes only the step annotation `Process completed with exit code 1.`; it does not expose the failed step's complete stdout/stderr.
+
+The API response included an egress IP address; it is intentionally omitted here. No original step log has been obtained. The failure's internal error and root cause remain unknown; see the local same-command reprobe in `failed-e2e-local-reprobe.log`.

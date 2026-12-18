@@ -1,0 +1,4 @@
+Commit: c362b5ff2d372c3d61e8fd393cc7408d16a9df46
+Go: go version go1.22.2 linux/amd64
+Command: go test ./internal/e2e -run '^TestTransferE2E$' -count=1
+ok  	github.com/zhyzx35607/lanparcel/internal/e2e	27.616s

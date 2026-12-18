@@ -1,0 +1,41 @@
+Verification date (UTC): 2026-12-18 08:16:15 UTC
+Host: Linux ser588584575943 6.8.0-155-generic #155-Ubuntu SMP PREEMPT_DYNAMIC Wed Dec  2 12:32:28 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+Go: go version go1.22.2 linux/amd64
+
+$ test -z "$(gofmt -l .)"
+PASS (no unformatted Go files)
+
+$ go vet ./...
+PASS
+
+$ go test ./...
+ok  	github.com/zhyzx35607/lanparcel	(cached)
+?   	github.com/zhyzx35607/lanparcel/file_expiration	[no test files]
+ok  	github.com/zhyzx35607/lanparcel/internal/e2e	7.466s
+ok  	github.com/zhyzx35607/lanparcel/internal/server	(cached)
+ok  	github.com/zhyzx35607/lanparcel/qr_share	(cached)
+ok  	github.com/zhyzx35607/lanparcel/recent_transfers	(cached)
+ok  	github.com/zhyzx35607/lanparcel/text_transfer	(cached)
+?   	github.com/zhyzx35607/lanparcel/webui	[no test files]
+
+$ go test ./internal/e2e -run '^TestTransferE2E$' -count=1
+ok  	github.com/zhyzx35607/lanparcel/internal/e2e	7.215s
+
+$ GOOS=linux GOARCH=amd64 go build .
+PASS (Linux/amd64 native build)
+
+$ CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
+PASS (macOS/ARM64 cross-build; not run on macOS)
+
+$ GOOS=windows GOARCH=amd64 go build .
+PASS (Windows/amd64 cross-build; not run on Windows)
+
+$ python3 scripts/smoke_build_matrix_recovery.py
+构建当前主机的 Lanparcel 可执行程序……
+启动真实构建产物并监听本机端口……
+通过 HTTP 上传二进制文件……
+匿名读取分享详情并逐字节验证下载……
+服务进程已停止，临时文件和服务数据已清理。
+构建矩阵恢复冒烟验证通过。
+
+PASS (all local workflow commands succeeded)
