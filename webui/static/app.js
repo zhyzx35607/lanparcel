@@ -897,6 +897,7 @@
     const visible = entries.filter((item) => !item.isDir);
     const count = selected.size;
     $('#selection-bar').hidden = count === 0;
+    $('#selection-empty-hint').hidden = count > 0;
     $('#selected-count').textContent = count;
     const selectedItems = Array.from(selected.values());
     const totalSize = selectedItems.reduce((total, item) => total + item.size, 0);

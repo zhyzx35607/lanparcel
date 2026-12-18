@@ -1268,6 +1268,16 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 		shareExpired(w)
 		return
 	}
+	archiveNames := make([]string, len(indices))
+	for i, index := range indices {
+		member := share.Files[index]
+		name, err := cleanRel(member.Name)
+		if err != nil || name == "" || name != member.Name {
+			http.NotFound(w, r)
+			return
+		}
+		archiveNames[i] = name
+	}
 	files := make([]*os.File, 0, len(indices))
 	infos := make([]os.FileInfo, 0, len(indices))
 	cleanup := func() {
@@ -1306,16 +1316,10 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": archiveName}))
 	response := expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
 	archive := zip.NewWriter(response)
-	for i, index := range indices {
-		member := share.Files[index]
-		name, err := cleanRel(member.Name)
-		if err != nil || name == "" || name != member.Name {
-			_ = archive.Close()
-			return
-		}
+	for i := range indices {
 		header, err := zip.FileInfoHeader(infos[i])
 		if err == nil {
-			header.Name = name
+			header.Name = archiveNames[i]
 			header.Method = zip.Deflate
 			var dst io.Writer
 			dst, err = archive.CreateHeader(header)
