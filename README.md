@@ -491,13 +491,15 @@ bash scripts/smoke_transfer_qr.sh
 
 前一个脚本检查带工作台 token 的首页接收地址和二维码，后一个脚本检查上传后生成的不带工作台 token 的公开分享短链接、二维码解码、复制链接和下载流程。两个二维码都只面向能够访问 Lanparcel 服务的局域网设备。
 
-如需快速验证文件分享二维码的真实 HTTP 流程，可运行：
+如需验证文件分享二维码的真实 HTTP 与浏览器流程，需要 Go、Node.js、npm 和 Playwright Chromium。运行：
 
 ```sh
-python scripts/smoke_share_qr.py
+npm ci
+npx playwright install chromium
+python3 scripts/smoke_share_qr.py
 ```
 
-该脚本会临时构建并启动真实 Go 服务，上传示例文件，核对上传响应与分享详情中的地址，访问分享页面和匿名下载接口，解码二维码后再用解码出的地址回访页面，并在结束时自动停止服务、清理临时文件。
+该脚本会临时构建并启动真实 Go 服务，上传示例文件，随后由 Playwright Chromium 打开实际分享短链。它会解码分享页中实际渲染的二维码截图，逐字比较二维码结果、页面展示地址及点击复制后的剪贴板内容与当前分享地址，并确认文件列表和浏览器下载内容正确；此外还检查 HTTP 下载。所有临时服务、二维码截图和下载文件都会清理，成功输出会隐藏分享 ID 和工作台 token。CI 中的真实浏览器运行记录见 `docs/verification/share-qr.md`。
 
 ## 许可证
 

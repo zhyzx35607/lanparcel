@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 import queue
 import re
 import subprocess
@@ -25,13 +27,22 @@ ACCESS_URL_PATTERN = re.compile(
     r"访问地址：(http://127\.0\.0\.1:\d+/\?token=[^\s]+)"
 )
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+REDACTION_SECRETS: set[str] = set()
 
 
 class SmokeCheckError(RuntimeError):
     """Raised when an end-to-end smoke check fails."""
 
 
-def redact(value: str) -> str:
+def redact(value: str, secrets: tuple[str, ...] = ()) -> str:
+    for secret in (*REDACTION_SECRETS, *secrets):
+        if secret:
+            value = value.replace(secret, "[redacted share URL]")
+    value = re.sub(
+        r"(/(?:s|api/(?:share|public-share))/)[^/?#\s]+",
+        r"\1[redacted]",
+        value,
+    )
     return re.sub(r"([?&]token=)[^\s&#]+", r"\1[redacted]", value)
 
 
@@ -138,11 +149,13 @@ def http_request(
     except HTTPError as error:
         response_body = error.read()
         raise SmokeCheckError(
-            f"HTTP {error.code} for {method} {redact(url)}: "
-            f"{response_body.decode('utf-8', errors='replace').strip()}"
+            redact(
+                f"HTTP {error.code} for {url}: "
+                f"{response_body.decode('utf-8', errors='replace').strip()}"
+            )
         ) from error
     except (OSError, URLError) as error:
-        raise SmokeCheckError(f"request failed for {method} {redact(url)}: {error}") from error
+        raise SmokeCheckError(redact(f"request failed for {method} {url}: {error}")) from error
 
 
 def multipart_file_body(field_name: str, file_name: str, content: bytes) -> tuple[str, bytes]:
@@ -300,6 +313,64 @@ func main() {
     return result.stdout.strip()
 
 
+def verify_browser_share(
+    base_url: str,
+    short_url: str,
+    expected_name: str,
+    expected_content: bytes,
+    screenshot_path: Path,
+    download_path: Path,
+) -> dict[str, object]:
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "LANPARCEL_SMOKE_BASE_URL": base_url,
+            "LANPARCEL_SMOKE_SHORT_URL": short_url,
+            "LANPARCEL_SMOKE_EXPECTED_NAME": expected_name,
+            "LANPARCEL_SMOKE_EXPECTED_CONTENT": base64.b64encode(
+                expected_content
+            ).decode("ascii"),
+            "LANPARCEL_SMOKE_QR_SCREENSHOT": str(screenshot_path),
+            "LANPARCEL_SMOKE_DOWNLOAD_PATH": str(download_path),
+        }
+    )
+    try:
+        result = subprocess.run(
+            ["node", "scripts/verify-share-qr-browser.mjs"],
+            cwd=REPOSITORY_ROOT,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise SmokeCheckError(f"could not complete browser verification: {error}") from error
+
+    if result.returncode != 0:
+        details = redact(
+            (result.stdout or "") + (result.stderr or ""), (short_url,)
+        ).strip()
+        raise SmokeCheckError(
+            f"browser verification failed{':\n' + details if details else ''}"
+        )
+    try:
+        report = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise SmokeCheckError("browser verification returned invalid JSON") from error
+    check(
+        isinstance(report, dict)
+        and report.get("sharePage") == "opened"
+        and report.get("displayedAddress") == "matches current share URL"
+        and report.get("clipboardAddress") == "matches current share URL"
+        and report.get("qrScreenshot") == "captured"
+        and report.get("fileList") == "one uploaded file shown"
+        and report.get("download") == "matches uploaded file",
+        "browser verification did not confirm all expected results",
+    )
+    return report
+
+
 def verify_public_share(
     base_url: str,
     share_id: str,
@@ -400,6 +471,7 @@ def run_smoke_check(temp_directory: Path) -> None:
         share_id, _, short_url, qr_url = parse_upload_response(
             upload_body, base_url, file_name, len(file_content)
         )
+        REDACTION_SECRETS.update((share_id, short_url, qr_url))
 
         verify_public_share(
             base_url, share_id, file_name, file_content, short_url, qr_url
@@ -415,9 +487,38 @@ def run_smoke_check(temp_directory: Path) -> None:
         check(decoded_url == short_url, "QR code does not encode the public short URL")
         verify_public_page(decoded_url, base_url)
 
+        browser_qr_path = temp_directory / "browser-rendered-share-qr.png"
+        browser_download_path = temp_directory / file_name
+        browser_report = verify_browser_share(
+            base_url,
+            short_url,
+            file_name,
+            file_content,
+            browser_qr_path,
+            browser_download_path,
+        )
+        browser_decoded_url = decode_qr(browser_qr_path)
+        check(
+            browser_decoded_url == short_url,
+            "rendered browser QR does not encode the current public short URL",
+        )
+
         print(
-            "Upload, public share page, QR image, and QR decode checks passed "
-            f"for share {share_id}."
+            json.dumps(
+                {
+                    "sharePage": "opened from the uploaded short URL",
+                    "renderedQRCode": "decoded and matches current share URL",
+                    "displayedAddress": browser_report["displayedAddress"],
+                    "clipboardAddress": browser_report["clipboardAddress"],
+                    "fileList": browser_report["fileList"],
+                    "browserDownload": browser_report["download"],
+                    "httpDownload": "matches uploaded file",
+                    "shareURL": redact_share_address(short_url),
+                    "workbenchToken": "redacted",
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
         )
     finally:
         if process is not None:
@@ -435,6 +536,11 @@ def main() -> int:
         print(f"Share QR smoke check failed: {redact(str(error))}", file=sys.stderr)
         return 1
     return 0
+
+
+def redact_share_address(value: str) -> str:
+    parsed = urlsplit(value)
+    return f"{parsed.scheme}://{parsed.netloc}/s/[redacted]"
 
 
 if __name__ == "__main__":
