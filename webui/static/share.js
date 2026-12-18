@@ -542,6 +542,18 @@
       $('#share-expiry').textContent = '此分享不限期';
     }
 
+    $('#public-share').hidden = false;
+    const reachedExpiry = expiry && !Number.isNaN(expiry.getTime()) && expiry.getTime() <= Date.now();
+    if (share.expired || share.closed) {
+      showExpiredState(reachedExpiry ? expiry : null, share.closed && !reachedExpiry);
+      return;
+    }
+
+    if (expiry && (Number.isNaN(expiry.getTime()) || expiry.getTime() <= Date.now())) {
+      showExpiredState(Number.isNaN(expiry.getTime()) ? null : expiry);
+      return;
+    }
+
     const qrLink = $('#public-share-qr-link');
     const qrImage = $('#public-share-qr');
     qrLink.href = qrURL;
@@ -555,22 +567,11 @@
     textContent.hidden = !isTextShare;
     if (isTextShare) renderFiles([], null);
     else renderFiles(files);
-    $('#public-share').hidden = false;
     setPrintCard(share.name || (textShare ? '文字分享' : '文件分享'), shortURL, qrURL);
-
-    const reachedExpiry = expiry && !Number.isNaN(expiry.getTime()) && expiry.getTime() <= Date.now();
-    if (share.expired || share.closed) {
-      showExpiredState(reachedExpiry ? expiry : null, share.closed && !reachedExpiry);
-      return;
-    }
 
     const countdown = $('#share-countdown');
     if (!expiry) {
       countdown.textContent = '';
-      return;
-    }
-    if (Number.isNaN(expiry.getTime()) || expiry.getTime() <= Date.now()) {
-      showExpiredState(Number.isNaN(expiry.getTime()) ? null : expiry);
       return;
     }
     const updateCountdown = () => {

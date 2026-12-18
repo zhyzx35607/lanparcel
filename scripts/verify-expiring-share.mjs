@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +10,7 @@ import { chromium } from 'playwright';
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const temporaryDirectory = await fs.mkdtemp(path.join(repositoryRoot, '.tmp-expiring-share-'));
+const temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'lanparcel-expiring-share-'));
 process.env.TMPDIR = path.join(temporaryDirectory, 'tmp');
 const shareDirectory = path.join(temporaryDirectory, 'share');
 const fixturePath = path.join(temporaryDirectory, '临时交付.txt');
@@ -42,7 +43,7 @@ const startServer = async (port) => {
   const url = await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error(`服务启动超时：${output}\n${errorOutput}`)), 15_000);
     const checkOutput = () => {
-      const match = output.match(/访问地址：(http:\/\/127\.0\.0\.1:\d+\?token=[^\s]+)/);
+      const match = output.match(/访问地址：(http:\/\/127\.0\.0\.1:\d+\/\?token=[^\s]+)/);
       if (!match) return;
       clearTimeout(timeout);
       resolve(match[1]);
@@ -99,9 +100,19 @@ try {
       : {}),
   });
   const context = await browser.newContext({ acceptDownloads: true });
-  const ownerPage = await context.newPage();
   const pageErrors = [];
-  ownerPage.on('pageerror', (error) => pageErrors.push(error.message));
+  const consoleErrors = [];
+  const serverErrors = [];
+  context.on('page', (page) => {
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    page.on('console', (message) => {
+      if (message.type() === 'error') consoleErrors.push(message.text());
+    });
+    page.on('response', (response) => {
+      if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`);
+    });
+  });
+  const ownerPage = await context.newPage();
   await ownerPage.goto(started.url, { waitUntil: 'networkidle' });
   await ownerPage.locator('#upload-share-expiry').selectOption('10m');
   await ownerPage.locator('#file-input').setInputFiles(fixturePath);
@@ -141,14 +152,12 @@ try {
   assert.ok(new Date(textShare.expiresAt).getTime() > Date.now(), '文字分享创建后已经到期');
 
   const textVisitorPage = await context.newPage();
-  textVisitorPage.on('pageerror', (error) => pageErrors.push(error.message));
   await textVisitorPage.goto(new URL(`/s/${textShare.id}`, started.url).href, { waitUntil: 'networkidle' });
   assert.equal(await textVisitorPage.locator('#public-share-text').textContent(), textContent);
   assert.match(await textVisitorPage.locator('#share-expiry').textContent(), /到期时间：/);
   assert.match(await textVisitorPage.locator('#share-countdown').textContent(), /剩余有效时间：/);
 
   const visitorPage = await context.newPage();
-  visitorPage.on('pageerror', (error) => pageErrors.push(error.message));
   await visitorPage.goto(shareURL, { waitUntil: 'networkidle' });
   assert.match(await visitorPage.locator('#share-expiry').textContent(), /到期时间：/);
   assert.match(await visitorPage.locator('#share-countdown').textContent(), /剩余有效时间：/);
@@ -193,7 +202,11 @@ try {
   assert.deepEqual(expiredMetadata.files, [], '到期文件分享元数据仍暴露文件列表');
   assert.equal(JSON.stringify(expiredMetadata).includes(path.basename(fixturePath)), false, '到期文件分享元数据仍暴露文件名');
   const expiredLinkResponse = await context.request.get(new URL(`/api/share/${shareID}`, restarted.url).href);
-  assert.equal(expiredLinkResponse.status(), 410, '到期后分享详情别名仍可访问');
+  assert.equal(expiredLinkResponse.status(), 200, '到期分享元数据别名不可读取');
+  const expiredLink = await expiredLinkResponse.json();
+  assert.equal(expiredLink.expired, true, '到期分享元数据别名没有标记为失效');
+  assert.equal(expiredLink.name, '', '到期分享元数据别名仍暴露文件名');
+  assert.deepEqual(expiredLink.files, [], '到期分享元数据别名仍暴露文件列表');
 
   const expiredTextMetadataResponse = await context.request.get(new URL(`/api/public-share/${textShare.id}`, restarted.url).href);
   assert.equal(expiredTextMetadataResponse.status(), 200, '到期文字分享元数据不可读取');
@@ -201,17 +214,18 @@ try {
   assert.equal(expiredTextMetadata.expired, true, '到期文字分享没有标记为失效');
   assert.equal(expiredTextMetadata.text, undefined, '到期文字分享仍泄露正文');
   const expiredTextPage = await context.newPage();
-  expiredTextPage.on('pageerror', (error) => pageErrors.push(error.message));
   await expiredTextPage.goto(new URL(`/s/${textShare.id}`, restarted.url).href, { waitUntil: 'networkidle' });
   assert.equal(await expiredTextPage.locator('#share-title').textContent(), '分享已到期');
   assert.match(await expiredTextPage.locator('#share-summary').textContent(), /已到期/);
   assert.deepEqual(pageErrors, [], `浏览器页面报错：${pageErrors.join('; ')}`);
+  assert.deepEqual(consoleErrors, [], `浏览器控制台报错：${consoleErrors.join('; ')}`);
+  assert.deepEqual(serverErrors, [], `浏览器请求收到 HTTP 5xx：${serverErrors.join('; ')}`);
 
   console.log(JSON.stringify({
     shareExpiry: share.expiresAt,
     beforeExpiry: '10 分钟分享详情与二维码可用，短链接可打开，文件可下载',
     textShare: '文字分享有效期内返回正文，模拟到期后正文不再返回且接收页显示失效提示',
-    afterExpiry: '模拟到期后接收页面显示中文失效提示，分享详情别名与下载接口返回 HTTP 410',
+    afterExpiry: '模拟到期后接收页面显示中文失效提示，详情元数据脱敏且下载接口返回 HTTP 410',
     downloadedFile: path.basename(fixturePath),
   }, null, 2));
 } finally {

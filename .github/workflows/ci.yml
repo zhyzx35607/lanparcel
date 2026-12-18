@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches:
-      - '**'
+      - main
   pull_request:
     branches:
       - main
@@ -49,6 +49,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: 真实浏览器分享二维码冒烟
         run: python3 scripts/smoke_share_qr.py
+      - name: 分享有效期生命周期冒烟
+        run: npm run test:share-lifecycle
 
   build:
     timeout-minutes: 6
