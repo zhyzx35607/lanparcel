@@ -374,16 +374,26 @@ go build -o lanparcel .
 Windows 请将输出名改为 `lanparcel.exe`，并运行 `lanparcel.exe serve --dir .\share`。如需交叉编译，可设置 `GOOS` 和 `GOARCH`，例如：
 
 ```sh
-GOOS=darwin GOARCH=arm64 go build -o lanparcel .
+# Windows x64
+GOOS=windows GOARCH=amd64 go build -o lanparcel.exe .
+# Linux x64
 GOOS=linux GOARCH=amd64 go build -o lanparcel .
+# macOS Apple 芯片；与 CI 一样禁用 CGO
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
 ```
+
+交叉构建只验证目标程序可以编译，不代表它已在目标系统上启动或运行。请在对应系统上构建并启动，或使用 CI 构建矩阵验证交叉构建目标。
 
 ## 开发与验证
 
 ```sh
+test -z "$(gofmt -l .)"
 go test ./...
 go vet ./...
+go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 ```
+
+如果构建或静态检查失败，先运行 `go version` 确认 Go 版本不低于 1.22.2，再按上面的格式检查、静态检查、测试顺序复现；跨平台目标使用 CI 中相同的 `GOOS`、`GOARCH` 和 `CGO_ENABLED` 设置。不要把交叉构建通过当作目标平台实机运行通过。
 
 验证 macOS Apple 芯片目标构建（在非 macOS 主机上交叉编译，不会尝试运行目标程序）：
 
@@ -406,6 +416,14 @@ bash scripts/smoke_ci_transfer_recovery.sh
 ```
 
 该脚本需要 Go、Bash，以及 `sha256sum` 或 `shasum`（macOS 自带）。它会在临时目录构建并启动真实服务进程，通过 CLI 上传含中文文件名的文件并比对 SHA-256，重启服务后再完成一次传输；结束时会清理临时文件。
+
+验证当前主机的真实构建产物可启动服务并提供公开分享下载，可运行：
+
+```sh
+python3 scripts/smoke_build_matrix_recovery.py
+```
+
+该脚本在临时目录构建当前平台程序，通过真实 HTTP 请求上传二进制文件，再匿名读取分享详情并逐字节验证下载；服务日志和临时文件会在结束时清理。Linux/amd64 构建矩阵任务会自动运行此验证，macOS ARM64 和 Windows 目标仍由矩阵交叉构建检查。
 
 真实浏览器验证需要 Node.js、npm、Chromium 和 `unzip`（仅下载队列验证需要）。先安装锁定的 Node 依赖；没有 Chromium 时可运行 `npx playwright install chromium`。若运行环境已通过 `PLAYWRIGHT_BROWSERS_PATH` 提供 Chromium，可直接复用，无需重复下载浏览器：
 
