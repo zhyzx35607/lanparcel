@@ -21,6 +21,7 @@ from playwright.sync_api import sync_playwright
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 TOKEN_PATTERN = re.compile(r"([?&]token=)[^\s&#]+", re.IGNORECASE)
+ACCESS_CODE_PATTERN = re.compile(r"(访问口令：)[^\s]+")
 FIXTURES = {
     "根目录保留.txt": "保留的根目录文件。\n".encode(),
     "项目资料/2026/需求说明.txt": "选中的嵌套项目说明。\n".encode(),
@@ -31,7 +32,8 @@ SELECTED_PATHS = ("根目录保留.txt", "项目资料/2026/需求说明.txt")
 
 
 def redact(value: str) -> str:
-    return TOKEN_PATTERN.sub(r"\1[redacted]", value)
+    value = TOKEN_PATTERN.sub(r"\1[redacted]", value)
+    return ACCESS_CODE_PATTERN.sub(r"\1[redacted]", value)
 
 
 def write_fixtures(share_directory: Path) -> None:
@@ -61,7 +63,7 @@ def start_server(binary_path: Path, share_directory: Path) -> tuple[subprocess.P
 
     threading.Thread(target=read_output, daemon=True).start()
     deadline = time.monotonic() + 15
-    url_pattern = re.compile(r"访问地址：(http://127\.0\.0\.1:\d+\?token=[^\s]+)")
+    url_pattern = re.compile(r"访问地址：(http://127\.0\.0\.1:\d+/\?token=[^\s]+)")
     try:
         while time.monotonic() < deadline:
             if process.poll() is not None and lines.empty():
@@ -142,7 +144,6 @@ def run_browser_checks(share_directory: Path, binary_path: Path, artifacts_direc
     write_fixtures(share_directory)
     build_server(binary_path)
     server, server_url = start_server(binary_path, share_directory)
-    browser = None
     try:
         with sync_playwright() as playwright:
             browser_options = {"headless": True}
@@ -154,11 +155,29 @@ def run_browser_checks(share_directory: Path, binary_path: Path, artifacts_direc
             page = context.new_page()
             page_errors: list[str] = []
             page.on("pageerror", lambda error: page_errors.append(redact(str(error))))
-            page.goto(server_url, wait_until="networkidle")
-            page.locator("#file-count").wait_for()
+            with page.expect_response(
+                lambda response: response.url.split("?", 1)[0].endswith("/api/list")
+            ) as listing_response:
+                page.goto(server_url, wait_until="networkidle")
+            assert listing_response.value.status == 200, (
+                f"file listing should return HTTP 200, got {listing_response.value.status}"
+            )
+            page.wait_for_function(
+                "document.querySelector('#file-count')?.textContent !== '正在读取文件…'"
+            )
+            assert page.locator("#load-error").is_hidden(), (
+                f"file listing failed: {page.locator('#load-error').inner_text()}"
+            )
+            root_file = page.locator('#file-rows input[data-path="根目录保留.txt"]')
+            assert page.locator("#file-count").inner_text() == "3 个项目", (
+                f"unexpected root listing: {page.locator('#file-count').inner_text()}"
+            )
+            assert root_file.count() == 1, (
+                "root file missing after listing completed"
+            )
             operation_log = ["Opened the authenticated file browser."]
 
-            page.locator('#file-rows input[data-path="根目录保留.txt"]').check()
+            root_file.check()
             assert page.locator("#selection-empty-hint").is_hidden(), (
                 "empty-selection prompt should hide after selecting a file"
             )
@@ -198,14 +217,22 @@ def run_browser_checks(share_directory: Path, binary_path: Path, artifacts_direc
 
             page.locator("#clear-selection").click()
             empty_selection_prompt = page.locator("#selection-empty-hint")
-            assert empty_selection_prompt.is_visible(), "empty-selection prompt should be visible"
+            empty_selection_visible = empty_selection_prompt.is_visible()
+            assert empty_selection_visible, "empty-selection prompt should be visible"
             empty_selection_text = empty_selection_prompt.inner_text().strip()
             assert empty_selection_text, "empty-selection prompt should have explanatory text"
             assert page.locator("#download-zip").is_disabled(), "ZIP button should disable with no selection"
             operation_log.append("Cleared selection; explicit empty-selection prompt appeared and ZIP remained unavailable.")
 
+            page.locator("#breadcrumbs button").first.click()
+            page.locator('#file-rows input[data-path="根目录保留.txt"]').wait_for()
+            page.locator('#file-rows input[data-path="根目录保留.txt"]').check()
             page.get_by_role("button", name="项目资料", exact=True).click()
             page.get_by_role("button", name="2026", exact=True).click()
+            page.locator('#file-rows input[data-path="项目资料/2026/需求说明.txt"]').check()
+            assert page.locator("#selected-count").inner_text() == "2", (
+                "two files must remain selected for the invalid-file check"
+            )
             with page.expect_download() as single_event:
                 page.locator(
                     '#file-rows tr:has(input[data-path="项目资料/2026/需求说明.txt"]) a.row-download'
@@ -224,6 +251,23 @@ def run_browser_checks(share_directory: Path, binary_path: Path, artifacts_direc
                 "single-file download hash differs"
             )
             operation_log.append("Downloaded the nested file individually; filename, bytes, and SHA-256 matched.")
+
+            (share_directory / "项目资料/2026/需求说明.txt").unlink()
+            with page.expect_response(
+                lambda response: response.url.split("?", 1)[0].endswith("/api/zip")
+            ) as invalid_archive_response:
+                page.locator("#download-zip").click()
+            assert invalid_archive_response.value.status == 404, (
+                f"missing selected file should return HTTP 404, got {invalid_archive_response.value.status}"
+            )
+            invalid_file_prompt = page.locator("#archive-error")
+            invalid_file_prompt.wait_for(state="visible")
+            invalid_file_text = invalid_file_prompt.inner_text().strip()
+            assert "所选文件不存在" in invalid_file_text, (
+                f"missing selected file prompt is incorrect: {invalid_file_text}"
+            )
+            operation_log.append("Removed a selected source file; ZIP download showed the missing-file prompt.")
+
             assert page_errors == [], f"browser page errors: {'; '.join(page_errors)}"
             page.screenshot(path=str(artifacts_directory / "final-browser-state.png"), full_page=True)
 
@@ -231,7 +275,7 @@ def run_browser_checks(share_directory: Path, binary_path: Path, artifacts_direc
                 "selectedFiles": list(SELECTED_PATHS),
                 "archive": archive_result,
                 "emptySelectionPrompt": {
-                    "visible": empty_selection_prompt.is_visible(),
+                    "visible": empty_selection_visible,
                     "text": empty_selection_text,
                 },
                 "minimumSelectionHint": {
@@ -242,13 +286,12 @@ def run_browser_checks(share_directory: Path, binary_path: Path, artifacts_direc
                     "filename": single_download.suggested_filename,
                     "sha256": single_hash,
                 },
+                "invalidFilePrompt": invalid_file_text,
                 "operationLog": operation_log,
                 "screenshots": [str(artifacts_directory / "minimum-selection-hint.png"),
                                 str(artifacts_directory / "final-browser-state.png")],
             }
     finally:
-        if browser is not None:
-            browser.close()
         stop_server(server)
 
 

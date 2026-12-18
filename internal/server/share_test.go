@@ -598,7 +598,7 @@ func TestPublicShareSelectedZIPRejectsInvalidIndices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	share := uploadForShare(t, handler, "selected.txt", []byte("selected"), "never")
+	share := uploadForShare(t, handler, "selected.txt", []byte("selected"), "24h")
 	path := "/api/public-share/" + url.PathEscape(share.ShareID) + "/zip"
 	tests := []struct {
 		name    string
@@ -630,7 +630,7 @@ func TestPublicShareSelectedZIPRejectsClosedShare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	share := uploadForShare(t, handler, "selected.txt", []byte("selected"), "never")
+	share := uploadForShare(t, handler, "selected.txt", []byte("selected"), "24h")
 	if _, err := handler.(*server).shares.Close(share.ShareID); err != nil {
 		t.Fatal(err)
 	}

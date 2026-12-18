@@ -1316,7 +1316,7 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": archiveName}))
 	response := expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
 	archive := zip.NewWriter(response)
-	for i, index := range indices {
+	for i := range indices {
 		header, err := zip.FileInfoHeader(infos[i])
 		if err == nil {
 			header.Name = archiveNames[i]
