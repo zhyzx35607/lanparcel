@@ -4,6 +4,7 @@
   const pageError = $('#share-page-error');
   let expiryTimer = 0;
   let shareFiles = [];
+  let shareFileFilter = '';
   const queuedIndices = new Set();
 
   function absoluteURL(value, fallback = '') {
@@ -34,6 +35,45 @@
     return value ? absoluteURL(value) : '';
   }
 
+  function normalizeFileFilter(value) {
+    return String(value || '').replace(/\s+/g, '').toLowerCase();
+  }
+
+  function visibleFileIndices() {
+    const query = normalizeFileFilter(shareFileFilter);
+    if (!query) return shareFiles.map((_, index) => index);
+    return shareFiles.reduce((indices, file, index) => {
+      if (normalizeFileFilter(fileName(file)).includes(query)) indices.push(index);
+      return indices;
+    }, []);
+  }
+
+  function updateFileFilterControls() {
+    const controls = $('#share-file-filter-controls');
+    const input = $('#share-file-filter');
+    const clear = $('#clear-share-file-filter');
+    const select = $('#select-share-filtered');
+    const summary = $('#share-file-filter-summary');
+    const hasFiles = shareFiles.length > 0;
+    const query = normalizeFileFilter(shareFileFilter);
+    const visible = visibleFileIndices();
+    const selectedCount = [...queuedIndices].filter((index) => shareFiles[index]).length;
+    const selectedVisibleCount = visible.filter((index) => queuedIndices.has(index)).length;
+    const hasFilter = Boolean(query);
+
+    controls.hidden = !hasFiles;
+    input.value = shareFileFilter;
+    clear.disabled = !hasFilter;
+    select.disabled = visible.length === 0 || selectedVisibleCount === visible.length;
+    if (!hasFiles) {
+      summary.textContent = '';
+    } else {
+      const count = hasFilter ? `匹配 ${visible.length} / ${shareFiles.length} 个文件` : `共 ${shareFiles.length} 个文件`;
+      const noMatch = hasFilter && !visible.length ? ' · 没有匹配的文件' : '';
+      summary.textContent = `${count} · 已选 ${selectedCount} 个${noMatch}`;
+    }
+  }
+
   function updateQueue() {
     const queue = $('#share-download-queue');
     queue.hidden = !shareFiles.length;
@@ -43,10 +83,12 @@
     $('#share-queue-empty').hidden = selected.length > 0;
     $('#share-archive-name-wrap').hidden = selected.length < 2;
 
+    const visible = visibleFileIndices();
+    const visibleSelected = visible.filter((index) => queuedIndices.has(index)).length;
     const selectAll = $('#share-select-all');
-    selectAll.disabled = !shareFiles.length;
-    selectAll.checked = shareFiles.length > 0 && selected.length === shareFiles.length;
-    selectAll.indeterminate = selected.length > 0 && selected.length < shareFiles.length;
+    selectAll.disabled = visible.length === 0;
+    selectAll.checked = visible.length > 0 && visibleSelected === visible.length;
+    selectAll.indeterminate = visibleSelected > 0 && visibleSelected < visible.length;
     $('#clear-share-queue').disabled = selected.length === 0;
     const download = $('#download-share-queue');
     download.disabled = selected.length === 0 || download.dataset.busy === 'true';
@@ -81,12 +123,13 @@
       row.append(info, remove);
       list.append(row);
     }
+    updateFileFilterControls();
   }
 
   function setQueued(index, queued) {
     if (queued) queuedIndices.add(index);
     else queuedIndices.delete(index);
-    const checkbox = document.querySelector(`[data-share-file-index="${index}"]`);
+    const checkbox = document.querySelector(`input[data-share-file-index="${index}"]`);
     if (checkbox) checkbox.checked = queued;
     updateQueue();
   }
@@ -417,11 +460,18 @@
   }
 
   function renderFiles(files, emptyMessage = '此分享中没有可下载的文件。') {
-    const list = $('#public-share-files');
     shareFiles = files;
+    shareFileFilter = '';
     queuedIndices.clear();
+    renderVisibleFiles(emptyMessage);
+  }
+
+  function renderVisibleFiles(emptyMessage = '此分享中没有可下载的文件。') {
+    const list = $('#public-share-files');
+    const visible = visibleFileIndices();
     list.replaceChildren();
-    files.forEach((file, index) => {
+    visible.forEach((index) => {
+      const file = shareFiles[index];
       const row = document.createElement('article');
       row.className = 'public-share-file';
       const heading = document.createElement('div');
@@ -430,6 +480,7 @@
       select.className = 'public-share-file-select';
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
+      checkbox.checked = queuedIndices.has(index);
       checkbox.dataset.shareFileIndex = String(index);
       checkbox.setAttribute('aria-label', `将 ${fileName(file)} 加入下载队列`);
       checkbox.addEventListener('change', () => setQueued(index, checkbox.checked));
@@ -498,10 +549,10 @@
       }
       list.append(row);
     });
-    if (!files.length && emptyMessage) {
+    if (!visible.length && emptyMessage) {
       const empty = document.createElement('p');
       empty.className = 'public-share-empty';
-      empty.textContent = emptyMessage;
+      empty.textContent = normalizeFileFilter(shareFileFilter) ? '没有匹配的文件。' : emptyMessage;
       list.append(empty);
     }
     updateQueue();
@@ -665,10 +716,11 @@
   $('#print-share-card').addEventListener('click', printCard);
   $('#download-share-card').addEventListener('click', downloadPrintCard);
   $('#share-select-all').addEventListener('change', (event) => {
-    if (event.currentTarget.checked) shareFiles.forEach((_, index) => queuedIndices.add(index));
-    else queuedIndices.clear();
-    shareFiles.forEach((_, index) => {
-      const checkbox = document.querySelector(`[data-share-file-index="${index}"]`);
+    const visible = visibleFileIndices();
+    visible.forEach((index) => {
+      if (event.currentTarget.checked) queuedIndices.add(index);
+      else queuedIndices.delete(index);
+      const checkbox = document.querySelector(`input[data-share-file-index="${index}"]`);
       if (checkbox) checkbox.checked = event.currentTarget.checked;
     });
     updateQueue();
@@ -682,6 +734,19 @@
   $('#download-share-queue').addEventListener('click', downloadQueuedFiles);
   $('#download-share-checksums').addEventListener('click', downloadQueuedChecksums);
   $('#copy-share-checksum-command').addEventListener('click', copyChecksumCommand);
+  $('#share-file-filter').addEventListener('input', (event) => {
+    shareFileFilter = event.currentTarget.value;
+    renderVisibleFiles();
+  });
+  $('#clear-share-file-filter').addEventListener('click', () => {
+    shareFileFilter = '';
+    renderVisibleFiles();
+    $('#share-file-filter').focus();
+  });
+  $('#select-share-filtered').addEventListener('click', () => {
+    visibleFileIndices().forEach((index) => queuedIndices.add(index));
+    renderVisibleFiles();
+  });
   loadShare().catch((error) => {
     $('#share-title').textContent = '无法打开此分享';
     $('#share-summary').textContent = '';
