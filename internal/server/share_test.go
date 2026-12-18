@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhyzx35607/lanparcel/qr_share"
 	"github.com/zhyzx35607/lanparcel/text_transfer"
 	"github.com/zhyzx35607/lanparcel/webui"
 )
@@ -589,6 +590,75 @@ func TestFolderUploadCreatesOneShareWithBatchDownload(t *testing.T) {
 	}
 	if !reflect.DeepEqual(gotSelected, wantSelected) {
 		t.Fatalf("选中项压缩内容不匹配：got=%q want=%q", gotSelected, wantSelected)
+	}
+}
+
+func TestPublicShareSelectedZIPRejectsInvalidIndices(t *testing.T) {
+	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	share := uploadForShare(t, handler, "selected.txt", []byte("selected"), "never")
+	path := "/api/public-share/" + url.PathEscape(share.ShareID) + "/zip"
+	tests := []struct {
+		name    string
+		indices []int
+	}{
+		{name: "empty"},
+		{name: "negative", indices: []int{-1}},
+		{name: "out of range", indices: []int{1}},
+		{name: "duplicate", indices: []int{0, 0}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			body, err := json.Marshal(struct {
+				Indices []int `json:"indices"`
+			}{Indices: test.indices})
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := call(handler, http.MethodPost, path, bytes.NewReader(body), "application/json", false)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("无效文件索引应被拒绝：HTTP %d，%s", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestPublicShareSelectedZIPRejectsClosedShare(t *testing.T) {
+	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	share := uploadForShare(t, handler, "selected.txt", []byte("selected"), "never")
+	if _, err := handler.(*server).shares.Close(share.ShareID); err != nil {
+		t.Fatal(err)
+	}
+	response := call(handler, http.MethodPost, "/api/public-share/"+url.PathEscape(share.ShareID)+"/zip", bytes.NewBufferString(`{"indices":[0]}`), "application/json", false)
+	if response.Code != http.StatusGone {
+		t.Fatalf("已结束分享不能打包下载：HTTP %d，%s", response.Code, response.Body.String())
+	}
+}
+
+func TestPublicShareZIPRejectsUnsafeStoredArchiveNameBeforeResponse(t *testing.T) {
+	root := t.TempDir()
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "safe.txt"), []byte("content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	share, err := handler.(*server).shares.Create("unsafe", []qr_share.File{{Path: "safe.txt", Name: "../escape.txt"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := call(handler, http.MethodPost, "/api/public-share/"+url.PathEscape(share.ID)+"/zip", bytes.NewBufferString(`{"indices":[0]}`), "application/json", false)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("不安全归档名称应在开始响应前被拒绝：HTTP %d，%s", response.Code, response.Body.String())
+	}
+	if strings.HasPrefix(response.Header().Get("Content-Type"), "application/zip") {
+		t.Fatalf("无效分享名称不应启动 ZIP 响应：Content-Type=%q", response.Header().Get("Content-Type"))
 	}
 }
 
