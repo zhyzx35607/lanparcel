@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""Exercise public-share queue downloads in a real browser."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zipfile
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit, urlunsplit
+from urllib.request import Request, urlopen
+
+from playwright.sync_api import sync_playwright
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+STARTUP_TIMEOUT_SECONDS = 15
+REQUEST_TIMEOUT_SECONDS = 15
+ACCESS_URL_PATTERN = re.compile(
+    r"访问地址：(http://127\.0\.0\.1:\d+/\?token=[^\s]+)"
+)
+TOKEN_PATTERN = re.compile(r"([?&]token=)[^\s&#]+", re.IGNORECASE)
+ACCESS_CODE_PATTERN = re.compile(r"(访问口令：)[^\s]+")
+SHARE_PATH_PATTERN = re.compile(r"(/(?:s|api/public-share)/)[^/?#\s]+")
+FIXTURES = {
+    "公开文档-甲.txt": "第一份公开分享文件。\n".encode(),
+    "混合资料.bin": b"binary payload\x00\xff\x10\n",
+    "不应下载.txt": "此文件不应进入队列压缩包。\n".encode(),
+}
+SELECTED_PATHS = ("公开文档-甲.txt", "混合资料.bin")
+
+
+class SmokeCheckError(RuntimeError):
+    pass
+
+
+def redact(value: str) -> str:
+    value = TOKEN_PATTERN.sub(r"\1[redacted]", value)
+    value = ACCESS_CODE_PATTERN.sub(r"\1[redacted]", value)
+    return SHARE_PATH_PATTERN.sub(r"\1[redacted]", value)
+
+
+def check(condition: bool, message: str) -> None:
+    if not condition:
+        raise SmokeCheckError(message)
+
+
+def write_fixtures(share_directory: Path) -> None:
+    for relative_path, content in FIXTURES.items():
+        file_path = share_directory / relative_path
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_bytes(content)
+
+
+def build_server(binary_path: Path) -> None:
+    try:
+        result = subprocess.run(
+            ["go", "build", "-o", str(binary_path), "."],
+            cwd=REPOSITORY_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as error:
+        raise SmokeCheckError(f"could not run Go build: {error}") from error
+    if result.returncode:
+        details = redact((result.stdout or "") + (result.stderr or "")).strip()
+        raise SmokeCheckError(f"Go build failed:\n{details}")
+
+
+def stop_server(process: subprocess.Popen[str]) -> None:
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def start_server(
+    binary_path: Path, share_directory: Path
+) -> tuple[subprocess.Popen[str], str]:
+    try:
+        process = subprocess.Popen(
+            [str(binary_path), "serve", "--dir", str(share_directory), "--port", "0"],
+            cwd=REPOSITORY_ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+    except OSError as error:
+        raise SmokeCheckError(f"could not start server: {error}") from error
+
+    lines: queue.Queue[str | None] = queue.Queue()
+    output: list[str] = []
+
+    def read_output() -> None:
+        assert process.stdout is not None
+        for line in process.stdout:
+            output.append(line)
+            lines.put(line)
+        lines.put(None)
+
+    threading.Thread(target=read_output, daemon=True).start()
+    deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
+    try:
+        while time.monotonic() < deadline:
+            if process.poll() is not None and lines.empty():
+                break
+            try:
+                line = lines.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if line is None:
+                break
+            match = ACCESS_URL_PATTERN.search(line)
+            if match:
+                return process, match.group(1)
+        details = redact("".join(output)).strip()
+        raise SmokeCheckError(f"server failed to start:\n{details}")
+    except BaseException:
+        stop_server(process)
+        raise
+
+
+def create_share_link(server_url: str, share_paths: tuple[str, ...]) -> str:
+    parsed_server_url = urlsplit(server_url)
+    base_url = urlunsplit(
+        (parsed_server_url.scheme, parsed_server_url.netloc, "", "", "")
+    )
+    request = Request(
+        f"{base_url}/api/share-links",
+        data=json.dumps({"paths": list(share_paths)}).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "X-Lanparcel-Token": parsed_server_url.query.removeprefix("token="),
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+            status = response.status
+            body = response.read()
+    except HTTPError as error:
+        body = error.read()
+        raise SmokeCheckError(
+            redact(
+                f"share-link creation returned HTTP {error.code}: "
+                f"{body.decode('utf-8', errors='replace').strip()}"
+            )
+        ) from error
+    except (OSError, URLError) as error:
+        raise SmokeCheckError(f"share-link request failed: {redact(str(error))}") from error
+
+    check(status == 201, f"share-link creation returned HTTP {status}")
+    try:
+        result = json.loads(body)
+    except json.JSONDecodeError as error:
+        raise SmokeCheckError("share-link creation returned invalid JSON") from error
+    share_url = result.get("shareURL")
+    check(isinstance(share_url, str) and bool(share_url), "share-link response omitted shareURL")
+    return share_url
+
+
+def verify_archive(archive_path: Path) -> dict[str, object]:
+    expected_names = set(SELECTED_PATHS)
+    with zipfile.ZipFile(archive_path) as archive:
+        actual_names = archive.namelist()
+        check(
+            len(actual_names) == len(set(actual_names)),
+            "downloaded ZIP contains duplicate entries",
+        )
+        check(
+            set(actual_names) == expected_names,
+            f"ZIP entries differ from the selected files: {actual_names}",
+        )
+        hashes: dict[str, str] = {}
+        for relative_path in SELECTED_PATHS:
+            actual = archive.read(relative_path)
+            expected = FIXTURES[relative_path]
+            actual_hash = hashlib.sha256(actual).hexdigest()
+            expected_hash = hashlib.sha256(expected).hexdigest()
+            check(actual_hash == expected_hash, f"ZIP content differs: {relative_path}")
+            hashes[relative_path] = actual_hash
+    return {"entries": sorted(actual_names), "sha256": hashes}
+
+
+def run_browser_checks(
+    share_directory: Path, binary_path: Path, artifacts_directory: Path
+) -> dict[str, object]:
+    write_fixtures(share_directory)
+    build_server(binary_path)
+    server, server_url = start_server(binary_path, share_directory)
+    try:
+        share_url = create_share_link(server_url, tuple(FIXTURES))
+        with sync_playwright() as playwright:
+            browser_options: dict[str, object] = {"headless": True}
+            executable_path = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+            if executable_path:
+                browser_options["executable_path"] = executable_path
+            browser = playwright.chromium.launch(**browser_options)
+            try:
+                context = browser.new_context(accept_downloads=True)
+                page = context.new_page()
+                page_errors: list[str] = []
+                console_errors: list[str] = []
+                server_errors: list[str] = []
+                page.on("pageerror", lambda error: page_errors.append(redact(str(error))))
+                page.on(
+                    "console",
+                    lambda message: console_errors.append(redact(message.text))
+                    if message.type == "error"
+                    else None,
+                )
+                page.on(
+                    "response",
+                    lambda response: server_errors.append(
+                        f"HTTP {response.status} {redact(response.url)}"
+                    )
+                    if response.status >= 500
+                    else None,
+                )
+
+                page.goto(share_url, wait_until="networkidle")
+                file_rows = page.locator("#public-share-files .public-share-file")
+                file_rows.first.wait_for(state="visible")
+                check(
+                    file_rows.count() == len(FIXTURES),
+                    f"public share page showed {file_rows.count()} files, expected {len(FIXTURES)}",
+                )
+
+                empty_prompt = page.locator("#share-queue-empty")
+                empty_prompt.wait_for(state="visible")
+                empty_text = empty_prompt.inner_text().strip()
+                check(bool(empty_text), "empty queue prompt did not contain explanatory text")
+                download_button = page.locator("#download-share-queue")
+                check(download_button.is_disabled(), "download button should disable for an empty queue")
+                page.screenshot(
+                    path=str(artifacts_directory / "empty-queue.png"), full_page=True
+                )
+
+                first_index = list(FIXTURES).index(SELECTED_PATHS[0])
+                first_checkbox = page.locator(
+                    f'[data-share-file-index="{first_index}"]'
+                )
+                first_checkbox.check()
+                check(not download_button.is_disabled(), "download button should enable for one file")
+                with page.expect_download() as single_download_event:
+                    download_button.click()
+                single_download = single_download_event.value
+                expected_single_name = SELECTED_PATHS[0]
+                check(
+                    single_download.suggested_filename == expected_single_name,
+                    f"single-file name differs: {single_download.suggested_filename}",
+                )
+                single_download_path = artifacts_directory / "single-file-download"
+                single_download.save_as(single_download_path)
+                single_bytes = single_download_path.read_bytes()
+                check(
+                    single_bytes == FIXTURES[expected_single_name],
+                    "single-file download bytes differ from the source fixture",
+                )
+                single_hash = hashlib.sha256(single_bytes).hexdigest()
+                page.wait_for_function(
+                    "document.querySelector('#share-queue-status')?.textContent === '已开始下载'"
+                )
+
+                first_checkbox.uncheck()
+                empty_prompt.wait_for(state="visible")
+                check(download_button.is_disabled(), "download button should disable after clearing the queue")
+                selected_indices = [list(FIXTURES).index(path) for path in SELECTED_PATHS]
+                for index in selected_indices:
+                    page.locator(f'[data-share-file-index="{index}"]').check()
+                check(not download_button.is_disabled(), "download button should enable for multiple files")
+                archive_name = "公开分享-选中文件.zip"
+                archive_name_input = page.locator("#share-archive-name")
+                check(archive_name_input.is_visible(), "archive-name input should show for multiple files")
+                archive_name_input.fill(archive_name)
+                with page.expect_download() as archive_download_event:
+                    download_button.click()
+                archive_download = archive_download_event.value
+                check(
+                    archive_download.suggested_filename == archive_name,
+                    f"ZIP filename differs: {archive_download.suggested_filename}",
+                )
+                archive_path = artifacts_directory / "selected-public-files.zip"
+                archive_download.save_as(archive_path)
+                page.wait_for_function(
+                    "document.querySelector('#share-queue-status')?.textContent === '压缩包已生成并开始下载'"
+                )
+                archive_result = verify_archive(archive_path)
+                page.screenshot(
+                    path=str(artifacts_directory / "selected-queue.png"), full_page=True
+                )
+
+                check(not page_errors, f"browser page errors: {'; '.join(page_errors)}")
+                check(not console_errors, f"browser console errors: {'; '.join(console_errors)}")
+                check(not server_errors, f"HTTP 5xx responses: {'; '.join(server_errors)}")
+                return {
+                    "fixtureFiles": list(FIXTURES),
+                    "emptyQueue": {"prompt": empty_text, "downloadDisabled": True},
+                    "singleFileDownload": {
+                        "filename": single_download.suggested_filename,
+                        "sha256": single_hash,
+                    },
+                    "selectedFiles": list(SELECTED_PATHS),
+                    "archiveFilename": archive_download.suggested_filename,
+                    "archive": archive_result,
+                    "browserPageErrors": page_errors,
+                    "browserConsoleErrors": console_errors,
+                    "http5xxResponses": server_errors,
+                    "screenshots": [
+                        str(artifacts_directory / "empty-queue.png"),
+                        str(artifacts_directory / "selected-queue.png"),
+                    ],
+                }
+            finally:
+                browser.close()
+    finally:
+        stop_server(server)
+
+
+def main() -> int:
+    artifacts_directory = Path(
+        tempfile.mkdtemp(prefix="lanparcel-selected-files-zip-", dir=tempfile.gettempdir())
+    )
+    try:
+        share_directory = artifacts_directory / "share"
+        share_directory.mkdir()
+        result = run_browser_checks(
+            share_directory,
+            artifacts_directory / "lanparcel",
+            artifacts_directory,
+        )
+        result["artifactsDirectory"] = str(artifacts_directory)
+        evidence_path = artifacts_directory / "evidence.json"
+        evidence_path.write_text(
+            json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        result["evidence"] = str(evidence_path)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    except Exception as error:
+        message = redact(str(error))
+        (artifacts_directory / "failure.txt").write_text(message + "\n", encoding="utf-8")
+        print(message, file=sys.stderr)
+        print(f"Artifacts: {artifacts_directory}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
