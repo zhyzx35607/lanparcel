@@ -75,10 +75,14 @@
 .share-queue-item-info span{color:#89958d;font-size:10px}
 .share-queue-item .text-button{flex:0 0 auto}
 .share-queue-download-row{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+.share-queue-download-actions{display:flex;align-items:center;gap:8px;flex:none}
 .share-archive-name-wrap{display:grid;flex:1;gap:5px;max-width:340px;color:#748279;font-size:10px}
 .share-archive-name-wrap input{width:100%;height:35px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:#405247;font-size:11px}
 .share-queue-status{min-height:1em;margin:0;color:#39815d;font-size:10px}
 .share-queue-status.is-error{color:#a3433d}
+.share-checksum-help{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;color:#748279;font-size:10px}
+.share-checksum-help code{padding:4px 6px;border:1px solid #e4ebe6;border-radius:5px;background:#fff;color:#334238;font:10px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;user-select:all}
+.share-checksum-selection-hint{margin:0;color:#89958d;font-size:10px}
 .public-share-text-panel{display:grid;gap:9px;margin-top:11px}
 .public-share-text-panel[hidden],.public-share-files[hidden]{display:none!important}
 .public-share-text-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#748279;font-size:10px}
@@ -107,8 +111,9 @@
   .share-queue-toolbar{gap:8px}
   .share-download-queue{padding:12px}
   .share-queue-download-row{align-items:stretch;flex-direction:column}
+  .share-queue-download-actions{display:grid;grid-template-columns:1fr;width:100%}
   .share-archive-name-wrap{max-width:none}
-  .share-queue-download-row .button{width:100%}
+  .share-queue-download-actions .button{width:100%}
   .share-queue-item{padding:8px}
   .print-card-toolbar{display:grid}
   .print-card-actions{width:100%}

@@ -94,8 +94,18 @@
             压缩包名称
             <input id="share-archive-name" type="text" value="局域网分享文件包" maxlength="120" autocomplete="off">
           </label>
-          <button id="download-share-queue" class="button button-primary" type="button" disabled>下载所选文件</button>
+          <div class="share-queue-download-actions">
+            <button id="download-share-checksums" class="button button-secondary" type="button" disabled>下载校验清单</button>
+            <button id="download-share-queue" class="button button-primary" type="button" disabled>下载所选文件</button>
+          </div>
         </div>
+        <div class="share-checksum-help">
+          <span>下载清单后，在清单与对应文件所在目录运行：</span>
+          <code id="share-checksum-command">sha256sum -c SHA256SUMS</code>
+          <button id="copy-share-checksum-command" class="text-button" type="button">复制命令</button>
+        </div>
+        <p id="share-checksum-selection-hint" class="share-checksum-selection-hint" aria-live="polite"></p>
+        <p id="share-checksum-copy-status" class="share-queue-status" role="status" aria-live="polite"></p>
         <p id="share-queue-status" class="share-queue-status" role="status" aria-live="polite"></p>
       </section>
       <div id="public-share-files" class="public-share-files"></div>

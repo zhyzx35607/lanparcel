@@ -1,0 +1,44 @@
+{
+  "command": "python scripts/smoke_download_checksums.py --evidence-dir docs/verification/download-checksums",
+  "selectedFiles": [
+    "资料 目录/公开文档-甲.txt",
+    "嵌套资料/混合 文件.bin"
+  ],
+  "browser": {
+    "checksumFilename": "SHA256SUMS",
+    "checksumAPIStatuses": [
+      200
+    ],
+    "browserPageErrors": [],
+    "browserConsoleErrors": [],
+    "http5xxResponses": [],
+    "screenshots": [
+      "empty-queue.png",
+      "selected-queue.png"
+    ]
+  },
+  "originalDownloads": {
+    "资料 目录/公开文档-甲.txt": {
+      "httpStatus": 200,
+      "downloadFilename": "公开文档-甲.txt",
+      "bytes": 49,
+      "sha256": "5d05cafe2f30a706f280294a74e1dc48904217c201f1959d8b48db1d98ddecc6"
+    },
+    "嵌套资料/混合 文件.bin": {
+      "httpStatus": 200,
+      "downloadFilename": "混合 文件.bin",
+      "bytes": 27,
+      "sha256": "a2e18a6547791917c6c34dc02344b2618ef575b1573b07d115d12b9ec652b373"
+    }
+  },
+  "checksumCommand": "sha256sum -c SHA256SUMS",
+  "sha256sumCheck": {
+    "exitCode": 0,
+    "output": "资料 目录/公开文档-甲.txt: OK\n嵌套资料/混合 文件.bin: OK"
+  },
+  "tamperCheck": {
+    "exitCode": 1,
+    "output": "资料 目录/公开文档-甲.txt: FAILED\n嵌套资料/混合 文件.bin: OK"
+  },
+  "expiredChecksumHTTPStatus": 410
+}

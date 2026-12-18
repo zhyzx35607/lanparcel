@@ -1091,6 +1091,14 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 		s.publicSharePreview(w, r, parts[0], index)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "checksums" && validRequestID(parts[0]) {
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w)
+			return
+		}
+		s.publicShareChecksums(w, r, parts[0])
+		return
+	}
 	if len(parts) == 2 && parts[1] == "zip" && validRequestID(parts[0]) {
 		if r.Method != http.MethodGet && r.Method != http.MethodPost {
 			methodNotAllowed(w)
@@ -1333,6 +1341,99 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 		}
 	}
 	_ = archive.Close()
+}
+
+func (s *server) publicShareChecksums(w http.ResponseWriter, r *http.Request, id string) {
+	share, ok := s.shares.Get(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	var request struct {
+		Indices []int `json:"indices"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "校验和请求格式无效", http.StatusBadRequest)
+		return
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		http.Error(w, "校验和请求格式无效", http.StatusBadRequest)
+		return
+	}
+	if len(request.Indices) == 0 {
+		http.Error(w, "请选择至少一个分享文件", http.StatusBadRequest)
+		return
+	}
+	seen := make(map[int]bool, len(request.Indices))
+	for _, index := range request.Indices {
+		if index < 0 || index >= len(share.Files) || seen[index] {
+			http.Error(w, "所选分享文件无效", http.StatusBadRequest)
+			return
+		}
+		seen[index] = true
+	}
+	if !s.shareAvailableNow(id) {
+		shareExpired(w)
+		return
+	}
+
+	var manifest strings.Builder
+	for _, index := range request.Indices {
+		member := share.Files[index]
+		name, err := cleanRel(member.Name)
+		if err != nil || name == "" || name != member.Name {
+			http.Error(w, "校验清单生成失败，请确认分享文件仍可访问后重试", http.StatusNotFound)
+			return
+		}
+		file, err := s.openShareFile(member)
+		if err != nil {
+			if errors.Is(err, errShareExpired) {
+				shareExpired(w)
+			} else {
+				http.Error(w, "校验清单生成失败，请确认分享文件仍可访问后重试", http.StatusNotFound)
+			}
+			return
+		}
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			_ = file.Close()
+			http.Error(w, "校验清单生成失败，请确认分享文件仍可访问后重试", http.StatusNotFound)
+			return
+		}
+		hash := sha256.New()
+		_, readErr := io.Copy(hash, file)
+		closeErr := file.Close()
+		if readErr != nil || closeErr != nil {
+			http.Error(w, "校验清单生成失败，请稍后重试", http.StatusInternalServerError)
+			return
+		}
+		if len(request.Indices) == 1 {
+			name = info.Name()
+		}
+		writeSHA256SUMSEntry(&manifest, hex.EncodeToString(hash.Sum(nil)), name)
+	}
+	if !s.shareAvailableNow(id) {
+		shareExpired(w)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "SHA256SUMS"}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = io.WriteString(w, manifest.String())
+}
+
+func writeSHA256SUMSEntry(output *strings.Builder, digest, name string) {
+	escapedName := strings.NewReplacer("\\", "\\\\", "\n", "\\n").Replace(name)
+	if escapedName != name {
+		output.WriteByte('\\')
+	}
+	output.WriteString(digest)
+	output.WriteString("  ")
+	output.WriteString(escapedName)
+	output.WriteByte('\n')
 }
 
 var errShareExpired = errors.New("分享已到期")

@@ -51,6 +51,12 @@
     const download = $('#download-share-queue');
     download.disabled = selected.length === 0 || download.dataset.busy === 'true';
     download.textContent = selected.length > 1 ? `打包下载所选文件（${selected.length}）` : '下载所选文件';
+    const checksums = $('#download-share-checksums');
+    checksums.disabled = selected.length === 0 || checksums.dataset.busy === 'true';
+    checksums.textContent = checksums.dataset.busy === 'true' ? '正在生成清单…' : '下载校验清单';
+    $('#share-checksum-selection-hint').textContent = selected.length
+      ? `校验清单将包含当前选中的 ${selected.length} 个文件。`
+      : '请先勾选至少一个文件，再下载校验清单。';
 
     const list = $('#share-queue-list');
     list.replaceChildren();
@@ -152,6 +158,73 @@
       button.dataset.busy = 'false';
       updateQueue();
     }
+  }
+
+  async function downloadQueuedChecksums() {
+    const indices = [...queuedIndices].filter((index) => shareFiles[index]).sort((a, b) => a - b);
+    if (!indices.length) {
+      setQueueStatus('请先勾选至少一个文件，再下载校验清单。', true);
+      return;
+    }
+    const button = $('#download-share-checksums');
+    if (button.dataset.busy === 'true') return;
+    button.dataset.busy = 'true';
+    updateQueue();
+    setQueueStatus('正在生成 SHA256SUMS 校验清单…');
+    try {
+      const response = await fetch(`/api/public-share/${encodeURIComponent(shareID)}/checksums`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ indices }),
+      });
+      if (response.status === 410) {
+        showExpiredState();
+        return;
+      }
+      if (!response.ok) throw new Error(await errorMessage(response));
+      saveBlob(await response.blob(), responseFileName(response, 'SHA256SUMS'));
+      setQueueStatus('SHA256SUMS 校验清单已下载。');
+    } catch (error) {
+      setQueueStatus(`下载校验清单失败：${error.message || '请检查网络后重试。'}`, true);
+    } finally {
+      button.dataset.busy = 'false';
+      updateQueue();
+    }
+  }
+
+  async function copyChecksumCommand() {
+    const command = $('#share-checksum-command').textContent;
+    const button = $('#copy-share-checksum-command');
+    const status = $('#share-checksum-copy-status');
+    let copied = false;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('无法直接复制');
+      await navigator.clipboard.writeText(command);
+      copied = true;
+    } catch (_) {
+      const selection = document.createElement('textarea');
+      selection.value = command;
+      selection.setAttribute('readonly', '');
+      selection.className = 'clipboard-fallback';
+      document.body.append(selection);
+      selection.select();
+      try { copied = document.execCommand('copy'); } catch (_) { copied = false; }
+      selection.remove();
+    }
+    if (copied) {
+      status.textContent = '命令已复制到剪贴板';
+      button.textContent = '已复制';
+    } else {
+      const range = document.createRange();
+      range.selectNodeContents($('#share-checksum-command'));
+      const selectedText = window.getSelection();
+      selectedText.removeAllRanges();
+      selectedText.addRange(range);
+      status.textContent = '无法自动复制，命令已选中，请手动复制。';
+      button.textContent = '复制命令';
+    }
+    window.setTimeout(() => { button.textContent = '复制命令'; }, 1800);
   }
 
   function formatDate(value) {
@@ -607,6 +680,8 @@
     setQueueStatus('队列已清空');
   });
   $('#download-share-queue').addEventListener('click', downloadQueuedFiles);
+  $('#download-share-checksums').addEventListener('click', downloadQueuedChecksums);
+  $('#copy-share-checksum-command').addEventListener('click', copyChecksumCommand);
   loadShare().catch((error) => {
     $('#share-title').textContent = '无法打开此分享';
     $('#share-summary').textContent = '';
