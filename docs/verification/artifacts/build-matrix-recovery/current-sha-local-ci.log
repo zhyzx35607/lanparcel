@@ -1,0 +1,42 @@
+验证时间（UTC）：2026-12-18 08:46:10
+提交：0dade9f0c2ef0eb8b1cb96f66664e34f3a0d71d0
+主机：Linux 6.8.0-155-generic x86_64
+Go：go version go1.22.2 linux/amd64
+
+$ test -z "$(gofmt -l .)"
+PASS
+
+$ go vet ./...
+PASS
+
+$ go test ./...
+ok  	github.com/zhyzx35607/lanparcel	0.026s
+?   	github.com/zhyzx35607/lanparcel/file_expiration	[no test files]
+ok  	github.com/zhyzx35607/lanparcel/internal/e2e	8.152s
+ok  	github.com/zhyzx35607/lanparcel/internal/server	0.290s
+ok  	github.com/zhyzx35607/lanparcel/qr_share	8.790s
+ok  	github.com/zhyzx35607/lanparcel/recent_transfers	0.103s
+ok  	github.com/zhyzx35607/lanparcel/text_transfer	0.090s
+?   	github.com/zhyzx35607/lanparcel/webui	[no test files]
+
+$ go test ./internal/e2e -run '^TestTransferE2E$' -count=1
+ok  	github.com/zhyzx35607/lanparcel/internal/e2e	9.519s
+
+$ GOOS=linux GOARCH=amd64 go build .
+PASS
+
+$ CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
+PASS
+
+$ GOOS=windows GOARCH=amd64 go build .
+PASS
+
+$ python3 scripts/smoke_build_matrix_recovery.py
+构建当前主机的 Lanparcel 可执行程序……
+启动真实构建产物并监听本机端口……
+通过 HTTP 上传二进制文件……
+匿名读取分享详情并逐字节验证下载……
+服务进程已停止，临时文件和服务数据已清理。
+构建矩阵恢复冒烟验证通过。
+
+ALL WORKFLOW COMMANDS PASSED
