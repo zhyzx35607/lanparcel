@@ -3,6 +3,8 @@ package server
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"image/png"
 	"io"
@@ -740,6 +742,220 @@ func TestPublicShareSelectedZIPRejectsClosedShare(t *testing.T) {
 	response := call(handler, http.MethodPost, "/api/public-share/"+url.PathEscape(share.ShareID)+"/zip", bytes.NewBufferString(`{"indices":[0]}`), "application/json", false)
 	if response.Code != http.StatusGone {
 		t.Fatalf("已结束分享不能打包下载：HTTP %d，%s", response.Code, response.Body.String())
+	}
+}
+
+func TestPublicShareChecksumsMatchSelectedDownloadNames(t *testing.T) {
+	root := t.TempDir()
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents := map[string][]byte{
+		"资料/第一份.txt":     []byte("first checksum content"),
+		"资料/子目录/第二份.txt": []byte("second checksum content"),
+	}
+	uploaded := uploadFolderShare(t, handler, contents)
+	stored, ok := handler.(*server).shares.Get(uploaded.ShareID)
+	if !ok || len(stored.Files) != len(contents) {
+		t.Fatalf("上传分享文件列表不匹配：ok=%t files=%+v", ok, stored.Files)
+	}
+	checksumsPath := "/api/public-share/" + url.PathEscape(uploaded.ShareID) + "/checksums"
+	indices := []int{1, 0}
+	requestBody, err := json.Marshal(struct {
+		Indices []int `json:"indices"`
+	}{Indices: indices})
+	if err != nil {
+		t.Fatal(err)
+	}
+	multi := call(handler, http.MethodPost, checksumsPath, bytes.NewReader(requestBody), "application/json", false)
+	if multi.Code != http.StatusOK || multi.Header().Get("Content-Type") != "application/octet-stream" {
+		t.Fatalf("所选文件校验清单下载失败：HTTP %d，头=%v，内容=%s", multi.Code, multi.Header(), multi.Body.String())
+	}
+	var expected strings.Builder
+	for _, index := range indices {
+		member := stored.Files[index]
+		digest := sha256.Sum256(contents[filepath.ToSlash(member.Path)])
+		expected.WriteString(hex.EncodeToString(digest[:]))
+		expected.WriteString("  ")
+		expected.WriteString(member.Name)
+		expected.WriteByte('\n')
+	}
+	if multi.Body.String() != expected.String() || strings.Contains(multi.Body.String(), root) {
+		t.Fatalf("多文件校验清单应按 ZIP 相对路径输出：got=%q want=%q", multi.Body.String(), expected.String())
+	}
+	_, disposition, err := mime.ParseMediaType(multi.Header().Get("Content-Disposition"))
+	if err != nil || disposition["filename"] != "SHA256SUMS" {
+		t.Fatalf("校验清单下载名称错误：filename=%q err=%v", disposition["filename"], err)
+	}
+
+	index := indices[0]
+	member := stored.Files[index]
+	requestBody, err = json.Marshal(struct {
+		Indices []int `json:"indices"`
+	}{Indices: []int{index}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	single := call(handler, http.MethodPost, checksumsPath, bytes.NewReader(requestBody), "application/json", false)
+	digest := sha256.Sum256(contents[filepath.ToSlash(member.Path)])
+	wantSingle := hex.EncodeToString(digest[:]) + "  " + filepath.Base(filepath.FromSlash(member.Path)) + "\n"
+	if single.Code != http.StatusOK || single.Body.String() != wantSingle {
+		t.Fatalf("单文件校验清单应使用下载文件名：HTTP %d got=%q want=%q", single.Code, single.Body.String(), wantSingle)
+	}
+}
+
+func TestPublicShareChecksumsRejectsInvalidIndices(t *testing.T) {
+	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	share := uploadForShare(t, handler, "selected.txt", []byte("selected"), "24h")
+	path := "/api/public-share/" + url.PathEscape(share.ShareID) + "/checksums"
+	tests := []struct {
+		name    string
+		indices []int
+	}{
+		{name: "empty"},
+		{name: "negative", indices: []int{-1}},
+		{name: "out of range", indices: []int{1}},
+		{name: "duplicate", indices: []int{0, 0}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			body, err := json.Marshal(struct {
+				Indices []int `json:"indices"`
+			}{Indices: test.indices})
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := call(handler, http.MethodPost, path, bytes.NewReader(body), "application/json", false)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("无效文件索引应被拒绝：HTTP %d，%s", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestPublicShareChecksumsRejectsUnavailableShares(t *testing.T) {
+	t.Run("closed share", func(t *testing.T) {
+		handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+		if err != nil {
+			t.Fatal(err)
+		}
+		share := uploadForShare(t, handler, "closed.txt", []byte("content"), "24h")
+		if _, err := handler.(*server).shares.Close(share.ShareID); err != nil {
+			t.Fatal(err)
+		}
+		response := call(handler, http.MethodPost, "/api/public-share/"+url.PathEscape(share.ShareID)+"/checksums", bytes.NewBufferString(`{"indices":[0]}`), "application/json", false)
+		if response.Code != http.StatusGone {
+			t.Fatalf("已结束分享不能下载校验清单：HTTP %d，%s", response.Code, response.Body.String())
+		}
+	})
+
+	t.Run("expired share", func(t *testing.T) {
+		root := t.TempDir()
+		handler, err := New(root, "owner-secret", webui.FS())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "expired.txt"), []byte("content"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		expiresAt := time.Now().Add(-time.Minute)
+		share, err := handler.(*server).shares.Create("expired.txt", []qr_share.File{{Path: "expired.txt", Name: "expired.txt"}}, &expiresAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := call(handler, http.MethodPost, "/api/public-share/"+url.PathEscape(share.ID)+"/checksums", bytes.NewBufferString(`{"indices":[0]}`), "application/json", false)
+		if response.Code != http.StatusGone {
+			t.Fatalf("已到期分享不能下载校验清单：HTTP %d，%s", response.Code, response.Body.String())
+		}
+	})
+
+	t.Run("expired file", func(t *testing.T) {
+		handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+		if err != nil {
+			t.Fatal(err)
+		}
+		share := uploadForShare(t, handler, "expired-file.txt", []byte("content"), "24h")
+		stored, ok := handler.(*server).shares.Get(share.ShareID)
+		if !ok || len(stored.Files) != 1 {
+			t.Fatalf("分享文件列表不可用：ok=%t files=%+v", ok, stored.Files)
+		}
+		if err := handler.(*server).expiration.Set([]string{stored.Files[0].Path}, time.Now().Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		response := call(handler, http.MethodPost, "/api/public-share/"+url.PathEscape(share.ShareID)+"/checksums", bytes.NewBufferString(`{"indices":[0]}`), "application/json", false)
+		if response.Code != http.StatusGone {
+			t.Fatalf("已到期文件不能下载校验清单：HTTP %d，%s", response.Code, response.Body.String())
+		}
+	})
+}
+
+func TestPublicShareChecksumsRejectsUnsafeNamesAndNonRegularFiles(t *testing.T) {
+	root := t.TempDir()
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "safe.txt"), []byte("content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "folder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	unsafe, err := handler.(*server).shares.Create("unsafe", []qr_share.File{{Path: "safe.txt", Name: "../escape.txt"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonRegular, err := handler.(*server).shares.Create("folder", []qr_share.File{{Path: "folder", Name: "folder"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name    string
+		shareID string
+	}{
+		{name: "unsafe name", shareID: unsafe.ID},
+		{name: "non-regular file", shareID: nonRegular.ID},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := call(handler, http.MethodPost, "/api/public-share/"+url.PathEscape(test.shareID)+"/checksums", bytes.NewBufferString(`{"indices":[0]}`), "application/json", false)
+			if response.Code != http.StatusNotFound || response.Header().Get("Content-Disposition") != "" {
+				t.Fatalf("不安全名称或非普通文件应在输出前拒绝：HTTP %d，头=%v，内容=%s", response.Code, response.Header(), response.Body.String())
+			}
+		})
+	}
+}
+
+func TestPublicShareChecksumsEscapesNewlineNames(t *testing.T) {
+	root := t.TempDir()
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstContent := []byte("first")
+	secondContent := []byte("second")
+	if err := os.WriteFile(filepath.Join(root, "first.txt"), firstContent, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "second.txt"), secondContent, 0600); err != nil {
+		t.Fatal(err)
+	}
+	share, err := handler.(*server).shares.Create("checksums", []qr_share.File{
+		{Path: "first.txt", Name: "dir/line\nbreak.txt"},
+		{Path: "second.txt", Name: "other.txt"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := call(handler, http.MethodPost, "/api/public-share/"+url.PathEscape(share.ID)+"/checksums", bytes.NewBufferString(`{"indices":[0,1]}`), "application/json", false)
+	firstDigest := sha256.Sum256(firstContent)
+	secondDigest := sha256.Sum256(secondContent)
+	want := "\\" + hex.EncodeToString(firstDigest[:]) + "  dir/line\\nbreak.txt\n" + hex.EncodeToString(secondDigest[:]) + "  other.txt\n"
+	if response.Code != http.StatusOK || response.Body.String() != want {
+		t.Fatalf("换行文件名应按 sha256sum 格式转义：HTTP %d got=%q want=%q", response.Code, response.Body.String(), want)
 	}
 }
 
