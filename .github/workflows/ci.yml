@@ -30,6 +30,26 @@ jobs:
       - name: 命令行端到端传输测试
         run: go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 
+  browser-smoke:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 安装浏览器验证依赖
+        run: npm ci
+      - name: 安装 Chromium
+        run: npx playwright install --with-deps chromium
+      - name: 真实浏览器分享二维码冒烟
+        run: python3 scripts/smoke_share_qr.py
+
   build:
     timeout-minutes: 6
     strategy:

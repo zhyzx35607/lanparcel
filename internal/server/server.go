@@ -1467,7 +1467,10 @@ func (s *server) absoluteURL(r *http.Request, route string) string {
 	} else if forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); forwarded == "http" || forwarded == "https" {
 		scheme = forwarded
 	}
-	host := r.Host
+	host := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0])
+	if host == "" {
+		host = r.Host
+	}
 	if host == "" {
 		host = r.URL.Host
 	}
