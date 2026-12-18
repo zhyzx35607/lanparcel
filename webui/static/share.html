@@ -75,6 +75,17 @@
         <h2 id="public-share-content-heading">分享内容</h2>
         <a id="download-all" class="button button-secondary" href="#" hidden>打包下载全部文件</a>
       </div>
+      <section id="share-file-filter-controls" class="share-file-filter" aria-label="按文件名筛选" hidden>
+        <div class="share-file-filter-row">
+          <label class="share-file-filter-input" for="share-file-filter">
+            <span>按文件名筛选</span>
+            <input id="share-file-filter" type="search" autocomplete="off" placeholder="输入文件名关键词" aria-describedby="share-file-filter-summary">
+          </label>
+          <button id="clear-share-file-filter" class="text-button" type="button" disabled>清空</button>
+          <button id="select-share-filtered" class="button button-secondary" type="button" disabled>选择当前结果</button>
+        </div>
+        <p id="share-file-filter-summary" class="share-file-filter-summary" role="status" aria-live="polite"></p>
+      </section>
       <pre id="public-share-text" class="public-share-text" hidden></pre>
       <section id="share-download-queue" class="share-download-queue" aria-labelledby="share-queue-heading" hidden>
         <div class="share-queue-heading">
