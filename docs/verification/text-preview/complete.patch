@@ -1,0 +1,1535 @@
+diff --git a/README.md b/README.md
+index 62150be..0a7dd81 100644
+--- a/README.md
++++ b/README.md
+@@ -14,7 +14,7 @@ Lanparcel 是一个开源的局域网传输工具。电脑启动服务后，手
+ - 文件、文件夹和文字均可创建短链接与二维码分享；分享创建时可选 10 分钟、1 小时、今天结束前或不过期。
+ - 分享页展示文件、到期时间和剩余有效时间，支持单文件下载及多文件打包下载；创建者可延长分享或立即结束。
+ - 分享页可按文件名即时筛选，中文和英文大小写不敏感并忽略空格；可清空筛选、查看匹配与已选数量、选择当前结果，再下载文件或生成校验清单。
+-- 分享详情可直接预览 JPEG、PNG 图片并按需播放 MP3 音频，播放器支持跳播；原有下载按钮保留，其他文件类型仍可直接下载。
++- 分享详情可直接预览 JPEG、PNG 图片及 `.txt`、`.md`、`.json` 文本文件，并按需播放 MP3 音频（支持跳播）；文本预览不影响完整文件下载。
+ - 分享详情页提供打印卡片预览，可将分享名称、二维码和局域网接收地址排版后直接打印，或下载为 PNG 图片发送给接收者。
+ - 文件保留期限与分享链接有效期分别设置。上传结果和分享管理卡片在短链接和二维码旁显示分享链接到期信息；分享详情页显示到期时间和剩余有效时间。
+ - 一次选择整个文件夹，保留所选文件夹名称和多层相对路径。页面会显示目录树、文件数量、总大小、整体进度及逐文件结果。
+@@ -203,6 +203,8 @@ lanparcel transfer resume download <下载传输编号>
+ 
+ 文件保留期限在上传时单独设置，不会替代分享链接的有效期。链接到期或被创建者立即结束后，链接不再提供文件，访问时会看到中文失效提示。文件列表和分享接收页都可将多项文件加入下载队列后集中获取。
+ 
++分享 `.txt`、`.md` 或 `.json` 文件时，照常在工作台上传并点击“分享”创建文件分享，再将生成的短链接或二维码发给接收方。接收方打开分享页后，可在文件条目中预览文本；大型文件的预览只显示开头部分。点击该条目原有的“下载”按钮仍会下载完整原文件，下载行为不变。
++
+ ## 上传文件夹
+ 
+ 在网页中先打开接收文件的目标目录，再选择“选择文件夹”并选中本地目录。Lanparcel 会保留所选目录名称及其内部的多层相对路径，因此不同子目录中的同名文件不会冲突。确认目录树、文件数和总大小后，选择重名处理方式并上传。上传过程中页面显示整体进度，完成后逐一列出成功、跳过或失败的文件。
+@@ -256,11 +258,11 @@ lanparcel transfer resume download <下载传输编号>
+ 
+ 分享详情页和接收页面会显示分享的到期时间及动态剩余时间；上传结果和分享管理卡片也会显示到期信息。分享创建者可在到期前延长 24 小时，或立即结束分享。分享到期后，服务端会自动关闭下载并拒绝后续下载请求，接收页面显示“分享已到期”提示；创建者提前结束时，页面显示“分享已结束”。文件自身的保留期限仍独立生效，文件先到期时也无法继续下载。文件夹或多文件分享可逐个下载，也可将多项文件加入队列后一次打包下载。
+ 
+-## 在下载前预览照片和音频
++## 在下载前预览照片、音频和文本文件
+ 
+-接收者打开分享链接后，可直接查看 JPEG、PNG 图片，并在页面内按需加载 MP3 播放器试听；播放条支持跳转到音频后半段。每个文件原有的下载按钮仍可保存原文件。其他文件类型（例如文本文件）继续通过下载按钮获取，不会被转换或改写。预览使用同一个分享链接，无需安装播放器或另外打开传输工具。
++接收者打开分享链接后，可直接查看 JPEG、PNG 图片，按需加载 MP3 播放器试听（支持跳播），也可预览 `.txt`、`.md` 和 `.json` 文件。大型文本文件的预览仅显示开头部分；点击原有的“下载”按钮仍会下载完整原文件。预览使用同一个分享链接，无需安装播放器或另外打开传输工具。
+ 
+-上传照片、音频后，像往常一样从上传结果或文件列表创建分享。接收者打开分享详情即可预览图片或试听音频；需要保存时点击相应文件的“下载”按钮。仓库提供了 JPEG、PNG、MP3 和文本样例，以及通过真实分享链接验收的步骤，见[媒体预览浏览器验收](docs/verification/media-preview.md)。
++上传照片、音频或文本文件后，像往常一样从上传结果或文件列表创建分享。接收者打开分享详情即可预览图片、试听音频或查看文本；需要保存时点击相应文件的“下载”按钮。仓库提供了 JPEG、PNG、MP3 和文本样例，以及通过真实分享链接验收的步骤，见[媒体预览浏览器验收](docs/verification/media-preview.md)。
+ 
+ ## 打印分享卡片
+ 
+diff --git a/docs/verification/text-preview/review.md b/docs/verification/text-preview/review.md
+new file mode 100644
+index 0000000..2885bbf
+--- /dev/null
++++ b/docs/verification/text-preview/review.md
+@@ -0,0 +1,25 @@
++# 文本预览审查材料
++
++## 完整实际补丁
++
++`complete.patch` 是相对 `origin/main` 的可应用二进制补丁快照，覆盖本次文本预览实现、测试、媒体回归验证、浏览器截图、完整 `run.json` 和本审查材料。为避免补丁文件递归包含自身，快照仅排除 `complete.patch` 本身；可用以下命令复现其余差异：
++
++```sh
++git diff --binary origin/main -- . ':(exclude)docs/verification/text-preview/complete.patch'
++```
++
++## 上次传输修复拒绝审阅
++
++本轮工作区是浅克隆，`.git/shallow` 将历史边界标在 `ce8dfbb`。审查时 `git log --all`、`git reflog --all` 只显示基线 `ce8dfbb`、文本预览提交 `1d6224b` 及本分支引用；`git fsck --full --no-reflogs --unreachable` 没有发现不可达对象。因此当前仓库中没有可核对的上次传输修复补丁、拒绝意见或对应评审记录，无法可靠列出“被拒差异”或归因拒绝原因；本材料不根据结果猜测原因。
++
++现有 `docs/verification/artifacts/ci-static-transfer-recovery/` 只能证明其记录的 CLI 中文文件传输和同一接收目录重启后再次传输成功：`events.log` 记录两次发送及 SHA-256 匹配，`hashes.tsv` 保存发送端与接收端匹配值。它没有记录一次被拒的代码补丁或拒绝意见，故不能弥补上述来源证据缺口。若需完成差异级复盘，仍需提供被拒补丁或评审评论。
++
++## 媒体断言回归审阅
++
++- `scripts/verify-media-preview.mjs` 中 JPEG、PNG 的 HTTP 状态、MIME、实际解码尺寸检查，以及 MP3 的按需请求、Range、播放器加载、跳播、播放、下载和到期检查均保留。原来“文本不应有预览地址”的断言按新需求改为“文本有预览地址”，并新增 UTF-8 纯文本、原文一致和 `nosniff` 检查。
++- `internal/server/share_test.go` 中 JPEG、PNG、MP3 的预览响应及 Range 检查未删减。原“文本不提供预览”的预期替换为 TXT、MD、JSON 文本预览与下载字节不变断言；另增不支持类型、UTF-8 截断边界、过期和已结束分享拒绝预览断言。
++- 本次 `scripts/smoke_text_preview.py` 补充浏览器响应与原下载链接分享 ID/文件序号的逐项对应验证、全部预览安全响应头验证和执行步骤记录，没有放宽既有内容、截断、DOM 文本化或下载字节断言。
++
++## 浏览器执行记录
++
++完整记录见 `run.json`，截图见 `text-preview.png`。运行记录保存脱敏端点、Chromium 版本、每个浏览器操作、响应头、文件大小与 SHA-256；不保存真实分享 ID 或访问凭据。通过记录包含五次预览响应，均与相应原下载链接的分享及文件序号对应，全部为 UTF-8 纯文本并带 `nosniff`；还记录中文、缩进和换行原样显示、HTML 字面量未解析为 DOM、关闭后重开及切换文件、大文件 262144 字节截断，以及原下载字节与源文件一致。
+diff --git a/docs/verification/text-preview/run.json b/docs/verification/text-preview/run.json
+new file mode 100644
+index 0000000..e895af4
+--- /dev/null
++++ b/docs/verification/text-preview/run.json
+@@ -0,0 +1,177 @@
++{
++  "exitCode": 0,
++  "status": "passed",
++  "checks": {
++    "shareCreatedThroughOwnerUI": true,
++    "smallTextExact": true,
++    "markdownTextExact": true,
++    "smallPreviewCloseAndReopen": true,
++    "literalHTMLRenderedAsText": true,
++    "onlyOnePreviewPanelActive": true,
++    "previewUsesOriginalDownloadAuthorization": true,
++    "allPreviewsSafePlainText": true,
++    "previewResponseCount": 5,
++    "largePreviewTruncated": {
++      "limitBytes": 262144,
++      "sourceBytes": 262265,
++      "previewBytes": 262144,
++      "prefixMatchesSource": true,
++      "responseHeader": "true"
++    },
++    "sourceDownloadsByteIdentical": true
++  },
++  "fixtures": [
++    {
++      "name": "格式保留.txt",
++      "bytes": 93,
++      "sha256": "28302099f855dc19d5e3ab50dca632c5d01b8b0c4cbdb708a221ef5efd7e0e1f"
++    },
++    {
++      "name": "原文标记.md",
++      "bytes": 50,
++      "sha256": "9b051ef0c375782275dc6051f72ac6e016fe27094e83f7bb4f9f7cd18a9722f8"
++    },
++    {
++      "name": "大文件.txt",
++      "bytes": 262265,
++      "sha256": "7ffa60e949bbb5cf060a8dfa74f82c7c3e6e22fb24cf6fa68f6aaa5f60214a8e"
++    },
++    {
++      "name": "标记内容.json",
++      "bytes": 72,
++      "sha256": "5c7d93712a27262648364d8bd4f797d51f12d294b7153c42669902f5f46fb841"
++    }
++  ],
++  "downloads": {
++    "格式保留.txt": {
++      "bytes": 93,
++      "sha256": "28302099f855dc19d5e3ab50dca632c5d01b8b0c4cbdb708a221ef5efd7e0e1f"
++    },
++    "原文标记.md": {
++      "bytes": 50,
++      "sha256": "9b051ef0c375782275dc6051f72ac6e016fe27094e83f7bb4f9f7cd18a9722f8"
++    },
++    "大文件.txt": {
++      "bytes": 262265,
++      "sha256": "7ffa60e949bbb5cf060a8dfa74f82c7c3e6e22fb24cf6fa68f6aaa5f60214a8e"
++    },
++    "标记内容.json": {
++      "bytes": 72,
++      "sha256": "5c7d93712a27262648364d8bd4f797d51f12d294b7153c42669902f5f46fb841"
++    }
++  },
++  "browserPageErrors": [],
++  "browserConsoleErrors": [],
++  "http5xxResponses": [],
++  "previewResponses": [
++    {
++      "endpoint": "/api/public-share/[redacted]/preview/3",
++      "matchesOriginalShareAndFile": true,
++      "status": 200,
++      "contentType": "text/plain; charset=utf-8",
++      "nosniff": "nosniff",
++      "truncatedHeader": ""
++    },
++    {
++      "endpoint": "/api/public-share/[redacted]/preview/3",
++      "matchesOriginalShareAndFile": true,
++      "status": 200,
++      "contentType": "text/plain; charset=utf-8",
++      "nosniff": "nosniff",
++      "truncatedHeader": ""
++    },
++    {
++      "endpoint": "/api/public-share/[redacted]/preview/2",
++      "matchesOriginalShareAndFile": true,
++      "status": 200,
++      "contentType": "text/plain; charset=utf-8",
++      "nosniff": "nosniff",
++      "truncatedHeader": ""
++    },
++    {
++      "endpoint": "/api/public-share/[redacted]/preview/0",
++      "matchesOriginalShareAndFile": true,
++      "status": 200,
++      "contentType": "text/plain; charset=utf-8",
++      "nosniff": "nosniff",
++      "truncatedHeader": ""
++    },
++    {
++      "endpoint": "/api/public-share/[redacted]/preview/1",
++      "matchesOriginalShareAndFile": true,
++      "status": 200,
++      "contentType": "text/plain; charset=utf-8",
++      "nosniff": "nosniff",
++      "truncatedHeader": "true"
++    }
++  ],
++  "browserExecution": {
++    "engine": "Chromium",
++    "version": "159.0.8154.6",
++    "headless": true
++  },
++  "browserSteps": [
++    {
++      "action": "工作台选中四个测试文件并创建公开分享",
++      "route": "/s/[redacted]",
++      "result": "成功；真实分享 ID 已脱敏"
++    },
++    {
++      "action": "预览 UTF-8 文本并核对中文、缩进、空行和末尾换行",
++      "endpoint": "/api/public-share/[redacted]/preview/3",
++      "result": "与原下载链接同分享、同文件；原文逐字符一致；响应为 UTF-8 纯文本并带 nosniff"
++    },
++    {
++      "action": "关闭当前文本预览",
++      "result": "面板隐藏且 aria-expanded=false"
++    },
++    {
++      "action": "重新打开同一文件预览",
++      "result": "成功，内容仍与源文件逐字符一致"
++    },
++    {
++      "action": "切换到含 HTML 标签与 script 字面的 JSON 文件",
++      "result": "标签作为纯文本显示，DOM 未创建子元素，旧面板已关闭"
++    },
++    {
++      "action": "切换到 Markdown 文件",
++      "result": "中文标题、原文标记、缩进和换行均逐字符一致；仅一个面板打开"
++    },
++    {
++      "action": "预览超出限制的大型 UTF-8 文本",
++      "endpoint": "/api/public-share/[redacted]/preview/1",
++      "result": "仅返回源文件前 262144 字节；响应标记 X-Preview-Truncated=true",
++      "sourceBytes": 262265,
++      "previewBytes": 262144
++    },
++    {
++      "action": "从原下载链接下载 格式保留.txt",
++      "endpoint": "/api/public-share/[redacted]/download/3",
++      "result": "下载字节与源文件完全一致",
++      "bytes": 93,
++      "sha256": "28302099f855dc19d5e3ab50dca632c5d01b8b0c4cbdb708a221ef5efd7e0e1f"
++    },
++    {
++      "action": "从原下载链接下载 原文标记.md",
++      "endpoint": "/api/public-share/[redacted]/download/0",
++      "result": "下载字节与源文件完全一致",
++      "bytes": 50,
++      "sha256": "9b051ef0c375782275dc6051f72ac6e016fe27094e83f7bb4f9f7cd18a9722f8"
++    },
++    {
++      "action": "从原下载链接下载 大文件.txt",
++      "endpoint": "/api/public-share/[redacted]/download/1",
++      "result": "下载字节与源文件完全一致",
++      "bytes": 262265,
++      "sha256": "7ffa60e949bbb5cf060a8dfa74f82c7c3e6e22fb24cf6fa68f6aaa5f60214a8e"
++    },
++    {
++      "action": "从原下载链接下载 标记内容.json",
++      "endpoint": "/api/public-share/[redacted]/download/2",
++      "result": "下载字节与源文件完全一致",
++      "bytes": 72,
++      "sha256": "5c7d93712a27262648364d8bd4f797d51f12d294b7153c42669902f5f46fb841"
++    }
++  ],
++  "screenshot": "text-preview.png"
++}
+diff --git a/docs/verification/text-preview/text-preview.png b/docs/verification/text-preview/text-preview.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..6160971e36c1c7638dc8026bc5bb4e09736eebd8
+GIT binary patch
+literal 14594
+zcmdVBWmH^E_a{o82oN9ycL?qf+#z^ycMa|YX<U-v?ry=|-GjT+SR=t{TpMYir+MD_
+zubB_C?!B{SzT7Wer_R}@Pwid1w)|>Wn6jcY+IzzH2nYyhGG8TB5fJ{FgkNtU{R98C
+z&giv6K=_CtBO$8pk$Jr4sg14G#dD5jU-tD_tPu3I59iHWbqaYRY@SHemLJhQ`Z!wb
+zm>*H&^xx9Fcl;+6g`IMA=>rCjJa+u==scBaIy_1Tq@SVzKR#vT5{U=MHpVfm>{L4Z
+zVYd04D@}Xvmo1ofSf*ASZuwl|=(j&lKNBPJ{Pnc&Lf@8XvB=(b&c^@l0`X;B=Pq6y
+z(|up5*f9wR)Hv-WHvA8Qp!tIe3K5WKO{#-ZXt8As=^HrV-~HA5O+<1rBp6cRdvcfS
+zQ*-Cr>CTdw>BqH*1}E0-6eKv&A67v54fIUUag6E-<nJbdrZLBrV2EljfdPN`!zg6i
+z6Vfy|er-NW$`$B@b@`8|&};aEwg_d=$7klqf@`Z?z7ura9aQ+u11YhFX`4ndPx1an
+zr@U;6m%&a~N(gy3H8n!4=9<WD;5WWBV}(TqrjkpbG3UL5_gw|ZjSox)(M6tr+;G7A
+zzd^{a#6t;?2;kSoUqT80j~avL2V|oQ&s9<x<$fv-F;1KuN8V4KjPlJ-se=Of2_y23
+zkng8|B*%)-Ojg|M3ropJDKvf7Tg%hi?Mq)(ci&buXSL*y>|$9%iFTe{45)TCB;2*Y
+zTg{Xmh^jHxGnvqD`q|PFOZao%(DX|jG6z<hS$kDYN+ENt`bn<yEJXV9k#A?+-{g*(
+z_<&&~LtYaQz!tjWQqO&0*Ebm~xO|Im*LIb*52gEC(7=^Ypr*6ioJgqq7QUS6+SC~%
+zD~_M#DSK1Q%=V-~w%$S>PWGb|%zT^uZ+k~Q&kBDuvN!RDJn{0n5(p?qAbl|MO4A-O
+z+Uz^!M&{f`=p%pkj<~HI_~+Bx)`Bv#Vhm~`g6nm?%bfmyWN+uWp8~3tPK-pR+>jPU
+z20VeS;?$a^og=mUu$Iup6*AC7tG@!>?EVL!77=zxHS&nKuyvjJT<$@4!G4lezh)73
+zIopj<hH(omC&%zEPSn;p&h6h^`NgUDNYs1iS8_noabz^(@zGycvioNh61|M?p3bf{
+z30-7eZbtg-7ZDzXtq}I9`Uz?y95a74&03?o?nw5G2F~7FYZgSfiq}negyadeA0fWg
+z#*ZTk(qko3@HMbl^}OC|%uJHx!J>t%yF8A?FSOJ8!boUQ3_kJ?IrycMkXLFw$8}XI
+z3z`Li%uMryV=rXFe5?b3a&5u7z{yCV!K&vE&Fa)EO_~bJKg&AeAKDCh$yLtiN#!=I
+z9U<4*!Zt|giw4xyfrT9+iaz&Oq1_v^h3|pjKy>${8h22`g#sGD$8~tquovCQt82`A
+z+sqD}{j|92PrxATd91Q_=`#ml=ch9n2UgS*9yWq!V2sgncBxO#L_6R03B}iPIF{1q
+zmT@dj6W$3Os!WtmX49Eub{ewz_HO(s?b5&9?0OG5ZFIaa6CZAk&PiM&!jOaRKc7L4
+ziy-`xdM+m#3g0}!T7;HViW1htAtduP94wpV7TIa|kWHfGGVvKQQijsb75Su~%%h{f
+zM0LkK@#xhIyaP(ne%00Cyxq@)?}^~Tb?t&Z95->LsPnXPJ0J7~h*|tq*V6S)De(9B
+zW8wB#u*sT`VhBK6R<Ax?^jCh&*bam2EvAe`+UpZb0Q6v<+KZw`NtKAgLS@z*wHWX5
+z>l{&dD#yE3J+EkdnV&0a3t`thMrXbozy|vbO`P~mIn#ay6AsU^9W5O0HcYNS@*h!T
+zr=!q4oBBK15$-$;(m&&yt7EUtLRde~{d$Lj?qi|9B)xqqQV7<zyXKkOP8I+Zy(0f@
+zH`T^uNF!*v9Nf_z%(}kd2eMD6*<zPz9yro3e=K5h)bi{5)3U5^Uja1Z2(DJgP%DRq
+zaC4^2s=1X|v<b4?)M$P1Y3Q_?{dB7(pL5PzY@R?VoIZ~05Wdbscl<O`2Z@VL7oYKO
+z=ijfE+kNn>e6G?iIjZ5j?^M8Pdd=y|dJ*Wpz4xIF#Jo*}D@Kn^>xkT}$hpYd-W=Z?
+zlZceNb*?L^1`5ENSI=amPQZ;KbUOMILhnuW4aErKWv#P#gMn=1-a`jGTtTn|ztIWH
+zn<L*-fpu3K@I}Vi<84C<i0oMRW;w4T1se0ch3Hcx;#>I)C9?aSlBTG+_za$I_wU~R
+z)dr5ayQh&#-E+bojRF9^Mk%$m;23L-YQbmo?#1Fx8+pIlDhV`QZZ;;TKc~%<b%w}c
+z*{<b*jd54d{Ee7Rd*3`E(kHTmL~VJ_#j{BR<0%I%?DXdz#ZbJW4?QD@zk>E3x(@8s
+zr=fF|{F9C)%pI52y=Hz5^<(nIZKfa`hOI+y-yzW19{2K_$xgkzX>4j1G?0JP$AL`A
+z(F6JvtR{VT7<9$F4#jp|SC7+fy&yOXoD`_eWKa^W;OV%NAWerKGQyJMI8}vT?tgB3
+zsF+QTwN426%XiFUl$;t3pnjWj9PGTWsIEw~^QYkqCdhIj@tPG|a8jbf;7~YMMCs1r
+z8-gU)a<wUMSe+N8SJZj8LURX=ia);4TG9g0Lhy-p&xVs2BfsVq0>avH`&dqufZjq0
+zjt!|6>ly{D@wSgxp!rqc^(kF=iK8=5wYr_|c~(SKaBipP-)Y(nwA<6KloV-a6(0>~
+zbyF54`-X<4@go9<Ab0M;c<Xldl!M(JH8TURuoX4Z^}IVp6a0)NwEtQ?KT2y6s-p>N
+z=;x+e6=sCYWTxP!sCsnfHvLRVOAE6X-1wZoWU(2>Fe9Qu&<++I3+f%r9Wv?}-*yC(
+zl7P~~O)b-n(hex{ho!N^Nv&v-yGcm2@#AT9(l2kp?5FR&Y3#O*cvLjaTg}X@4v5{W
+zlv-glQPmX7w}$t*;A2Qsi0AF!W_@#X#m54~)~RE%=I%dhZh6*MX$>yEox;S|U;g=9
+zWmag^c$4Pf)$zrSYsR3F{>IGUn$w`o#4xSh0!oCFgAyP>zTLg-FC(Usp7X4d9^YS6
+zV`^_9wri~i&E}4h<+$raGlWMLzuP<Qctp&#p@FCa%@Vl$jIN4~zy<$g0Jfym;X5@i
+zB_fqn{{aaJLVqv6qofw41(Hv*DI=Sc1{+4ZW^7&CBh}N5CAp;nT7Smuo<CbxSm?Ff
+zLMP@K=lW*zC*C*Hc68F&kL%6&rybV`_5^X7J$IW$Irb9^gmY$<2xe~lCMS_Z8Tr(D
+zCmZxp<~>i)DWd~!_$wT(3}il|mJL;tf()XIlo3rI>r2p#j*pR=tOqHNRjMo8R#mqS
+z#)N+Lgt6Tqd&TY>t&iSl9haU6JokNaCzqLjY`~~4Wu6q8M2ApU)rG{!NR7L0kQIO3
+zC+S)q@(PUcGWIJkGJ!#uE_PZld>La<B*VM>&j~Uv{A8QN0~epp$~X<~@y-q$+<o0o
+z@=s&g0lutETU=#U`&BD55gjLARZOm5!Gof6PKO0jLqEZ46_N27FKJ)!-bsLfmVN$B
+zQZR%s!+mJC@sM)p7CT)jgOb5pUCExOn~_qJC4eiWI<_f?lpD-JVG#~fS6N=DFRQI`
+z_)x%fn!~rV2v(g}#yRG*rt%+X(An#_>wFGyrzzIJE_f_Vjn$hdfE}lqR{HVde`+F-
+zB4JRq)~7<3m;Fpq>$=9-YaopM^zEULX0ur78k!)WxF4pyg@0#QkRq>^m>4TSL1h+c
+zJ*Q=xKP7ar?vZ`A>LHIZYEwnweQNq)Hu=<1X$qpW^bIdj@Z>rEUG;;FcW>>ppMM5Z
+zeg@-Bd+N`GfFc|T{}zMG=EB?cfuu;ZE3WOX<*FQa=Lp;gvYXKgsT&2SY>&KhAi|4u
+z8ocxr<UDQD{jQ+#^+&jw8fmFY&|&Y#AMG(tPlqU#Jgm>+!vx8WG@~O`{=)1w_?>o8
+zi!V7%)qwll6AMQ0)36M_F5ugmWSe#W?^A8hJVuoO4X#k3qV{uWJrcFIc}bF8Y_X&E
+zG^0r`(7dBN;w!0FlTA8{QRxm8v=ZOpSmo3-u?)tuvs7$8u^MpUqUH8eKim?CBBrcz
+zvy5-PK|>*>2lHO_X2XzI<_v+nq=xe<z|<0fL4%P;XqEr+15-xPQK(}ZP2}XqF4rj|
+zcVH(bHrG~vTfq)fh?Qfya+_$lMK<c;tXXK$)@w4~k#6oegB$b9rdQvdDM7`dn7}j=
+z@Z#G3hmmJF<@f$)XxO7RTXyXn;r&?1FoBC_Ok{fjW~)8mYD{`5G8!SMRW$z9g9F{g
+zAJG7UUPG4Q%1#ZP_On^rvk!juZSAR;rz9?1@NB@^*C@Vw<c#UUUueGIZ$c6u>p*){
+zOA7b!MDJs!>>3J9fLF7jr-_Kvhs*mxg&?P9!*u8R6OF~?r<DyhjLz%2(!#I<X#8xi
+zY*iI|x832qC{{@OH7@cEdfz0_SZW-NphwH63s%eAvKOB~Ti4B>;C?A4zL`|<Q(WI?
+zUH9`y8Vs5OBRtXf)G-ClR8`&|LqfMFPW?R>vwYHSadtm*NHlSfKlB}a>qU6)X`&I}
+z_`IlP>AW2F(~+0I!({MG>Go<L#$M+kee(NHOp*6+uqG)A=&{-N!<oQHW#r^p%r&J5
+z4|4-p_H=W~-5<F3mn`n{VB{X*<tz?{Bbi&;5r=oLa+sZo)s}>A=<9^NXEWq#9zniC
+zTG5|2EQ0!GyI53=a?enLsoM=8Y$S2{AWYNfBz(z#q6fyjyy>&4lo*vt_iO=8ml&Gf
+zrL3)jr!TH5Aos?g_A3rI-$n14>%!-Ng2AVKf2h(xP7^vZ#KUFgH)KWPtd{iZwM5%U
+zu3W@?!QyX>>+P$b2YYFGbv=}wi1U{H2Bc&n8nBHi3b2Iqau`-P7Y|}k^jT;7WGKGe
+z5P#P-V6uo;4i+j3YXWcuZuJ2xZZ{_8nAx4mTT5XkYgI>$L4_T5$G^H+02pP=BvYGU
+zKP*hlWJbD}nt@(%jXQKt6RM^R;>#5TM&tqDL56bC<=@ay!l=^;^=AhSasLDT{;ind
+z&a!tL>=ajH5I^cO`zhb*ZNukzHd|M#>8d`_2WHSo2;TFm(QohSn<sIz>($t9r3QQd
+zzjGEWT~2*cIbT6d<i|_b2k6CmLQThCz!XS}u}~G~;L)$Aj0=@K4~Ak@NlN{&$ojk?
+zNe(EtU-nszkCnKp>-DByUlH^Bd#gNVU@UYZr4)vhNRi3vlK#ZKaP|*8W@^{TxPWYm
+zVd<SUfLQ`SA%gwl6u1>>+6}beyEaC5vF$S=u*b5)GmXI0LR4>yzn{*m%U!r(!Hv{<
+zdVX=$toW~}pmj)xZ-L#PRG$109YS<Hn|K(wYAk?)3Frh{b^Q&zykWaiBVh&;1qBrn
+zINDE6S5n*X@y&1H?V<LdY;ZF`Z%-BvRk;2B3kwKJ)>kulZEi83Tv4V-*_61cf(%bm
+zmE2CeOc%=u8~W>fi38(wC@kPNzoh&ftNK66VE?xh;5?QF>vlhIgpehn?%78%xsziF
+zK*}}fS9V@kpP*$F$$4H)Wv8KYS0usaYBTrI^h8{})JWvll!nr)+iV<#o5Wijp(;_8
+zL7lje{qwF$oRDaB^cquL@9r&=fsb%jJWc`BHuyIrkiqzG1t(H7>yhDpZvN@~3kMH{
+zz9F2ZdrkXc3x||Cg>DX)M~j3q<-whg_E~inYH^|0oJ~#{LXxU32g;{Fy<7K^&b6|}
+zv@Tc3Z#=TLC{Ux3pIe1${url4wE`?bEr*DD|BBVfw&Wq2cuGY__uBU8o?@<h3b?vD
+zhRG_x29NH3?CWdg1%ITe+S|njHa3l}KJQrRyU^Wek8lCX4?qej<NAV@ZP#5OMUYqJ
+zah;~H%lM7S#5wo`_<`N$(6wH3+s`-ZjJw?cV5d~;kblzN`{X^PS;k3`bh%{D{{8Ul
+zW#0C<BxQd}jJZL#_|ikVH-TiieTS--hNrk1Z;hkljQgUtE!*5c?~4WqG8#k>4!)LZ
+zu>m<>a_Lrnq;<F@t@n8NLV>x)o1p<LqsH9!dx8=)-%`c5wR~s*=ePPY?H}3BUOWZW
+zIO!$%AIDFOgKur{-3dAcO%#6&EO!R^7PS-R2x~F~rbE#=G%1U94Ok~f8y_8~v<jsp
+z%K0xO<64gjUQtvI-$}keFhBN<wDJZ|$})vQSa>+sr^Cy+4eIb$V@Q9Ojy>rzx*r~h
+zLk??*pd1kWl5X;cQ@x^2CEdf><yOt|=ZE11hM6^6Fru;@zkfrWt|`abU{=W49;7kC
+zGYF4Wy>wv3l);qZa4lxly3_XvRP8KhUu1&t7VcR@zQDg4!R^pRei`BI%-L5_WyEt@
+z-gfytg4^EK)^Rbm)p@2d0+849;i-{Y$4DRNJ*kA2*T=AeYQ@g(vKhB0S)Kd>j?jjt
+za4%#o3^Xu3=EoCXyi<{WMb*k$r^fdCN~<M&A~wBQb>GIO>o&6kgnyZZy)hvA0{+bv
+zKTHxyq^{NQOFC<1aKW(S(=%)Pv(o88$=UBs-$r};HmX^-P8rHWO58Z2=Ch8wX@vLI
+z8d^Xub*>ZEE~fx&oRMRiD4wnhK-XTQPQuEDXK9<dXXm2vkf<+P>Ptl8<5dRWiiBzp
+zKR~!$>Jru+Y<%OmPfa;itD0Ff@WcAq!?X)J$*BU`dh3BaNR)AIiW?pcM=9NRj~!(S
+z-r@iSv-`SQ<<*b9V|`&g+T4B%@v+Ug3XMd(^1`#CVu24s5l_2ro%1QSL`f-^MAYJT
+z!#ti^+Ar|gRAF(M%>jWN^t(}J3q7Drz)hWV&^uO`^tzVBQp=0~C}OPBu$GcXyLTxn
+zeYLu)VQ1w_$a8PW*CTfTT166<i(}K^O&eo+SKouxkqc{tUGXj3>;lhv5tJZdp{+j0
+zo(Z$Dk+41T({a-HlrsaDdqXo<LC#lmvkHb%8>=Jp%GTxYt=R+;p-Z#cOqjMAx*()=
+zDfr6sAO+CdG?Yd_EOzF@)&!CC05nJajjz;-qiZ=W2KaQ0l5W#xVIc94$ubGp?iRnd
+zjK8Y0-IUhQE%1gS-8TJI!aEdd^yO5MR_wjw2VObv;`*WN!8(lWIYbO#nx^egPc!TB
+z^YJgYRM6MG1&uMbD~qT@mm8l~poGr>9m%M(yYX8U#OxNRd>KG)i}kxAQ*ZVLH`1$j
+z5NqheZ0lVAl8-joe^$iYf4AY%aB(8Eff|pZ?%urszW5*i#UKCon`t%w*OD$!D7SqE
+zBpMPz=Kl%)Z|BhI?I6;;Y$19K;L$)z_F;c<D51Mwi%V7~y<cq#n<PP4q!;8s22T3-
+zRy6e0gKi(m&BR`p{8`n|k18p&&3~AiwXGf1RHlky_)KuB#}KSKNhMi4Rx8Sfwmqpc
+zLwUS8DXo1Qq?^bt`TwxC!ABWaQr!~s5w&fpOHM`H1?v56^$p((J{u}*kJR&b;pD7+
+zwna`Q|3opPgx2C;kAz5$f9}50HebgW)u3A$HyjG5MmRw3`4Wm~V7**ea?uwf^4AxR
+zS0J>=A-yxuhx{Yw@nULU{fplIe`)~U^TsZV4<V#lB3(cEy#ruG{*alc`hNcj8S48R
+z-rZ+9SZKl_Ef2%`4$Q)aPugz)U=vfZoT$cXr(V#B)mVJE|6n6X0G$k;i@F6U1DusC
+z-pauT<i~@0r<3roU5inQcPgw!0D7zPjl&M9+QFiOGQr1Q27HPmL(MmX7;UIrdUTX-
+zHTF|AoS^PIATfkbA^V-Z@F-A_5-Q(0h8j^UkkEi#7--L5wufA-vT!xo<C3a2G^UeX
+zS!T;VvxaUjL`yRn!H3h%z9{4uB%xy<?Lw@T<jyIg)ynj}`qU<|QOP5ccA2Oa@>}(w
+zxK*a@`%yCA0;gUL^X^|5SNYmL?^GgS9oL`D8i)*#kMy34PM!bf31C~6L0~I~tdQp2
+z)z1ItCpny_Zt{1Lgt(+}IUbK@)yl}z^Jc{ihYDeB5+mMG292(-N`>&tN{~Z8I2~TP
+zG(DTyNsI;|9=+Zj`)7{7nP4cWTnj*6mpc5!U8VPh&fG%ZuFKZrM~LSiv0SgXCMHn=
+zV!U-v5%dK)PQ3bXsvf5Z8ET%(n^JLsm2o6PE5#jC@NtQ~NjlB(J+@@6__#$m>lW6m
+zUEb5R!3;NPoL)(TJPzXx(gwSzyY5))5;bCQwH`;`FZi$@-vKP=r&HJzQ#8t2R)4g%
+z*5~!&qWYS-enfXQ!q2O=nWsXI*+CPIYwb{%A9zEmqPC66EftM9xi#v}a;20PAS|bC
+zd{xq6%tn5hfLtK#Vs15(7`5r}v~v5Nl742a-T(`>X|Cw1bb(G2<a=Q(pUSAz)y{mO
+zxI{*4sYLA`tKQ3g8T$s^C6B*_N?C<EIaQg8X1d(awA0yTR({!+<h(%G-LV!N`34dC
+zc)ZI-Kg)c^pK-wI%fL9)yRa-apyI3w5ajMMyBp<FlMW+U#)O$;qz4|vs$k}l*t7Mp
+z{&->1&=t;P65EdSx=!YoU-2tskeDxOs%qTy3q0aWMX7Np)_Lr=s3?T-odLJ$s%`DR
+z>q!Q*m(g>nlvw1nTjXm;cs<J8j^!B*#H(0n#m!GB&srKr4uG^ul?(Q@cni{0i7NU+
+zQ`3ohcB{W~Zy(H8`x1gP)g-9SgfxzhC6QkXaV$uVTXKp$sL)8B**lt^@CVeHSgo&m
+zeYW2gHqECs6~n6j9s95bys4-Ui;eO~rbZQaViw%I!p5NPSJCVeo)1}kqK0gj&dIdX
+zLfq~s6ifO)Ln3-9EOoie9c67V-V-Rn`ScrW^F$~t+&Ze;qcOM9tqRc7siTk^aGKx(
+zcJ!}A=7u?tN+B%Q)|a@f23SU*7t9p(;tpM5ORg<q*b8wugT`|@v(1hvVmdDf-fnM@
+zEXI^5od^$)_6?1ZIsmmBZaX}}W0q%7+0DQ1;t`}+pe8jh>b1;9mZU~H0}P^c1#5(-
+zDc1mH$lrJsMBBFVEJHzS?X_v2oBZa&d9LQgT!*LH7dcGZ|70EB>FI{{2cByXu2?IY
+z&9{#SkcVxDelFX(3yWYE;&0OJLlHP+9OL^I@coctAYP<+26O*!=y!KyxB<Ik2CtX&
+zB<~s+5180q3>2(Q5-lF1e$v+%98Fz$O9YZ8aJ|OjO^=qKqQjGfq7^P*We5-NWgH@J
+zO9(x^MHZUpn5L&72NwVk8YxSAg*_(LP}Vw2f7yE{=0E<jo80|4xGwF-MsZ^du7UKv
+z6Pg!zc5&o(Ke=S`oE}~!F~9tIv#b!)_Hl~)yZEmr$(W+Uh-h3j2g47jT5)v}Dt*Y-
+zKWQ?hDw*y%O_uTO0^)7BQzl7EXeRy5qN#BCsx$2kJN7@Fb^S4b3=^U;CxsZlWS@_k
+zfc>#5ef!BtOc(don~!HTbk#q7MzU`R@NRHWn|J}{*B6jm-5|SKLH@I!$XWXJb=jz#
+zc(C{iQG98Ck^Q<i8=g*h!~tTfWGvPtE(wd->{*Rg+TN`{n!f7@CLBkJoS*Aei)k9$
+zTi){?lw)*sf%B_}7IRiJRC4_eTvu!$$pJ&?{%x?G?3>d><z8c#`uEzkd>VR&M(#A_
+z$+g_Rqwc0J3Wn9jW>d4z@nO~wWmSP*EDaqHyO1L|XJS)DR$^?o<2G7BS=jcYr<Tw}
+z3|X8xhXv)@lLOKav|&T`Oi>F&lYb)-67%qu)mxPvYqo%9Pq8jUaX~UOl>&+*ss>&2
+zot|4*C%*!(jfr!N>YdukX7EE<T<d3wNvdQ@i{8l&#I)fKE%1~aT{%ypn2Mv5T9+~}
+zb?en~L65vB;&eZ_Z=sBOl%f^3eSbvVK7{<)(KIvw{s6vUChoaJ`R}#~6S4RClwmb{
+zdNwfy@STzofg;k+0c)$J)%AzkYx!-bCT<G^3pUS#6JWhx1;v=jLx~-Pj}P;4I}xER
+z4O@^+6ved8Z}$Qj&V)G~^2yV7YUkJH;kdV4$k}#Vb$@SYlia7Q1dBsQ%vKE&G3s~w
+z24k{QAOOEh{d<pApP#>4qD|Gbs$k$UqdJ141?HlNE*c9vH}0d1j~n+7VfSCV&k+z+
+zlQKFgHEm{Gx71%dn($FFm?f*<KC@`0mwp{p1GTU~FrLk18E^z10)yH?{Lps_b~C8A
+z@p5MdzqBl>(LTs^-tFKFz04I+8=&f)!rX}|dfNrk;M$Y|or*eun4Rp54}v}AgoYO}
+z!11^X1hIDsC-FpEBr<;xJrc|U$T@lr^)KU=0F)fkr?JIr4=s}YR~wfOSC5sN3y&vg
+zO`r1T0%%j``X@%dxkQ@m1@6?YyI9<}#MBdzK+^QxmCDztAAn*3iyWJJxGV1Sc)xg~
+z9X2}fEO~)J<MR{Xbb6<6rppye(+7td-~1FGIwY_FnqqcR^}gTbsZ!dS<eTMeOv@(?
+z+v}EWZ{AnO=01QJ)_kQD6vh?Lr>3jlm+2A6_nB#A5}e`Hn=~X^l||SlRcL(8+*sNQ
+z%rvTZrHAi?`@eb3yeWC(l6p9h<oI;e(Eko9IrCZp$)5e&&lm@AB_Ya`4hL=OZkBlE
+ze_;Vr*Xp=h$#^-8!>kNbqb=Uqt{pj@38y$(;F3a+u>a#*!U#7i3%U@dN9on0ZGJ7J
+zLS~vkJEycH?@yi}hXHOiXbZCH12Pts)l*N=+|f37&eq8j9(!Q<<m!`kE$|U=;yW1@
+zlZRc*Ft1o(QEnnFTzh*R4U=avBW#)%P4DV~q51Me0xOb|+kO&NL5$^l*S+S#dPF(&
+z&Fg*1029e=&Rd<&In{dmjKafKCL_8qrnOU)vFFSpvX!vNtEQpM4=<+Ca}y+G4(oc#
+zUOia3kwPhrgewAqYnfJg8z%X=xfZ<h`I7|N|6B7LmRh3X&ko5#<BL+V>Y=|KVlgth
+z9)8=syxRCYv(LY<ZztFc$!b(OK19|A?Eh1AcvV^}AXn4H3m1L@z7=wH&Wwli?saH>
+zjK6FI48IdbMtX~TwP$l%A;aqtu9|a6Dlm7*W~)CF8Km9HoNpYrdLqMm?>wsJ9i3gq
+zi=`bekHpb0AUF!jb{IuA=%6UScWUO~{w5ut;_wZls`k>#<dA?OXZOt7$VkPID;3Vq
+zA1uL)k{L%apY>9Ywd6x%EB#g_{X05gS_=LlA+N^voz1~0YHPMy>wd>0%lY-;k|duU
+z8!}MzRGAZwwPWz9a)#`wA8$6z$WMR81^Wv--+E4uZA~K(G#^<jsgt|ZdX(0BQ!&xm
+z-}O6pAuO@H-+rwp5AZNBmOvFpw6BdKpcihEa!lIA;uSp5`QgCt@~u<fYMmOkz*TCl
+z;7iy|>&>l_Ken{B#+X8_B@o<ST~kJ%{|obRmO}F$4>}<2snd*zfCai&aq<(l27p@$
+zv0Cfj8u@kwHpU9*p2K4dJDRq*ltv7C%TWefc%<gTHpE>oVb|3yVXt_mpoND1oy|Wy
+zW4S?aFTT@XJ9cr_!(A~gTW&^Mk{E9O!m?H7|Bg1ZTx|gDSPIk24qLYV{DVbdSF@jz
+zL>pJ+b@3R(^B}`oC^6_DJRrbo)Xec^65CPL?CUYlB=QD@06rGZxl~g|x6xnu`pxxh
+zrkoVq^tP0w5XlkbT>RN{YxyM$m)n6JWSKU{AyBaY)^~mrokXwA2W`+Lti16#-`>;5
+z?)&dxH`H*LHOB4*esN(~ZJI4*$~~SmRb_lVu~GrHBzzYCUSu0+1UOxz8=Z+mSmgGS
+zQOv{k0?zuApo2jITm{J9f!j0|lfvYaDlE|t7ZKhYU$|<sY8{4_X7eH{=*9a{Q-~TX
+z7S=`RMl2gzyZS$o?2_<}s(C(tagG#gWsu-`oY8jL@-ax@m%Q+|)r5L{X2#j&tgf&z
+z9w(Y-?q4nFyo}TRb6HThSr=cCno^4LF|(+sjn7iXm{37Rnk7<)OO#>tTDclXHa4bH
+zn`kv!u01${Z4O^gKWIIhUeo!=sd;vWYjL~aPV544-YzE{l5a(uHjK|aIpuid7m7=_
+zgPSWlf0-<qNlIN_M(!Y{D{FG(^{y1_&|TG!6$YGS3I^kyt*a=#XOEz(uDLd?LkUyq
+z!BRc(?bWPK{rEicCby7Zz)iAf>;dpVP>MbQd~r7Ne3hq}Il1T*^3M!81|*9KZay@m
+zaABTa+2y~}%hD33bFdv%G0{~V{|b2*q&EGh7%ZCd)yK36+`Tl3<M>{iHEflA|L0ka
+z3l3izp`|+r<tEvIW59c^9>|odM9nHfO}tG|n)F1+C?oCNR9f~^dzjRq<ba3YZ0sPm
+z-QCY`?vjeeXH3lJiUdA`GTFOrgqdZZIwiKq2*~X8va_Xqda?3%xInXA4&X^1fu*_*
+z=ZwYTCFM42V#Rgx2>lA_hf3J-_O&lrvEv8lrW#kbV;}FP!b@XZf$s$bSM^y<iN`Xd
+z)Z$Ada(SxG8pJQFX~@G(CBX6u{n%XS*Q)(Qp~Oh*8&84M_J@HApSAS@fnr^DMHH=S
+zeCGRmme#}LHA}h_9YqlimBey>(srstl!%}>#>d`YBrHR$S7;M0(_$~mhmpO8@O~ij
+zI^qHl`=0u30^fyR=yRva;L3=sGmL85!5Kz}n32<AvVIB)%aK)F7v2}o%IIKM*(E00
+zv$|YTTzZI~6Hvn@z)?M`DZs&Utyh+w2;10CuNQXM?dW*xgn^Rj*Y)WIhk{-*?b}SB
+zj9G$ttk(*{6Fq-s04*TVhUB>DQ$K!ZB|CsF6G(YACevGXP|%qK9(p>)Clv-~L@37P
+zL~eWg7uKcxxmL!PMNIsD_&r<5$>^$vIpn=7Zu2Pf)IU!DvN)8&*|I`u%T3I65xR=U
+zbNUR*H+Lw<Ja(y9bkUwcf%8ghc-N$|-0j#+%hTr8IU~kE36}su)*-O0N&?Ae83*1$
+zMN)Y|ApRelgEYyg<nYY#yu($r=iH$rbmG5>X&DO^3&IWIcv>AJ{v)S{(iJC#{Ft?}
+zPF*h6QG+hF8_VC@;vOj~+G@A|`H$oH7a{AOtk><0U>;lb9wqO;`suq1rhmKOk_k-W
+zdf2T=OtTePTDb4%hFzWhGw3F&zJyAY&N%VR$)Tjvam=Y;Roa(G4nS1W*m;8sPB|&4
+z@a;AAk)H}=F^mH~rV?SqC@jV86zXvX+Exgrr+NhsTi$!GENUfcq0zuuJZBWjFX_?D
+zVJH>OX}<JviQ*Tyi&77F(k5<>rLSa6xtz?38t?3F_5|3WXhi*`lGz#LTR^X%TyeEn
+zl(86SOMRGU&FnRiTA&FeL3*$o`g7gVDc-l`%iop1*K}$;(}w8naq#-W%T?t5SIakt
+zW%}?e&v9j@Cpg$VO_HrJZ&fO&a`y3FC)N~jdFdJgJQ5rScxNbz%tw|B;U~mu7FF8{
+zDg%Fy3vC#X{Qbk3oN4Wpdd4@dLJy;;&kMHxy^1%9&yfEQF5Q&v9ioWurJ3DD(Jouc
+z@l)Tgj^x31m(gqe@WK5}_`>mPw8Z4%ZIso?ap$iIb+kSxu|Wd&fE-7~PprxboQNzN
+zaxRC<q`HygV5whpWmTIrJK9W|I?+f@%QmK_xd_@_qz1-oJ{k1$GAl$*=o7V$ck@zM
+zCuQPDeJ@aV_xpwmSFKxcngrU)Amg*k+BA~4U*Btur~@crqk4g4g;2>c@vw(gmDG?R
+zs$Tl{T>^S(>&3SO7+uBb{1yObLURB|r`d?gS>c7DowJ0^t1*%3*Tto!4wE{VsZwgQ
+zaVVym3bF64O-mLJV|I5dv}HMWHJG-|!t3BU)Sv2`iai_sCBl^0LX$I1F4sB1C(^r$
+zvapk1{&qTFT>I$wY)x>?tFA)kxm$<&#}j7)nMI6foiLq)Pq)v=Dp)DH{M0l(rjYh{
+zbw!S6R2$rMf_?R+H7FkwkbAp<%e9Q`1`E|!)BbZeJ*|XM``B^x#lWmuDKd%FM-Acj
+z6@Rta3qLl-Yq9`1lK!LkGBWSo)WQ{HZ1L@EDPvHXRHnG7#IN*S|A)8kP3rjb%Gh6@
+zwwgN}46^Eco=*RvjVa0+@%Eg;r$w}Wa+37H;24en9Jp_T9!xWTClMm@AbxJArt!Kq
+zR;W#R#?f^+d4}9QBYUGkFbsL4ZkqI8A7ljf)a@OcXZu8DRbV~zQ3h@o4(k5)3ud!7
+z-ns%fa|vkA-r{;Pu4@CP&3YbqS=S2CP-2FCiQqZ=t6zDQs}{PrR3|J}p6VOSNr?4J
+zKPe|tb2=lE<Ar2e&5+tnWz=P>!e7k9IisMoN&rP<P*SVRz8NZ(91pCfAd1|dkm7V{
+zP7DqG13Iy}tS+aW<(uDNZx^1z?R};iYr5)Z@Ti_X0CLKaIL1Va>`75|=y4oh!pejz
+zRdtSn;?_dkJ<h|qEr#-9-;EBIrO~Rkh6x8$CTCZ6a`A-muW~g}CwNLTSWm;RZc-1~
+zg&yV}di;n?Eo$hy=EN2)GzBy1T^%d>nZA3qIOk3(7^amtf5_g38|HT7Bf01b<SafV
+zl~e3^Z0baLD{u+l1(f@pOug2mUXo^Hkoe2mh_mF>5@%=eTH{@-Kq4nwQj9V@EZ!JP
+zDtdT!zcdHe+}CC~`ZsWvhb3KoO$jr^*v>S2_}DY9-Q0KYbNZITuYatBdEaCM2~>^^
+z@(dog${8FfWy!W7#cQXTzPX@AtAY%tqe&|SZl<<4-7+6aTBU)?-auC?=7=?~;a=fR
+z^8b!a{_kdc7(peVd~%Xk`@v<*wn?2>r&}}bsh*5rGZAW<QqAh+>K-K-?w&U*dy$I?
+zm-xQMZ8h$Sv-R169ee%4?bLFG<bLy9sFaRl+ue2)JSJ`8REta1P>??vYF8o<d%qCE
+zz#h)hocf_5x5aB+*v2Jq@oCI!_J0KQxf)`+46_uAxY{8VWU`~p&z=q@yHAKG$!ALh
+z#u2RbaE=8{*GRZp4lCyWL74)Ir`t-w-S<_Kga3*P4*giXfG%A`*#sU{Rh>q*W9(P+
+zSsbT5+!<tMltskUtgukwz5~MIPJ%XZdxlo%2xdAJ;<Jvw@YDj2TmX;5&AeUos<HzK
+zHkO?nVVLiqA<0)Sh1A&sYeZZvWygU9x<_<)E(}MO>9g1wIq5|o!mhVa>N3Wkn62}m
+zhK#`HLd}0;aWP~G1Fxz<iBr2CtsK^G%sbJzk3lyW8A0!!m|zXg2EWl-TWA!?Z}dq1
+zo?jV-z$;#V_;;U15;Eg>Zzr&RpXU{$!{R{BXmeh7XzHp8Ya*sAL^5sH)++p~4XD3V
+zAH8fPEUZg2k1rgU;OnPc4<ly=aM_INTgha6xP_SAcQj1TcUA~8$+BDz#Re;x_Ht*m
+zvwl$gdRWYuqz(EGgl=QsRK;~YMpMfvmXqC45OSDp9@3$^ME-^|E2y`I&jpXRF3Cm7
+zXDcGaCVG2KZ)iz-yHJku-L(Vzq1pi9Yrb@X<2_RWw~kev5}9LpW$bpTK`-`V?l-hJ
+zPU0PXH)NXTEvqHwjgV(i8R2};_Al2&_Z>Q=-TT)gZ0~o=VhM01vMRMP(k7TMxtn7{
+z?3OWS*L}A~(38z$*6=wR$zB$-Wi=do;jq~}R8io=(2>Y$c9W6%SvCIWsGP7IUT51!
+z5xLz9EEgQ_#BHmL(Ud4+;Ga~hL>sp|`{UFx_Qjy)cjf;aGgpb~OoYDA_$FFEkfGV1
+zi2Ar)Lj%_(gsIw7_;$`G0P@CGVFpDy=_ZldP<;nrzRlyd-6(e-c=PyY_eir{wxw*1
+zaa(43kPpIHo)MV4;L4e69^Iw1gItY(fRylZMt}|E1IW<7DEe^|Kg=wa;jLvHJRWwx
+zl(EBTQvOnDFW8NW$#uQ7B~%OUpKwWyA5N4RK@5=?uW1noSIxkxA0G;&(05S~G7@G@
+z0DCkRjCIao+7c=1$iv_L+iLL}D7IWSzBG+$p)!q%5=_8F`@MsK&txhnd9tq|NpF4-
+z9toeVwtPRP>+YWtR@`XjTOY!8jDx@YxPVV#b3RZymQqk792aM3@t~zOF!>xOIy;Ud
+zr+QY1_9BPw*TMK-ax?e(p@=eYTZ5^&+%?v3BegoXsnOrzt5Mbdn$C-Ce2nTA{rC5>
+zOfIJpJW}ll{f#1$?E^B5J!<bep@qQ&vNtqFREhmg(VZ`l>yQ23|LnazrSXWv>sA|L
+zM_=UdrP!;nj1l7>BR9CmLwGGV5C8rDLBp;;|2LfHzN@u8ld}7bmiKv<dALc_ll0A`
+z##nQ5jfnk%c7X>iL*;df!N2jZlEm{GTxoi)R1<M6#`_S{lQMm7EZH2MNLLMV+CBA7
+z2~>}ABr#;Sh>0;y8D>bVO20<v>lu^O`O(pDJnXlICEezjH~S1tBIu>V1@wmln5B|m
+zNJVYZr$W7PUk}eU;py};0X<#m{_Gt>Yb@RYdG(N^&f%T%M=Qbmp1Rc#=#EWHl}r_6
+z)x#$#lVKuMR=t%E>=LXz75cxlajZU|lH-l$jRYct_H`@rq_|>A)ZcF^QY0MGOku_a
+z9%k^0EbBchwbDju?Nu>vh=-VjtfCW%B{>;Spg<NNtcjE<*R!ci(cFa3XD4%**U`JJ
+zv@JXp6dPf?HCy0U{+by7MbThVH#Qnt6#d=)2$Iu=z#7L=I@WS#ktA=<?t;w1%-0m#
+zzSrWUH1O>wyO0o?`8WMRsHJk>)Y6hLw!^oD=}<Pn`QcHe#(cRbVU1{7og#`VXN2If
+zGwr&ahV*V2=6GySdA{H{+b{UH&g}q>^Ttz-55~TRLmx*2Ueh(qQ-5{?w?v=!F>;vT
+zKyAa2*VHAS8ytqXX@eU$>52HR{0!s~Gx_yuDcCdgcI+L<(U<F}3w)a$uxY%H2UAO*
+z{$0u5aDR}hB8MenB<t$J$DuVD(asczUaGY<h&ZIon?22Lt8_a|j<Y+^nv=XsYCz`H
+z(3KaAgN|;Pa9}(3vFX9bP*G<j&HU%6v4~492$E1Rzvi&Cm59Se{Tjww5%x0OF5{nG
+z(=k(9V-PeHw;QnS%9{^XHS2fVG&Ed&n&Ng!+!1@Mo7gY?$&D(P7IlNJCpaoAi`Aqu
+z(DboPn30@KZ6re>EZkL~n;fD}t%KVlZm=k^_+Vj`2<&j~6m$Y+rp9#2bWt>gzkKVe
+z9GWj>sv^4+Ts;&b9nIfbC(mx0gh$fmw(G_37o?xV&D+%VQ(Hc@&1Tc?+s6V<0dl6@
+zEtY}N0vb)N=9(-_;<`W9inEq1h~ii_1<4NOO)Zra@ST-#YI=!7%+_54%Y;dk<?o{=
+z{~FvzhwO5dbPV``1-F<;^zX*uN{4PTyFZV9VJ25xR$l6na1FJRRWr?fhDUHbJlHjf
+z^O-6xMccSR%x+2GBG-ob<ofx(toK~;ck(nI3WD9<F0&&)%W1yC(<1n;`N1Sm>?md^
+z*!&}mD~#lA<cEfVz?!IU+llmyrtC?~NtUB@`xn`pIX;<Pj&iD*8@woC<Gl^Ohb8<X
+zfRhD^M!$C7x5`bN9B#`i5!)M4nc%+%SnN5(+62BG9YHU`@((_(u+jGDKXxeuOLvHg
+zfjlHmUC=hIWPLM<wuBdo>Z8Jz%f;^|zWwwD`K!h|^)#tgai2_ld3#2xbcrn^$qwWC
+zR>l5=9Pd<~R|pQ@p<=i!ZjAbm?Zj^To@weR2LH_8R^t}xj+cw(iU>K6&Hp=PWCr1c
+zLWT!U`ym1^Va*pMq<3P12eM-<T$nf5jn<$S-TsmN5jD_bIw=`WD@BptB%u2;X}@XT
+zyp}ba|M%_|o>3bBUjD#53s0XA4rB?%J|Em{$r)I$0<Cj>)7E)7d1ATYPyF@+Go8d;
+z>RIQCBTm{mM=1`L^NVFzi%JW19!*$Prm}lu!)rp|gn!QZvdB)6$i=;-z2Rrkgtvr+
+zyj>f0XMiQ5*Vf`IAa%Ob)ji!H#;5ab^p|n_k--nZiO;J^5D>`7%jf)CYH<?yGwr1`
+z9pSfJO&}h;{ja(XW%MW6->Cq&J3?5KN5U5yKlnz4X<aM$LgUIqZj8hx9!e<nZ<*cn
+z$x4I06h&D`Ek;yO>&t(Etj|{2iVjFQB~b>V^eQ)A$|8O^I3Gcn$&II_5>L?**E{7M
+zTq^a6{;e+Y<BHzb^;AT{?}ea<Jl~l@*Ms-Y3=5*X3EaVR^ze5PVyNah0yAeeu6H3h
+zw|T*T_bPEKH5m_=)!?W3Zm<Eqo-S~rJE8WgKJ*oV6>fV_mVmnig^IUO{@QC5@lUAv
+zNHPTq<+f4PnQ*!<TGt+;w~FQGF|`;9YV%JahSRHEFL)>d>NX7SgJ7`f%mp2I_uWf)
+a@*08pEc$GYtw->MLPk<iqDsv8*M9?>ZxsLl
+
+literal 0
+HcmV?d00001
+
+diff --git a/internal/server/server.go b/internal/server/server.go
+index 92c631e..0fd3fd9 100644
+--- a/internal/server/server.go
++++ b/internal/server/server.go
+@@ -61,6 +61,7 @@ type Config struct {
+ const (
+ 	resumableUploadLifetime = 24 * time.Hour
+ 	resumableChunkLimit     = 4 << 20
++	shareTextPreviewLimit   = 256 << 10
+ )
+ 
+ // resumableUpload is persisted in .lanparcel/uploads.json. The mutex is
+@@ -1203,12 +1204,33 @@ func (s *server) publicSharePreview(w http.ResponseWriter, r *http.Request, id s
+ 	w.Header().Set("X-Content-Type-Options", "nosniff")
+ 	w.Header().Set("Content-Type", contentType)
+ 	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": info.Name()}))
++	if isShareTextPreview(share.Files[index].Name) {
++		contents, err := io.ReadAll(io.LimitReader(file, shareTextPreviewLimit+1))
++		if err != nil {
++			http.Error(w, "读取预览文件失败", http.StatusInternalServerError)
++			return
++		}
++		truncated := len(contents) > shareTextPreviewLimit
++		if truncated {
++			contents = trimIncompleteUTF8Suffix(contents[:shareTextPreviewLimit])
++			w.Header().Set("X-Preview-Truncated", "true")
++		}
++		w.Header().Set("Content-Length", strconv.Itoa(len(contents)))
++		w.WriteHeader(http.StatusOK)
++		if r.Method == http.MethodGet {
++			response := expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
++			_, _ = response.Write(contents)
++		}
++		return
++	}
+ 	response := expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
+ 	http.ServeContent(response, r, info.Name(), info.ModTime(), file)
+ }
+ 
+ func sharePreviewContentType(name string) (string, bool) {
+ 	switch strings.ToLower(filepath.Ext(name)) {
++	case ".txt", ".md", ".json":
++		return "text/plain; charset=utf-8", true
+ 	case ".jpg", ".jpeg":
+ 		return "image/jpeg", true
+ 	case ".png":
+@@ -1220,6 +1242,24 @@ func sharePreviewContentType(name string) (string, bool) {
+ 	}
+ }
+ 
++func isShareTextPreview(name string) bool {
++	switch strings.ToLower(filepath.Ext(name)) {
++	case ".txt", ".md", ".json":
++		return true
++	default:
++		return false
++	}
++}
++
++func trimIncompleteUTF8Suffix(contents []byte) []byte {
++	for start := len(contents) - 1; start >= 0 && start >= len(contents)-utf8.UTFMax; start-- {
++		if utf8.Valid(contents[:start]) && !utf8.FullRune(contents[start:]) {
++			return contents[:start]
++		}
++	}
++	return contents
++}
++
+ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id string) {
+ 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+ 		methodNotAllowed(w)
+diff --git a/internal/server/share_test.go b/internal/server/share_test.go
+index c7e28d6..b83013c 100644
+--- a/internal/server/share_test.go
++++ b/internal/server/share_test.go
+@@ -21,6 +21,7 @@ import (
+ 	"strings"
+ 	"testing"
+ 	"time"
++	"unicode/utf8"
+ 
+ 	"github.com/makiuchi-d/gozxing"
+ 	qrreader "github.com/makiuchi-d/gozxing/qrcode"
+@@ -150,7 +151,7 @@ func TestRepeatedSingleFileUploadsPreserveSameNamedFiles(t *testing.T) {
+ 	}
+ }
+ 
+-func TestPublicMediaPreviewsSupportRangesAndKeepTextAsDownload(t *testing.T) {
++func TestPublicMediaAndTextPreviews(t *testing.T) {
+ 	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+ 	if err != nil {
+ 		t.Fatal(err)
+@@ -204,26 +205,79 @@ func TestPublicMediaPreviewsSupportRangesAndKeepTextAsDownload(t *testing.T) {
+ 		})
+ 	}
+ 
+-	textContent := []byte("文本内容保持原样。\n")
+-	textShare := uploadForShare(t, handler, "说明.txt", textContent, "24h")
+-	metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(textShare.ShareID), nil, "", false)
+-	if metadata.Code != http.StatusOK {
+-		t.Fatalf("文本分享详情读取失败：HTTP %d，%s", metadata.Code, metadata.Body.String())
++	textFiles := []struct {
++		name    string
++		content []byte
++	}{
++		{name: "说明.txt", content: []byte("文本内容保持原样。\n")},
++		{name: "说明.md", content: []byte("<script>alert(1)</script>\n# 标题\n")},
++		{name: "数据.json", content: []byte(`{"message":"纯文本预览"}`)},
+ 	}
+-	var detail publicShareMetadata
+-	if err := json.Unmarshal(metadata.Body.Bytes(), &detail); err != nil {
++	for _, sample := range textFiles {
++		t.Run(sample.name, func(t *testing.T) {
++			textShare := uploadForShare(t, handler, sample.name, sample.content, "24h")
++			metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(textShare.ShareID), nil, "", false)
++			if metadata.Code != http.StatusOK {
++				t.Fatalf("文本分享详情读取失败：HTTP %d，%s", metadata.Code, metadata.Body.String())
++			}
++			var detail publicShareMetadata
++			if err := json.Unmarshal(metadata.Body.Bytes(), &detail); err != nil {
++				t.Fatal(err)
++			}
++			if len(detail.Files) != 1 || detail.Files[0].PreviewURL == "" {
++				t.Fatalf("%s 缺少预览地址：%+v", sample.name, detail.Files)
++			}
++			preview := call(handler, http.MethodGet, routePath(t, detail.Files[0].PreviewURL), nil, "", false)
++			if preview.Code != http.StatusOK || preview.Header().Get("Content-Type") != "text/plain; charset=utf-8" || preview.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(preview.Header().Get("Content-Disposition"), "inline") || !bytes.Equal(preview.Body.Bytes(), sample.content) {
++				t.Fatalf("%s 文本预览响应不匹配：HTTP %d，头=%v，内容=%q", sample.name, preview.Code, preview.Header(), preview.Body.Bytes())
++			}
++			if preview.Header().Get("X-Preview-Truncated") != "" {
++				t.Fatalf("未截断的文本预览不应标记截断：头=%v", preview.Header())
++			}
++
++			download := call(handler, http.MethodGet, routePath(t, detail.Files[0].DownloadURL), nil, "", false)
++			if download.Code != http.StatusOK || !strings.HasPrefix(download.Header().Get("Content-Disposition"), "attachment") || !bytes.Equal(download.Body.Bytes(), sample.content) {
++				t.Fatalf("文本文件应保持原下载行为：HTTP %d，头=%v，内容=%q", download.Code, download.Header(), download.Body.Bytes())
++			}
++		})
++	}
++
++	for _, name := range []string{"page.html", "table.csv"} {
++		t.Run(name, func(t *testing.T) {
++			unsupportedShare := uploadForShare(t, handler, name, []byte("not previewable"), "24h")
++			metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(unsupportedShare.ShareID), nil, "", false)
++			var detail publicShareMetadata
++			if metadata.Code != http.StatusOK || json.Unmarshal(metadata.Body.Bytes(), &detail) != nil || len(detail.Files) != 1 || detail.Files[0].PreviewURL != "" {
++				t.Fatalf("不支持的扩展名不应提供预览地址：HTTP %d，%s", metadata.Code, metadata.Body.String())
++			}
++			preview := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(unsupportedShare.ShareID)+"/preview/0", nil, "", false)
++			if preview.Code != http.StatusNotFound {
++				t.Fatalf("不支持的扩展名不应通过预览接口返回：HTTP %d，%s", preview.Code, preview.Body.String())
++			}
++		})
++	}
++}
++
++func TestPublicShareTextPreviewTruncatesAtUTF8Boundary(t *testing.T) {
++	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
++	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	if len(detail.Files) != 1 || detail.Files[0].PreviewURL != "" {
+-		t.Fatalf("文本文件不应提供预览地址：%+v", detail.Files)
++	contents := append(bytes.Repeat([]byte("a"), shareTextPreviewLimit-1), []byte("中remaining")...)
++	share := uploadForShare(t, handler, "large.txt", contents, "24h")
++	metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID), nil, "", false)
++	var detail publicShareMetadata
++	if metadata.Code != http.StatusOK || json.Unmarshal(metadata.Body.Bytes(), &detail) != nil || len(detail.Files) != 1 || detail.Files[0].PreviewURL == "" {
++		t.Fatalf("大文本分享详情不可用：HTTP %d，%s", metadata.Code, metadata.Body.String())
+ 	}
+-	unsupportedPreview := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(textShare.ShareID)+"/preview/0", nil, "", false)
+-	if unsupportedPreview.Code != http.StatusNotFound {
+-		t.Fatalf("文本文件不应通过预览接口返回：HTTP %d，%s", unsupportedPreview.Code, unsupportedPreview.Body.String())
++	preview := call(handler, http.MethodGet, routePath(t, detail.Files[0].PreviewURL), nil, "", false)
++	wantPreview := bytes.Repeat([]byte("a"), shareTextPreviewLimit-1)
++	if preview.Code != http.StatusOK || preview.Header().Get("Content-Type") != "text/plain; charset=utf-8" || preview.Header().Get("X-Preview-Truncated") != "true" || len(preview.Body.Bytes()) > shareTextPreviewLimit || !utf8.Valid(preview.Body.Bytes()) || !bytes.Equal(preview.Body.Bytes(), wantPreview) {
++		t.Fatalf("大文本预览应在 UTF-8 边界截断：HTTP %d，头=%v，内容长度=%d", preview.Code, preview.Header(), preview.Body.Len())
+ 	}
+ 	download := call(handler, http.MethodGet, routePath(t, detail.Files[0].DownloadURL), nil, "", false)
+-	if download.Code != http.StatusOK || !strings.HasPrefix(download.Header().Get("Content-Disposition"), "attachment") || !bytes.Equal(download.Body.Bytes(), textContent) {
+-		t.Fatalf("文本文件应保持原下载行为：HTTP %d，头=%v，内容=%q", download.Code, download.Header(), download.Body.Bytes())
++	if download.Code != http.StatusOK || !bytes.Equal(download.Body.Bytes(), contents) {
++		t.Fatalf("截断预览不应改变下载内容：HTTP %d，内容长度=%d/%d", download.Code, download.Body.Len(), len(contents))
+ 	}
+ }
+ 
+@@ -264,6 +318,10 @@ func TestPublicShareExpiresWithUploadedFile(t *testing.T) {
+ 	if download.Code != http.StatusGone {
+ 		t.Fatalf("到期后的文件下载应停止提供：HTTP %d，%s", download.Code, download.Body.String())
+ 	}
++	preview := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID)+"/preview/0", nil, "", false)
++	if preview.Code != http.StatusGone {
++		t.Fatalf("到期后的文件预览应停止提供：HTTP %d，%s", preview.Code, preview.Body.String())
++	}
+ 	qr := call(handler, http.MethodGet, "/api/share/"+url.PathEscape(share.ShareID)+"/qr.png", nil, "", false)
+ 	if qr.Code != http.StatusGone {
+ 		t.Fatalf("到期后的二维码应停止提供：HTTP %d，%s", qr.Code, qr.Body.String())
+@@ -743,6 +801,10 @@ func TestPublicShareSelectedZIPRejectsClosedShare(t *testing.T) {
+ 	if response.Code != http.StatusGone {
+ 		t.Fatalf("已结束分享不能打包下载：HTTP %d，%s", response.Code, response.Body.String())
+ 	}
++	preview := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID)+"/preview/0", nil, "", false)
++	if preview.Code != http.StatusGone {
++		t.Fatalf("已结束分享不能读取文件预览：HTTP %d，%s", preview.Code, preview.Body.String())
++	}
+ }
+ 
+ func TestPublicShareChecksumsMatchSelectedDownloadNames(t *testing.T) {
+@@ -890,6 +952,10 @@ func TestPublicShareChecksumsRejectsUnavailableShares(t *testing.T) {
+ 		if response.Code != http.StatusGone {
+ 			t.Fatalf("已到期文件不能下载校验清单：HTTP %d，%s", response.Code, response.Body.String())
+ 		}
++		preview := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID)+"/preview/0", nil, "", false)
++		if preview.Code != http.StatusGone {
++			t.Fatalf("已到期文件不能读取预览：HTTP %d，%s", preview.Code, preview.Body.String())
++		}
+ 	})
+ }
+ 
+diff --git a/scripts/smoke_text_preview.py b/scripts/smoke_text_preview.py
+new file mode 100755
+index 0000000..c5ae409
+--- /dev/null
++++ b/scripts/smoke_text_preview.py
+@@ -0,0 +1,592 @@
++#!/usr/bin/env python3
++"""验证分享页文本预览和原始文件下载。"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++import queue
++import re
++import shutil
++import subprocess
++import tempfile
++import threading
++import time
++from pathlib import Path
++from urllib.parse import urlsplit
++
++from playwright.sync_api import sync_playwright
++
++
++REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
++DEFAULT_EVIDENCE_DIRECTORY = REPOSITORY_ROOT / "docs/verification/text-preview"
++STARTUP_TIMEOUT_SECONDS = 15
++PREVIEW_LIMIT_BYTES = 256 * 1024
++ACCESS_URL_PATTERN = re.compile(
++    r"访问地址：(http://127\.0\.0\.1:\d+/?\?token=[^\s]+)"
++)
++TOKEN_PATTERN = re.compile(r"([?&]token=)[^\s&#]+", re.IGNORECASE)
++SHARE_PATH_PATTERN = re.compile(r"(/(?:s|api/public-share|api/share)/)[^/?#\s]+")
++PUBLIC_SHARE_ENDPOINT_PATTERN = re.compile(
++    r"^/api/public-share/[^/]+/(preview|download)/(\d+)$"
++)
++
++SMALL_NAME = "格式保留.txt"
++MARKDOWN_NAME = "原文标记.md"
++LARGE_NAME = "大文件.txt"
++HTML_NAME = "标记内容.json"
++SMALL_CONTENT = (
++    "标题：文本预览验证\n"
++    "  两个空格开头\n"
++    "\t制表符开头\n"
++    "保留空行\n"
++    "\n"
++    "末尾换行\n"
++).encode("utf-8")
++LARGE_PREFIX = "文件开头：预览应只显示前缀\n".encode("utf-8")
++LARGE_CONTENT = LARGE_PREFIX + b"0123456789abcdef\n" * (
++    (PREVIEW_LIMIT_BYTES + 64) // len(b"0123456789abcdef\n") + 1
++)
++MARKDOWN_CONTENT = "# 中文标题\n\n  - 保留缩进\n  - 保留换行\n".encode("utf-8")
++HTML_CONTENT = (
++    '<div class="sample">文字保持原样</div>\n'
++    "<script>not-run()</script>\n"
++).encode("utf-8")
++FIXTURES = {
++    SMALL_NAME: SMALL_CONTENT,
++    MARKDOWN_NAME: MARKDOWN_CONTENT,
++    LARGE_NAME: LARGE_CONTENT,
++    HTML_NAME: HTML_CONTENT,
++}
++
++
++class SmokeCheckError(RuntimeError):
++    """Raised when an expected smoke-check condition is not met."""
++
++
++def check(condition: bool, message: str) -> None:
++    if not condition:
++        raise SmokeCheckError(message)
++
++
++def redact_message(message: str) -> str:
++    message = TOKEN_PATTERN.sub(r"\1[redacted]", message)
++    message = SHARE_PATH_PATTERN.sub(r"\1[redacted]", message)
++    message = re.sub(r"https?://[^\s\"'<>]+", "[URL]", message)
++    message = re.sub(r"(?<![A-Za-z0-9])/(?:[^\s:]+)", "[path]", message)
++    message = re.sub(r"\b[A-Za-z]:\\[^\s]+", "[path]", message)
++    return message
++
++
++def public_share_endpoint_template(path: str) -> str:
++    match = PUBLIC_SHARE_ENDPOINT_PATTERN.fullmatch(path)
++    if not match:
++        return "[redacted endpoint]"
++    return f"/api/public-share/[redacted]/{match.group(1)}/{match.group(2)}"
++
++
++def build_server(binary_path: Path) -> None:
++    try:
++        result = subprocess.run(
++            ["go", "build", "-o", str(binary_path), "."],
++            cwd=REPOSITORY_ROOT,
++            capture_output=True,
++            text=True,
++            check=False,
++        )
++    except OSError as error:
++        raise SmokeCheckError("could not run Go build") from error
++    if result.returncode:
++        raise SmokeCheckError("Go build failed")
++
++
++def stop_server(process: subprocess.Popen[str]) -> None:
++    if process.poll() is not None:
++        return
++    process.terminate()
++    try:
++        process.wait(timeout=5)
++    except subprocess.TimeoutExpired:
++        process.kill()
++        process.wait(timeout=5)
++
++
++def start_server(
++    binary_path: Path, share_directory: Path
++) -> tuple[subprocess.Popen[str], str]:
++    try:
++        process = subprocess.Popen(
++            [str(binary_path), "serve", "--dir", str(share_directory), "--port", "0"],
++            cwd=REPOSITORY_ROOT,
++            stdout=subprocess.PIPE,
++            stderr=subprocess.STDOUT,
++            text=True,
++            bufsize=1,
++        )
++    except OSError as error:
++        raise SmokeCheckError("could not start the local server") from error
++
++    lines: queue.Queue[str | None] = queue.Queue()
++
++    def read_output() -> None:
++        assert process.stdout is not None
++        for line in process.stdout:
++            lines.put(line)
++        lines.put(None)
++
++    threading.Thread(target=read_output, daemon=True).start()
++    deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
++    try:
++        while time.monotonic() < deadline:
++            if process.poll() is not None and lines.empty():
++                break
++            try:
++                line = lines.get(timeout=0.1)
++            except queue.Empty:
++                continue
++            if line is None:
++                break
++            match = ACCESS_URL_PATTERN.search(line)
++            if match:
++                return process, match.group(1)
++        raise SmokeCheckError("local server did not report a ready address")
++    except BaseException:
++        stop_server(process)
++        raise
++
++
++def wait_for_text(page: object, selector: str, expected: str) -> None:
++    page.wait_for_function(
++        "([selector, expected]) => document.querySelector(selector)?.textContent === expected",
++        arg=[selector, expected],
++        timeout=10_000,
++    )
++
++
++def public_share_row(page: object, filename: str) -> object:
++    rows = page.locator("#public-share-files .public-share-file")
++    for index in range(rows.count()):
++        row = rows.nth(index)
++        name = row.locator(".public-share-file-info strong").inner_text().strip()
++        if name == filename:
++            return row
++    raise SmokeCheckError("分享文件列表中缺少测试文件")
++
++
++def original_download_path(row: object, share_id: str, filename: str) -> str:
++    download_url = row.get_by_role("link", name=f"下载 {filename}").get_attribute("href")
++    check(download_url is not None, "分享文件缺少原下载地址")
++    match = re.fullmatch(
++        r"/api/public-share/([^/]+)/download/(\d+)",
++        urlsplit(download_url).path,
++    )
++    check(
++        match is not None and match.group(1) == share_id,
++        "原下载地址未使用当前公开分享授权",
++    )
++    assert match is not None
++    return urlsplit(download_url).path
++
++
++def preview_path_for_row(row: object, share_id: str, filename: str) -> str:
++    download_path = original_download_path(row, share_id, filename)
++    match = re.fullmatch(r"/api/public-share/[^/]+/download/(\d+)", download_path)
++    assert match is not None
++    return f"/api/public-share/{share_id}/preview/{match.group(1)}"
++
++
++def read_download_bytes(
++    page: object, filename: str, share_id: str
++) -> tuple[bytes, int]:
++    row = public_share_row(page, filename)
++    download_link = row.get_by_role("link", name=f"下载 {filename}")
++    download_path = original_download_path(row, share_id, filename)
++    match = re.fullmatch(r"/api/public-share/[^/]+/download/(\d+)", download_path)
++    assert match is not None
++    with page.expect_download() as download_event:
++        download_link.click()
++    download = download_event.value
++    check(download.suggested_filename == filename, "下载文件名发生变化")
++    download_path = download.path()
++    check(download_path is not None, "下载未完成")
++    return Path(download_path).read_bytes(), int(match.group(1))
++
++
++def run_browser_checks(
++    owner_url: str, evidence_directory: Path
++) -> dict[str, object]:
++    page_errors: list[str] = []
++    console_errors: list[str] = []
++    http_5xx_responses: list[int] = []
++    preview_responses: list[dict[str, object]] = []
++    browser_steps: list[dict[str, object]] = []
++    expected_preview_path = [""]
++
++    with sync_playwright() as playwright:
++        browser_options: dict[str, object] = {"headless": True}
++        executable_path = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
++        if executable_path:
++            browser_options["executable_path"] = executable_path
++        browser = playwright.chromium.launch(**browser_options)
++        try:
++            context = browser.new_context(accept_downloads=True)
++            owner_page = context.new_page()
++
++            def capture_page(page: object) -> None:
++                page.on(
++                    "pageerror",
++                    lambda error: page_errors.append(redact_message(str(error))),
++                )
++                page.on(
++                    "console",
++                    lambda message: console_errors.append(redact_message(message.text))
++                    if message.type == "error"
++                    else None,
++                )
++                page.on(
++                    "response",
++                    lambda response: http_5xx_responses.append(response.status)
++                    if response.status >= 500
++                    else None,
++                )
++
++            capture_page(owner_page)
++            owner_page.goto(owner_url, wait_until="networkidle")
++            owner_page.locator("#file-rows input[data-path]").first.wait_for(
++                state="visible"
++            )
++            file_checkboxes = owner_page.locator("#file-rows input[data-path]")
++            check(file_checkboxes.count() == len(FIXTURES), "owner file list is incomplete")
++            for index in range(file_checkboxes.count()):
++                checkbox = file_checkboxes.nth(index)
++                if checkbox.get_attribute("data-path") in FIXTURES:
++                    checkbox.check()
++            check(
++                owner_page.locator("#file-rows input[data-path]:checked").count()
++                == len(FIXTURES),
++                "not all preview fixtures were selected",
++            )
++            owner_page.locator("#create-share").click()
++            share_card = owner_page.locator("#share-result-list .share-result-card").last
++            share_card.wait_for(state="visible", timeout=10_000)
++            share_url = share_card.locator(".share-link-input").input_value()
++            share_path = urlsplit(share_url).path
++            share_match = re.fullmatch(r"/s/([^/]+)", share_path)
++            check(
++                share_match is not None,
++                "工作台未能创建公开分享链接",
++            )
++            assert share_match is not None
++            share_id = share_match.group(1)
++            browser_steps.append(
++                {
++                    "action": "工作台选中四个测试文件并创建公开分享",
++                    "route": "/s/[redacted]",
++                    "result": "成功；真实分享 ID 已脱敏",
++                }
++            )
++
++            visitor_page = context.new_page()
++            capture_page(visitor_page)
++            visitor_page.goto(share_url, wait_until="networkidle")
++            rows = visitor_page.locator("#public-share-files .public-share-file")
++            rows.first.wait_for(state="visible")
++            check(rows.count() == len(FIXTURES), "public share file list is incomplete")
++
++            def capture_preview_response(response: object) -> None:
++                path = urlsplit(response.url).path
++                if "/preview/" not in path:
++                    return
++                headers = response.headers
++                preview_responses.append(
++                    {
++                        "endpoint": public_share_endpoint_template(path),
++                        "matchesOriginalShareAndFile": path
++                        == expected_preview_path[0],
++                        "status": response.status,
++                        "contentType": headers.get("content-type", ""),
++                        "nosniff": headers.get("x-content-type-options", ""),
++                        "truncatedHeader": headers.get("x-preview-truncated", ""),
++                    }
++                )
++
++            visitor_page.on("response", capture_preview_response)
++
++            small_row = public_share_row(visitor_page, SMALL_NAME)
++            small_button = small_row.get_by_role("button", name=f"预览 {SMALL_NAME}")
++            small_panel = small_row.locator(".public-share-text-file-preview")
++            small_status = small_row.locator(".public-share-text-file-preview-status")
++            small_content = small_row.locator(".public-share-text-file-preview-content")
++            small_preview_path = preview_path_for_row(small_row, share_id, SMALL_NAME)
++            preview_count = len(preview_responses)
++            expected_preview_path[0] = small_preview_path
++            small_button.click()
++            wait_for_text(visitor_page, f"#{small_panel.get_attribute('id')} .public-share-text-file-preview-status", "预览已加载。")
++            check(small_panel.is_visible(), "small text preview did not open")
++            check(small_content.text_content() == SMALL_CONTENT.decode("utf-8"), "small text preview changed whitespace or newlines")
++            check(small_button.get_attribute("aria-expanded") == "true", "preview button did not expose its open state")
++            check(
++                len(preview_responses) == preview_count + 1
++                and preview_responses[-1]["matchesOriginalShareAndFile"] is True
++                and preview_responses[-1]["status"] == 200
++                and preview_responses[-1]["contentType"]
++                == "text/plain; charset=utf-8"
++                and preview_responses[-1]["nosniff"] == "nosniff"
++                and preview_responses[-1]["truncatedHeader"] == "",
++                "small text preview response headers were unexpected",
++            )
++            browser_steps.append(
++                {
++                    "action": "预览 UTF-8 文本并核对中文、缩进、空行和末尾换行",
++                    "endpoint": preview_responses[-1]["endpoint"],
++                    "result": "与原下载链接同分享、同文件；原文逐字符一致；响应为 UTF-8 纯文本并带 nosniff",
++                }
++            )
++            screenshot_path = evidence_directory / "text-preview.png"
++            small_panel.screenshot(path=screenshot_path)
++
++            small_row.get_by_role(
++                "button", name=f"关闭 {SMALL_NAME} 的文本预览"
++            ).click()
++            check(small_panel.is_hidden(), "close preview did not hide the panel")
++            check(small_button.get_attribute("aria-expanded") == "false", "closing preview did not reset its button")
++            browser_steps.append(
++                {
++                    "action": "关闭当前文本预览",
++                    "result": "面板隐藏且 aria-expanded=false",
++                }
++            )
++            expected_preview_path[0] = small_preview_path
++            small_button.click()
++            wait_for_text(visitor_page, f"#{small_panel.get_attribute('id')} .public-share-text-file-preview-status", "预览已加载。")
++            check(small_content.text_content() == SMALL_CONTENT.decode("utf-8"), "reopened preview content changed")
++            browser_steps.append(
++                {
++                    "action": "重新打开同一文件预览",
++                    "result": "成功，内容仍与源文件逐字符一致",
++                }
++            )
++
++            html_row = public_share_row(visitor_page, HTML_NAME)
++            html_button = html_row.get_by_role("button", name=f"预览 {HTML_NAME}")
++            html_panel = html_row.locator(".public-share-text-file-preview")
++            html_preview_path = preview_path_for_row(html_row, share_id, HTML_NAME)
++            expected_preview_path[0] = html_preview_path
++            html_button.click()
++            wait_for_text(visitor_page, f"#{html_panel.get_attribute('id')} .public-share-text-file-preview-status", "预览已加载。")
++            html_content = html_row.locator(".public-share-text-file-preview-content")
++            check(html_content.text_content() == HTML_CONTENT.decode("utf-8"), "literal HTML text changed")
++            check(html_content.locator("*").count() == 0, "literal HTML was parsed as markup")
++            check(small_panel.is_hidden(), "opening another preview left two panels active")
++            check(small_button.get_attribute("aria-expanded") == "false", "previous preview button remained expanded")
++            browser_steps.append(
++                {
++                    "action": "切换到含 HTML 标签与 script 字面的 JSON 文件",
++                    "result": "标签作为纯文本显示，DOM 未创建子元素，旧面板已关闭",
++                }
++            )
++
++            markdown_row = public_share_row(visitor_page, MARKDOWN_NAME)
++            markdown_button = markdown_row.get_by_role("button", name=f"预览 {MARKDOWN_NAME}")
++            markdown_panel = markdown_row.locator(".public-share-text-file-preview")
++            markdown_preview_path = preview_path_for_row(
++                markdown_row, share_id, MARKDOWN_NAME
++            )
++            expected_preview_path[0] = markdown_preview_path
++            markdown_button.click()
++            wait_for_text(visitor_page, f"#{markdown_panel.get_attribute('id')} .public-share-text-file-preview-status", "预览已加载。")
++            markdown_content = markdown_row.locator(".public-share-text-file-preview-content")
++            check(markdown_content.text_content() == MARKDOWN_CONTENT.decode("utf-8"), "Markdown 原文、缩进或换行发生变化")
++            check(html_panel.is_hidden(), "切换 Markdown 预览后仍有多个预览面板打开")
++            browser_steps.append(
++                {
++                    "action": "切换到 Markdown 文件",
++                    "result": "中文标题、原文标记、缩进和换行均逐字符一致；仅一个面板打开",
++                }
++            )
++
++            large_row = public_share_row(visitor_page, LARGE_NAME)
++            large_button = large_row.get_by_role("button", name=f"预览 {LARGE_NAME}")
++            large_panel = large_row.locator(".public-share-text-file-preview")
++            large_status = large_row.locator(".public-share-text-file-preview-status")
++            large_content = large_row.locator(".public-share-text-file-preview-content")
++            large_preview_path = preview_path_for_row(large_row, share_id, LARGE_NAME)
++            large_preview_expected = LARGE_CONTENT[:PREVIEW_LIMIT_BYTES].decode("utf-8")
++            preview_count = len(preview_responses)
++            expected_preview_path[0] = large_preview_path
++            large_button.click()
++            wait_for_text(
++                visitor_page,
++                f"#{large_panel.get_attribute('id')} .public-share-text-file-preview-status",
++                "仅显示文件开头部分，预览内容已截断。",
++            )
++            check(large_panel.is_visible(), "large text preview did not open")
++            check(large_content.text_content() == large_preview_expected, "large preview did not match the exact source prefix")
++            check(len(LARGE_CONTENT) > PREVIEW_LIMIT_BYTES, "large fixture is not larger than the preview limit")
++            check(
++                len(preview_responses) == preview_count + 1
++                and preview_responses[-1]["matchesOriginalShareAndFile"] is True
++                and preview_responses[-1]["status"] == 200
++                and preview_responses[-1]["contentType"]
++                == "text/plain; charset=utf-8"
++                and preview_responses[-1]["nosniff"] == "nosniff"
++                and preview_responses[-1]["truncatedHeader"].lower() == "true",
++                "large text preview response did not signal truncation",
++            )
++            check(html_panel.is_hidden(), "opening the large preview left multiple panels active")
++            check(html_button.get_attribute("aria-expanded") == "false", "previous preview button remained expanded")
++            browser_steps.append(
++                {
++                    "action": "预览超出限制的大型 UTF-8 文本",
++                    "endpoint": preview_responses[-1]["endpoint"],
++                    "result": "仅返回源文件前 262144 字节；响应标记 X-Preview-Truncated=true",
++                    "sourceBytes": len(LARGE_CONTENT),
++                    "previewBytes": len(large_preview_expected.encode("utf-8")),
++                }
++            )
++
++            download_hashes: dict[str, str] = {}
++            for filename, original_bytes in FIXTURES.items():
++                downloaded_bytes, file_index = read_download_bytes(
++                    visitor_page, filename, share_id
++                )
++                check(downloaded_bytes == original_bytes, "download bytes differ from the source file")
++                download_hashes[filename] = hashlib.sha256(downloaded_bytes).hexdigest()
++                browser_steps.append(
++                    {
++                        "action": f"从原下载链接下载 {filename}",
++                        "endpoint": public_share_endpoint_template(
++                            f"/api/public-share/{share_id}/download/{file_index}"
++                        ),
++                        "result": "下载字节与源文件完全一致",
++                        "bytes": len(downloaded_bytes),
++                        "sha256": download_hashes[filename],
++                    }
++                )
++
++            check(
++                len(preview_responses) == 5
++                and all(
++                    response["matchesOriginalShareAndFile"] is True
++                    for response in preview_responses
++                ),
++                "文本预览请求未全部复用原下载地址对应的分享授权和文件序号",
++            )
++            check(
++                all(
++                    response["status"] == 200
++                    and response["contentType"] == "text/plain; charset=utf-8"
++                    and response["nosniff"] == "nosniff"
++                    for response in preview_responses
++                ),
++                "文本预览响应未全部使用安全的 UTF-8 纯文本头",
++            )
++            check(not page_errors, "browser page errors occurred")
++            check(not console_errors, "browser console errors occurred")
++            check(not http_5xx_responses, "HTTP 5xx responses occurred")
++            return {
++                "checks": {
++                    "shareCreatedThroughOwnerUI": True,
++                    "smallTextExact": True,
++                    "markdownTextExact": True,
++                    "smallPreviewCloseAndReopen": True,
++                    "literalHTMLRenderedAsText": True,
++                    "onlyOnePreviewPanelActive": True,
++                    "previewUsesOriginalDownloadAuthorization": True,
++                    "allPreviewsSafePlainText": True,
++                    "previewResponseCount": len(preview_responses),
++                    "largePreviewTruncated": {
++                        "limitBytes": PREVIEW_LIMIT_BYTES,
++                        "sourceBytes": len(LARGE_CONTENT),
++                        "previewBytes": len(large_preview_expected.encode("utf-8")),
++                        "prefixMatchesSource": True,
++                        "responseHeader": "true",
++                    },
++                    "sourceDownloadsByteIdentical": True,
++                },
++                "fixtures": [
++                    {
++                        "name": filename,
++                        "bytes": len(content),
++                        "sha256": hashlib.sha256(content).hexdigest(),
++                    }
++                    for filename, content in FIXTURES.items()
++                ],
++                "downloads": {
++                    filename: {"bytes": len(FIXTURES[filename]), "sha256": digest}
++                    for filename, digest in download_hashes.items()
++                },
++                "browserPageErrors": page_errors,
++                "browserConsoleErrors": console_errors,
++                "http5xxResponses": http_5xx_responses,
++                "previewResponses": preview_responses,
++                "browserExecution": {
++                    "engine": "Chromium",
++                    "version": browser.version,
++                    "headless": True,
++                },
++                "browserSteps": browser_steps,
++                "screenshot": "text-preview.png",
++            }
++        finally:
++            browser.close()
++
++
++def run_checks(evidence_directory: Path) -> dict[str, object]:
++    with tempfile.TemporaryDirectory(prefix="lanparcel-text-preview-") as temp_root:
++        workspace_directory = Path(temp_root)
++        share_directory = workspace_directory / "share"
++        share_directory.mkdir()
++        for filename, content in FIXTURES.items():
++            (share_directory / filename).write_bytes(content)
++
++        binary_path = workspace_directory / "lanparcel"
++        build_server(binary_path)
++        server, owner_url = start_server(binary_path, share_directory)
++        try:
++            return run_browser_checks(owner_url, evidence_directory)
++        finally:
++            stop_server(server)
++
++
++def main() -> int:
++    import argparse
++
++    parser = argparse.ArgumentParser(
++        description="构建并启动正式程序，通过真实浏览器验证分享页文本预览与下载。"
++    )
++    parser.add_argument(
++        "--evidence-dir",
++        type=Path,
++        default=DEFAULT_EVIDENCE_DIRECTORY,
++        help="保存脱敏运行记录和页面截图的目录（默认写入仓库验收目录）",
++    )
++    arguments = parser.parse_args()
++    evidence_directory = arguments.evidence_dir
++    evidence_directory.mkdir(parents=True, exist_ok=True)
++
++    try:
++        result = run_checks(evidence_directory)
++        run_record: dict[str, object] = {"exitCode": 0, "status": "passed", **result}
++        exit_code = 0
++    except Exception as error:
++        run_record = {
++            "exitCode": 1,
++            "status": "failed",
++            "failureType": type(error).__name__,
++            "failureMessage": redact_message(str(error))[:2000],
++        }
++        exit_code = 1
++        print(f"文本预览冒烟验证失败（{type(error).__name__}）：{run_record['failureMessage']}")
++
++    (evidence_directory / "run.json").write_text(
++        json.dumps(run_record, ensure_ascii=False, indent=2) + "\n",
++        encoding="utf-8",
++    )
++    print(f"文本预览冒烟验证{ '通过' if exit_code == 0 else '失败' }；运行记录和截图已保存。")
++    return exit_code
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/verify-media-preview.mjs b/scripts/verify-media-preview.mjs
+index e64a333..0282da7 100644
+--- a/scripts/verify-media-preview.mjs
++++ b/scripts/verify-media-preview.mjs
+@@ -176,10 +176,11 @@ try {
+   assert.ok(jpeg?.previewURL, 'JPEG 分享详情没有原文件预览地址');
+   assert.ok(png?.previewURL, 'PNG 分享详情没有原文件预览地址');
+   assert.ok(mp3?.previewURL, 'MP3 分享详情没有原文件预览地址');
+-  assert.equal(text?.previewURL, undefined, '文本文件不应提供媒体预览地址');
++  assert.ok(text?.previewURL, '文本文件详情缺少预览地址');
+   const jpegPreviewURL = new URL(jpeg.previewURL, started.url).href;
+   const pngPreviewURL = new URL(png.previewURL, started.url).href;
+   const mp3PreviewURL = new URL(mp3.previewURL, started.url).href;
++  const textPreviewURL = new URL(text.previewURL, started.url).href;
+ 
+   const visitorPage = await context.newPage();
+   visitorPage.on('pageerror', (error) => pageErrors.push(redactDiagnostics(error.message)));
+@@ -216,6 +217,11 @@ try {
+   }
+   assert.equal(await visitorPage.locator('audio.public-share-audio-player').count(), 0, '打开分享页时不应预先创建音频播放器');
+   assert.equal(await visitorPage.locator('#public-share-files .public-share-file-info strong').filter({ hasText: 'note.txt' }).count(), 1);
++  const textPreviewResponse = await context.request.get(textPreviewURL);
++  assert.equal(textPreviewResponse.status(), 200, '文本预览请求失败');
++  assert.equal(textPreviewResponse.headers()['content-type'], 'text/plain; charset=utf-8', '文本预览没有以内嵌纯文本类型返回');
++  assert.equal(await textPreviewResponse.text(), await fs.readFile(path.join(fixtureDirectory, 'note.txt'), 'utf8'), '文本预览没有保留原始内容');
++  assert.equal(textPreviewResponse.headers()['x-content-type-options'], 'nosniff', '文本预览缺少 nosniff 响应头');
+   assert.equal(mediaRequests.includes(mp3PreviewURL), false, '尚未点击加载时浏览器已请求 MP3 预览');
+ 
+   const rangedPreview = await visitorPage.evaluate(async (url) => {
+diff --git a/webui/static/share.css b/webui/static/share.css
+index 73f3a81..2a3828b 100644
+--- a/webui/static/share.css
++++ b/webui/static/share.css
+@@ -55,6 +55,7 @@
+ .public-share-file{display:grid;gap:10px;padding:11px 0;border-bottom:1px solid #f0f3f1}
+ .public-share-file:last-child{border-bottom:0;padding-bottom:0}
+ .public-share-file-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;min-width:0}
++.public-share-file-actions{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+ .public-share-file-select{display:flex;flex:0 0 24px;align-items:center;justify-content:center}
+ .public-share-file-select input,.share-select-all input{width:15px;height:15px;margin:0;accent-color:#39815d}
+ .public-share-file-info{display:grid;flex:1;gap:3px;min-width:0}
+@@ -66,6 +67,13 @@
+ .public-share-audio-preview{width:100%}
+ .public-share-audio-player{display:block;width:100%;max-width:560px}
+ .public-share-audio-hint,.public-share-preview-error{margin:0;color:#748279;font-size:10px}
++.public-share-text-file-preview{display:grid;gap:8px;padding:11px;border:1px solid #e4ebe6;border-radius:9px;background:#fbfcfb}
++.public-share-text-file-preview[hidden]{display:none!important}
++.public-share-text-file-preview-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
++.public-share-text-file-preview-heading h3{min-width:0;margin:0;color:#334238;font-size:11px;overflow-wrap:anywhere}
++.public-share-text-file-preview-status{min-height:1em;margin:0;color:#748279;font-size:10px}
++.public-share-text-file-preview-status.is-error{color:#a3433d}
++.public-share-text-file-preview-content{max-height:55vh;overflow:auto;margin:0;padding:12px;border:1px solid #e4ebe6;border-radius:7px;background:#fff;color:#293b30;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
+ .share-download-queue{display:grid;gap:11px;margin-top:14px;padding:14px;border:1px solid #dfe9e2;border-radius:10px;background:#f9fbf9}
+ .share-download-queue[hidden],.share-archive-name-wrap[hidden]{display:none!important}
+ .share-queue-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+diff --git a/webui/static/share.js b/webui/static/share.js
+index 0718a89..63c9e3c 100644
+--- a/webui/static/share.js
++++ b/webui/static/share.js
+@@ -5,6 +5,8 @@
+   let expiryTimer = 0;
+   let shareFiles = [];
+   let shareFileFilter = '';
++  let activeFileTextPreview = null;
++  let fileTextPreviewRequest = 0;
+   const queuedIndices = new Set();
+ 
+   function absoluteURL(value, fallback = '') {
+@@ -311,6 +313,59 @@
+     return absoluteURL(file.previewURL || file.previewUrl || file.preview_url);
+   }
+ 
++  function supportsTextPreview(file) {
++    const name = String(file.name || '');
++    const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
++    return ['txt', 'md', 'json'].includes(extension) && Boolean(previewURL(file));
++  }
++
++  function closeFileTextPreview(restoreFocus = false) {
++    const active = activeFileTextPreview;
++    fileTextPreviewRequest += 1;
++    activeFileTextPreview = null;
++    if (!active) return;
++    active.button.setAttribute('aria-expanded', 'false');
++    active.panel.hidden = true;
++    active.status.textContent = '';
++    active.status.classList.remove('is-error');
++    active.content.textContent = '';
++    if (restoreFocus && active.button.isConnected) active.button.focus();
++  }
++
++  async function toggleFileTextPreview(index, file, button, panel, status, content) {
++    if (activeFileTextPreview?.index === index) {
++      closeFileTextPreview(true);
++      return;
++    }
++    closeFileTextPreview();
++    const active = { index, button, panel, status, content };
++    activeFileTextPreview = active;
++    button.setAttribute('aria-expanded', 'true');
++    panel.hidden = false;
++    status.classList.remove('is-error');
++    status.textContent = '正在加载预览…';
++    content.textContent = '';
++    const request = ++fileTextPreviewRequest;
++    try {
++      const response = await fetch(previewURL(file), { credentials: 'same-origin' });
++      if (request !== fileTextPreviewRequest || activeFileTextPreview !== active) return;
++      if (response.status === 410) {
++        showExpiredState();
++        return;
++      }
++      if (!response.ok) throw new Error(await errorMessage(response));
++      const text = await response.text();
++      if (request !== fileTextPreviewRequest || activeFileTextPreview !== active) return;
++      content.textContent = text;
++      const truncated = (response.headers.get('X-Preview-Truncated') || '').toLowerCase() === 'true';
++      status.textContent = truncated ? '仅显示文件开头部分，预览内容已截断。' : '预览已加载。';
++    } catch (error) {
++      if (request !== fileTextPreviewRequest || activeFileTextPreview !== active) return;
++      status.textContent = error.message || '读取预览失败，请稍后重试。';
++      status.classList.add('is-error');
++    }
++  }
++
+   function setPrintCard(title, address, qrURL) {
+     $('#print-card-title').textContent = title || '文件分享';
+     $('#print-card-address').textContent = address || '';
+@@ -468,6 +523,7 @@
+ 
+   function renderVisibleFiles(emptyMessage = '此分享中没有可下载的文件。') {
+     const list = $('#public-share-files');
++    closeFileTextPreview();
+     const visible = visibleFileIndices();
+     list.replaceChildren();
+     visible.forEach((index) => {
+@@ -498,8 +554,53 @@
+       download.href = fileURL(file);
+       download.textContent = '下载';
+       download.setAttribute('aria-label', `下载 ${name.textContent}`);
+-      heading.append(select, info, download);
++      const actions = document.createElement('div');
++      actions.className = 'public-share-file-actions';
++      let textPreviewPanel = null;
++      if (supportsTextPreview(file)) {
++        const preview = document.createElement('button');
++        preview.className = 'button button-secondary';
++        preview.type = 'button';
++        preview.textContent = '预览';
++        preview.setAttribute('aria-label', `预览 ${name.textContent}`);
++        preview.setAttribute('aria-expanded', 'false');
++        preview.setAttribute('aria-controls', `share-file-text-preview-${index}`);
++        const textPreview = document.createElement('section');
++        textPreview.className = 'public-share-text-file-preview';
++        textPreview.id = `share-file-text-preview-${index}`;
++        textPreview.setAttribute('aria-labelledby', `share-file-text-preview-title-${index}`);
++        textPreview.hidden = true;
++        const previewHeading = document.createElement('div');
++        previewHeading.className = 'public-share-text-file-preview-heading';
++        const previewTitle = document.createElement('h3');
++        previewTitle.id = `share-file-text-preview-title-${index}`;
++        previewTitle.textContent = `${fileName(file)} · 文本预览`;
++        const close = document.createElement('button');
++        close.className = 'text-button';
++        close.type = 'button';
++        close.textContent = '关闭预览';
++        close.setAttribute('aria-label', `关闭 ${fileName(file)} 的文本预览`);
++        const status = document.createElement('p');
++        status.className = 'public-share-text-file-preview-status';
++        status.setAttribute('role', 'status');
++        status.setAttribute('aria-live', 'polite');
++        const content = document.createElement('pre');
++        content.className = 'public-share-text-file-preview-content';
++        content.setAttribute('tabindex', '0');
++        content.setAttribute('aria-label', `${fileName(file)} 的文本内容`);
++        previewHeading.append(previewTitle, close);
++        textPreview.append(previewHeading, status, content);
++        preview.addEventListener('click', () => {
++          toggleFileTextPreview(index, file, preview, textPreview, status, content);
++        });
++        close.addEventListener('click', () => closeFileTextPreview(true));
++        actions.append(preview);
++        textPreviewPanel = textPreview;
++      }
++      actions.append(download);
++      heading.append(select, info, actions);
+       row.append(heading);
++      if (textPreviewPanel) row.append(textPreviewPanel);
+ 
+       const kind = mediaKind(file);
+       const mediaURL = previewURL(file);

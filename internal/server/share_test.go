@@ -21,6 +21,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/makiuchi-d/gozxing"
 	qrreader "github.com/makiuchi-d/gozxing/qrcode"
@@ -150,7 +151,7 @@ func TestRepeatedSingleFileUploadsPreserveSameNamedFiles(t *testing.T) {
 	}
 }
 
-func TestPublicMediaPreviewsSupportRangesAndKeepTextAsDownload(t *testing.T) {
+func TestPublicMediaAndTextPreviews(t *testing.T) {
 	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
 	if err != nil {
 		t.Fatal(err)
@@ -204,26 +205,79 @@ func TestPublicMediaPreviewsSupportRangesAndKeepTextAsDownload(t *testing.T) {
 		})
 	}
 
-	textContent := []byte("文本内容保持原样。\n")
-	textShare := uploadForShare(t, handler, "说明.txt", textContent, "24h")
-	metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(textShare.ShareID), nil, "", false)
-	if metadata.Code != http.StatusOK {
-		t.Fatalf("文本分享详情读取失败：HTTP %d，%s", metadata.Code, metadata.Body.String())
+	textFiles := []struct {
+		name    string
+		content []byte
+	}{
+		{name: "说明.txt", content: []byte("文本内容保持原样。\n")},
+		{name: "说明.md", content: []byte("<script>alert(1)</script>\n# 标题\n")},
+		{name: "数据.json", content: []byte(`{"message":"纯文本预览"}`)},
 	}
-	var detail publicShareMetadata
-	if err := json.Unmarshal(metadata.Body.Bytes(), &detail); err != nil {
+	for _, sample := range textFiles {
+		t.Run(sample.name, func(t *testing.T) {
+			textShare := uploadForShare(t, handler, sample.name, sample.content, "24h")
+			metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(textShare.ShareID), nil, "", false)
+			if metadata.Code != http.StatusOK {
+				t.Fatalf("文本分享详情读取失败：HTTP %d，%s", metadata.Code, metadata.Body.String())
+			}
+			var detail publicShareMetadata
+			if err := json.Unmarshal(metadata.Body.Bytes(), &detail); err != nil {
+				t.Fatal(err)
+			}
+			if len(detail.Files) != 1 || detail.Files[0].PreviewURL == "" {
+				t.Fatalf("%s 缺少预览地址：%+v", sample.name, detail.Files)
+			}
+			preview := call(handler, http.MethodGet, routePath(t, detail.Files[0].PreviewURL), nil, "", false)
+			if preview.Code != http.StatusOK || preview.Header().Get("Content-Type") != "text/plain; charset=utf-8" || preview.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(preview.Header().Get("Content-Disposition"), "inline") || !bytes.Equal(preview.Body.Bytes(), sample.content) {
+				t.Fatalf("%s 文本预览响应不匹配：HTTP %d，头=%v，内容=%q", sample.name, preview.Code, preview.Header(), preview.Body.Bytes())
+			}
+			if preview.Header().Get("X-Preview-Truncated") != "" {
+				t.Fatalf("未截断的文本预览不应标记截断：头=%v", preview.Header())
+			}
+
+			download := call(handler, http.MethodGet, routePath(t, detail.Files[0].DownloadURL), nil, "", false)
+			if download.Code != http.StatusOK || !strings.HasPrefix(download.Header().Get("Content-Disposition"), "attachment") || !bytes.Equal(download.Body.Bytes(), sample.content) {
+				t.Fatalf("文本文件应保持原下载行为：HTTP %d，头=%v，内容=%q", download.Code, download.Header(), download.Body.Bytes())
+			}
+		})
+	}
+
+	for _, name := range []string{"page.html", "table.csv"} {
+		t.Run(name, func(t *testing.T) {
+			unsupportedShare := uploadForShare(t, handler, name, []byte("not previewable"), "24h")
+			metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(unsupportedShare.ShareID), nil, "", false)
+			var detail publicShareMetadata
+			if metadata.Code != http.StatusOK || json.Unmarshal(metadata.Body.Bytes(), &detail) != nil || len(detail.Files) != 1 || detail.Files[0].PreviewURL != "" {
+				t.Fatalf("不支持的扩展名不应提供预览地址：HTTP %d，%s", metadata.Code, metadata.Body.String())
+			}
+			preview := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(unsupportedShare.ShareID)+"/preview/0", nil, "", false)
+			if preview.Code != http.StatusNotFound {
+				t.Fatalf("不支持的扩展名不应通过预览接口返回：HTTP %d，%s", preview.Code, preview.Body.String())
+			}
+		})
+	}
+}
+
+func TestPublicShareTextPreviewTruncatesAtUTF8Boundary(t *testing.T) {
+	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(detail.Files) != 1 || detail.Files[0].PreviewURL != "" {
-		t.Fatalf("文本文件不应提供预览地址：%+v", detail.Files)
+	contents := append(bytes.Repeat([]byte("a"), shareTextPreviewLimit-1), []byte("中remaining")...)
+	share := uploadForShare(t, handler, "large.txt", contents, "24h")
+	metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID), nil, "", false)
+	var detail publicShareMetadata
+	if metadata.Code != http.StatusOK || json.Unmarshal(metadata.Body.Bytes(), &detail) != nil || len(detail.Files) != 1 || detail.Files[0].PreviewURL == "" {
+		t.Fatalf("大文本分享详情不可用：HTTP %d，%s", metadata.Code, metadata.Body.String())
 	}
-	unsupportedPreview := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(textShare.ShareID)+"/preview/0", nil, "", false)
-	if unsupportedPreview.Code != http.StatusNotFound {
-		t.Fatalf("文本文件不应通过预览接口返回：HTTP %d，%s", unsupportedPreview.Code, unsupportedPreview.Body.String())
+	preview := call(handler, http.MethodGet, routePath(t, detail.Files[0].PreviewURL), nil, "", false)
+	wantPreview := bytes.Repeat([]byte("a"), shareTextPreviewLimit-1)
+	if preview.Code != http.StatusOK || preview.Header().Get("Content-Type") != "text/plain; charset=utf-8" || preview.Header().Get("X-Preview-Truncated") != "true" || len(preview.Body.Bytes()) > shareTextPreviewLimit || !utf8.Valid(preview.Body.Bytes()) || !bytes.Equal(preview.Body.Bytes(), wantPreview) {
+		t.Fatalf("大文本预览应在 UTF-8 边界截断：HTTP %d，头=%v，内容长度=%d", preview.Code, preview.Header(), preview.Body.Len())
 	}
 	download := call(handler, http.MethodGet, routePath(t, detail.Files[0].DownloadURL), nil, "", false)
-	if download.Code != http.StatusOK || !strings.HasPrefix(download.Header().Get("Content-Disposition"), "attachment") || !bytes.Equal(download.Body.Bytes(), textContent) {
-		t.Fatalf("文本文件应保持原下载行为：HTTP %d，头=%v，内容=%q", download.Code, download.Header(), download.Body.Bytes())
+	if download.Code != http.StatusOK || !bytes.Equal(download.Body.Bytes(), contents) {
+		t.Fatalf("截断预览不应改变下载内容：HTTP %d，内容长度=%d/%d", download.Code, download.Body.Len(), len(contents))
 	}
 }
 
@@ -263,6 +317,10 @@ func TestPublicShareExpiresWithUploadedFile(t *testing.T) {
 	download := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID)+"/download/0", nil, "", false)
 	if download.Code != http.StatusGone {
 		t.Fatalf("到期后的文件下载应停止提供：HTTP %d，%s", download.Code, download.Body.String())
+	}
+	preview := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID)+"/preview/0", nil, "", false)
+	if preview.Code != http.StatusGone {
+		t.Fatalf("到期后的文件预览应停止提供：HTTP %d，%s", preview.Code, preview.Body.String())
 	}
 	qr := call(handler, http.MethodGet, "/api/share/"+url.PathEscape(share.ShareID)+"/qr.png", nil, "", false)
 	if qr.Code != http.StatusGone {
@@ -743,6 +801,10 @@ func TestPublicShareSelectedZIPRejectsClosedShare(t *testing.T) {
 	if response.Code != http.StatusGone {
 		t.Fatalf("已结束分享不能打包下载：HTTP %d，%s", response.Code, response.Body.String())
 	}
+	preview := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID)+"/preview/0", nil, "", false)
+	if preview.Code != http.StatusGone {
+		t.Fatalf("已结束分享不能读取文件预览：HTTP %d，%s", preview.Code, preview.Body.String())
+	}
 }
 
 func TestPublicShareChecksumsMatchSelectedDownloadNames(t *testing.T) {
@@ -889,6 +951,10 @@ func TestPublicShareChecksumsRejectsUnavailableShares(t *testing.T) {
 		response := call(handler, http.MethodPost, "/api/public-share/"+url.PathEscape(share.ShareID)+"/checksums", bytes.NewBufferString(`{"indices":[0]}`), "application/json", false)
 		if response.Code != http.StatusGone {
 			t.Fatalf("已到期文件不能下载校验清单：HTTP %d，%s", response.Code, response.Body.String())
+		}
+		preview := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID)+"/preview/0", nil, "", false)
+		if preview.Code != http.StatusGone {
+			t.Fatalf("已到期文件不能读取预览：HTTP %d，%s", preview.Code, preview.Body.String())
 		}
 	})
 }

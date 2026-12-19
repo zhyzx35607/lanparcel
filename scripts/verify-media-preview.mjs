@@ -176,10 +176,11 @@ try {
   assert.ok(jpeg?.previewURL, 'JPEG 分享详情没有原文件预览地址');
   assert.ok(png?.previewURL, 'PNG 分享详情没有原文件预览地址');
   assert.ok(mp3?.previewURL, 'MP3 分享详情没有原文件预览地址');
-  assert.equal(text?.previewURL, undefined, '文本文件不应提供媒体预览地址');
+  assert.ok(text?.previewURL, '文本文件详情缺少预览地址');
   const jpegPreviewURL = new URL(jpeg.previewURL, started.url).href;
   const pngPreviewURL = new URL(png.previewURL, started.url).href;
   const mp3PreviewURL = new URL(mp3.previewURL, started.url).href;
+  const textPreviewURL = new URL(text.previewURL, started.url).href;
 
   const visitorPage = await context.newPage();
   visitorPage.on('pageerror', (error) => pageErrors.push(redactDiagnostics(error.message)));
@@ -216,6 +217,11 @@ try {
   }
   assert.equal(await visitorPage.locator('audio.public-share-audio-player').count(), 0, '打开分享页时不应预先创建音频播放器');
   assert.equal(await visitorPage.locator('#public-share-files .public-share-file-info strong').filter({ hasText: 'note.txt' }).count(), 1);
+  const textPreviewResponse = await context.request.get(textPreviewURL);
+  assert.equal(textPreviewResponse.status(), 200, '文本预览请求失败');
+  assert.equal(textPreviewResponse.headers()['content-type'], 'text/plain; charset=utf-8', '文本预览没有以内嵌纯文本类型返回');
+  assert.equal(await textPreviewResponse.text(), await fs.readFile(path.join(fixtureDirectory, 'note.txt'), 'utf8'), '文本预览没有保留原始内容');
+  assert.equal(textPreviewResponse.headers()['x-content-type-options'], 'nosniff', '文本预览缺少 nosniff 响应头');
   assert.equal(mediaRequests.includes(mp3PreviewURL), false, '尚未点击加载时浏览器已请求 MP3 预览');
 
   const rangedPreview = await visitorPage.evaluate(async (url) => {

@@ -61,6 +61,7 @@ type Config struct {
 const (
 	resumableUploadLifetime = 24 * time.Hour
 	resumableChunkLimit     = 4 << 20
+	shareTextPreviewLimit   = 256 << 10
 )
 
 // resumableUpload is persisted in .lanparcel/uploads.json. The mutex is
@@ -1203,12 +1204,33 @@ func (s *server) publicSharePreview(w http.ResponseWriter, r *http.Request, id s
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": info.Name()}))
+	if isShareTextPreview(share.Files[index].Name) {
+		contents, err := io.ReadAll(io.LimitReader(file, shareTextPreviewLimit+1))
+		if err != nil {
+			http.Error(w, "读取预览文件失败", http.StatusInternalServerError)
+			return
+		}
+		truncated := len(contents) > shareTextPreviewLimit
+		if truncated {
+			contents = trimIncompleteUTF8Suffix(contents[:shareTextPreviewLimit])
+			w.Header().Set("X-Preview-Truncated", "true")
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(contents)))
+		w.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodGet {
+			response := expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
+			_, _ = response.Write(contents)
+		}
+		return
+	}
 	response := expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
 	http.ServeContent(response, r, info.Name(), info.ModTime(), file)
 }
 
 func sharePreviewContentType(name string) (string, bool) {
 	switch strings.ToLower(filepath.Ext(name)) {
+	case ".txt", ".md", ".json":
+		return "text/plain; charset=utf-8", true
 	case ".jpg", ".jpeg":
 		return "image/jpeg", true
 	case ".png":
@@ -1218,6 +1240,24 @@ func sharePreviewContentType(name string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+func isShareTextPreview(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".txt", ".md", ".json":
+		return true
+	default:
+		return false
+	}
+}
+
+func trimIncompleteUTF8Suffix(contents []byte) []byte {
+	for start := len(contents) - 1; start >= 0 && start >= len(contents)-utf8.UTFMax; start-- {
+		if utf8.Valid(contents[:start]) && !utf8.FullRune(contents[start:]) {
+			return contents[:start]
+		}
+	}
+	return contents
 }
 
 func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id string) {
