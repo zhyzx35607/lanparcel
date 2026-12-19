@@ -428,6 +428,29 @@ go test ./...
 go vet ./...
 ```
 
+要按 `.github/workflows/ci.yml` 复现 Go 检查和真实浏览器分享流程，可依次运行：
+
+```sh
+test -z "$(gofmt -l .)"
+go vet ./...
+go test ./...
+go test ./internal/e2e -run '^TestTransferE2E$' -count=1
+npm ci
+python3 scripts/smoke_share_qr.py
+npm run test:share-lifecycle
+```
+
+浏览器检查需要 Chromium；若环境尚未提供，可运行 `npx playwright install --with-deps chromium`。CI 还会交叉构建 Linux/amd64、Windows/amd64 和 macOS/arm64；本地构建时把单程序输出放在临时目录，避免在仓库根目录留下产物：
+
+```sh
+mkdir -p "$TMPDIR/lanparcel-ci-builds"
+GOOS=linux GOARCH=amd64 go build -o "$TMPDIR/lanparcel-ci-builds/lanparcel-linux" .
+GOOS=windows GOARCH=amd64 go build -o "$TMPDIR/lanparcel-ci-builds/lanparcel.exe" .
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
+```
+
+`bash scripts/smoke_current_head_ci_repair.sh` 可一次运行格式检查、静态检查、Go 测试、CLI 端到端测试、macOS/arm64 构建和真实 CLI 传输恢复冒烟；它不包含上面的浏览器 job 或 Linux/Windows 构建矩阵，不能代替完整 CI。当前提交的官方 CI 与本地复现记录见 `docs/verification/current-head-ci-repair.md`。
+
 验证 macOS Apple 芯片目标构建（在非 macOS 主机上交叉编译，不会尝试运行目标程序）：
 
 ```sh
