@@ -23,6 +23,7 @@ ACCESS_URL_PATTERN = re.compile(
     r"访问地址：(http://127\.0\.0\.1:\d+/?\?token=)([^\s]+)"
 )
 TOKEN_PATTERN = re.compile(r"([?&]token=)[^\s&#]+", re.IGNORECASE)
+ACCESS_CREDENTIAL_PATTERN = re.compile(r"(访问口令：)\S+")
 
 
 class SmokeError(RuntimeError):
@@ -30,7 +31,8 @@ class SmokeError(RuntimeError):
 
 
 def redact(value: str) -> str:
-    return TOKEN_PATTERN.sub(r"\1[已脱敏]", value)
+    value = TOKEN_PATTERN.sub(r"\1[已脱敏]", value)
+    return ACCESS_CREDENTIAL_PATTERN.sub(r"\1[已脱敏]", value)
 
 
 def command_text(command: list[str]) -> str:
@@ -64,6 +66,15 @@ def run_checked(
     return result
 
 
+def print_process_result(
+    label: str, command: list[str], result: subprocess.CompletedProcess[str]
+) -> None:
+    output = redact((result.stdout or "") + (result.stderr or "")).strip()
+    print(f"{label}命令：{command_text(command)}")
+    print(f"{label}退出码：{result.returncode}")
+    print(f"{label}日志：\n{output or '（stdout/stderr 无输出）'}")
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
@@ -77,6 +88,12 @@ def server_output(log_path: Path) -> str:
         return log_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
+
+
+def server_startup_summary(log_path: Path) -> str:
+    relevant_prefixes = ("分享目录：", "访问口令：", "访问地址：", "局域网地址：")
+    lines = server_output(log_path).splitlines()
+    return "\n".join(line for line in lines if line.startswith(relevant_prefixes))
 
 
 def stop_server(process: subprocess.Popen[bytes]) -> None:
@@ -163,6 +180,8 @@ def run_smoke() -> None:
         server_log = temporary_directory / "server.log"
         process, base_url, token = start_server(binary, receiver_directory, server_log)
         try:
+            print(f"服务进程已启动：PID {process.pid}")
+            print(f"服务启动日志：\n{redact(server_startup_summary(server_log)).strip()}")
             upload_state = temporary_directory / "upload-state"
             upload_env = os.environ.copy()
             upload_env.update({"LANPARCEL_URL": base_url, "LANPARCEL_TOKEN": token})
@@ -177,6 +196,7 @@ def run_smoke() -> None:
                 str(upload_state),
             ]
             upload_result = run_checked(upload_command, env=upload_env)
+            print_process_result("上传 CLI ", upload_command, upload_result)
 
             received = receiver_directory / "接收目录" / source.name
             if not received.is_file() or not stat.S_ISREG(received.stat().st_mode):
@@ -210,6 +230,7 @@ def run_smoke() -> None:
                 str(download_state),
             ]
             download_result = run_checked(download_command, env=upload_env)
+            print_process_result("下载 CLI ", download_command, download_result)
 
             downloaded_size = downloaded.stat().st_size if downloaded.is_file() else -1
             downloaded_hash = sha256_file(downloaded) if downloaded.is_file() else "缺失"
