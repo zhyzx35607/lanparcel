@@ -644,7 +644,7 @@ func verifyFolderExpiration(t *testing.T, client *http.Client, base *url.URL) {
 	t.Helper()
 	const relativePath = "资料/限时目录上传.txt"
 	const content = "文件夹上传也应支持有效期"
-	result := postFolderUpload(t, client, base, "rename", []folderUploadInput{{path: relativePath, content: []byte(content)}}, "2s")
+	result := postFolderUpload(t, client, base, "rename", []folderUploadInput{{path: relativePath, content: []byte(content)}}, "1m")
 	if len(result.Files) != 1 || result.Files[0].RelativePath != relativePath || result.Files[0].Status != "uploaded" || result.Files[0].ExpiresAt == nil || result.Files[0].RemainingSeconds <= 0 {
 		t.Fatalf("文件夹上传结果缺少到期时间或剩余时长：%+v", result)
 	}

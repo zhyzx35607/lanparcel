@@ -29,6 +29,8 @@ jobs:
         run: go test ./...
       - name: 命令行端到端传输测试
         run: go test ./internal/e2e -run '^TestTransferE2E$' -count=1
+      - name: CLI 真实上传与下载冒烟
+        run: python3 scripts/smoke_cli_transfer_ci_recovery.py
 
   browser-smoke:
     timeout-minutes: 10
