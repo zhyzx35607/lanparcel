@@ -8,6 +8,9 @@
     "smallPreviewCloseAndReopen": true,
     "literalHTMLRenderedAsText": true,
     "onlyOnePreviewPanelActive": true,
+    "previewUsesOriginalDownloadAuthorization": true,
+    "allPreviewsSafePlainText": true,
+    "previewResponseCount": 5,
     "largePreviewTruncated": {
       "limitBytes": 262144,
       "sourceBytes": 262265,
@@ -62,24 +65,112 @@
   "http5xxResponses": [],
   "previewResponses": [
     {
+      "endpoint": "/api/public-share/[redacted]/preview/3",
+      "matchesOriginalShareAndFile": true,
       "status": 200,
+      "contentType": "text/plain; charset=utf-8",
+      "nosniff": "nosniff",
       "truncatedHeader": ""
     },
     {
+      "endpoint": "/api/public-share/[redacted]/preview/3",
+      "matchesOriginalShareAndFile": true,
       "status": 200,
+      "contentType": "text/plain; charset=utf-8",
+      "nosniff": "nosniff",
       "truncatedHeader": ""
     },
     {
+      "endpoint": "/api/public-share/[redacted]/preview/2",
+      "matchesOriginalShareAndFile": true,
       "status": 200,
+      "contentType": "text/plain; charset=utf-8",
+      "nosniff": "nosniff",
       "truncatedHeader": ""
     },
     {
+      "endpoint": "/api/public-share/[redacted]/preview/0",
+      "matchesOriginalShareAndFile": true,
       "status": 200,
+      "contentType": "text/plain; charset=utf-8",
+      "nosniff": "nosniff",
       "truncatedHeader": ""
     },
     {
+      "endpoint": "/api/public-share/[redacted]/preview/1",
+      "matchesOriginalShareAndFile": true,
       "status": 200,
+      "contentType": "text/plain; charset=utf-8",
+      "nosniff": "nosniff",
       "truncatedHeader": "true"
+    }
+  ],
+  "browserExecution": {
+    "engine": "Chromium",
+    "version": "159.0.8154.6",
+    "headless": true
+  },
+  "browserSteps": [
+    {
+      "action": "工作台选中四个测试文件并创建公开分享",
+      "route": "/s/[redacted]",
+      "result": "成功；真实分享 ID 已脱敏"
+    },
+    {
+      "action": "预览 UTF-8 文本并核对中文、缩进、空行和末尾换行",
+      "endpoint": "/api/public-share/[redacted]/preview/3",
+      "result": "与原下载链接同分享、同文件；原文逐字符一致；响应为 UTF-8 纯文本并带 nosniff"
+    },
+    {
+      "action": "关闭当前文本预览",
+      "result": "面板隐藏且 aria-expanded=false"
+    },
+    {
+      "action": "重新打开同一文件预览",
+      "result": "成功，内容仍与源文件逐字符一致"
+    },
+    {
+      "action": "切换到含 HTML 标签与 script 字面的 JSON 文件",
+      "result": "标签作为纯文本显示，DOM 未创建子元素，旧面板已关闭"
+    },
+    {
+      "action": "切换到 Markdown 文件",
+      "result": "中文标题、原文标记、缩进和换行均逐字符一致；仅一个面板打开"
+    },
+    {
+      "action": "预览超出限制的大型 UTF-8 文本",
+      "endpoint": "/api/public-share/[redacted]/preview/1",
+      "result": "仅返回源文件前 262144 字节；响应标记 X-Preview-Truncated=true",
+      "sourceBytes": 262265,
+      "previewBytes": 262144
+    },
+    {
+      "action": "从原下载链接下载 格式保留.txt",
+      "endpoint": "/api/public-share/[redacted]/download/3",
+      "result": "下载字节与源文件完全一致",
+      "bytes": 93,
+      "sha256": "28302099f855dc19d5e3ab50dca632c5d01b8b0c4cbdb708a221ef5efd7e0e1f"
+    },
+    {
+      "action": "从原下载链接下载 原文标记.md",
+      "endpoint": "/api/public-share/[redacted]/download/0",
+      "result": "下载字节与源文件完全一致",
+      "bytes": 50,
+      "sha256": "9b051ef0c375782275dc6051f72ac6e016fe27094e83f7bb4f9f7cd18a9722f8"
+    },
+    {
+      "action": "从原下载链接下载 大文件.txt",
+      "endpoint": "/api/public-share/[redacted]/download/1",
+      "result": "下载字节与源文件完全一致",
+      "bytes": 262265,
+      "sha256": "7ffa60e949bbb5cf060a8dfa74f82c7c3e6e22fb24cf6fa68f6aaa5f60214a8e"
+    },
+    {
+      "action": "从原下载链接下载 标记内容.json",
+      "endpoint": "/api/public-share/[redacted]/download/2",
+      "result": "下载字节与源文件完全一致",
+      "bytes": 72,
+      "sha256": "5c7d93712a27262648364d8bd4f797d51f12d294b7153c42669902f5f46fb841"
     }
   ],
   "screenshot": "text-preview.png"

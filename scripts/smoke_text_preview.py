@@ -28,6 +28,9 @@ ACCESS_URL_PATTERN = re.compile(
 )
 TOKEN_PATTERN = re.compile(r"([?&]token=)[^\s&#]+", re.IGNORECASE)
 SHARE_PATH_PATTERN = re.compile(r"(/(?:s|api/public-share|api/share)/)[^/?#\s]+")
+PUBLIC_SHARE_ENDPOINT_PATTERN = re.compile(
+    r"^/api/public-share/[^/]+/(preview|download)/(\d+)$"
+)
 
 SMALL_NAME = "格式保留.txt"
 MARKDOWN_NAME = "原文标记.md"
@@ -74,6 +77,13 @@ def redact_message(message: str) -> str:
     message = re.sub(r"(?<![A-Za-z0-9])/(?:[^\s:]+)", "[path]", message)
     message = re.sub(r"\b[A-Za-z]:\\[^\s]+", "[path]", message)
     return message
+
+
+def public_share_endpoint_template(path: str) -> str:
+    match = PUBLIC_SHARE_ENDPOINT_PATTERN.fullmatch(path)
+    if not match:
+        return "[redacted endpoint]"
+    return f"/api/public-share/[redacted]/{match.group(1)}/{match.group(2)}"
 
 
 def build_server(binary_path: Path) -> None:
@@ -164,15 +174,43 @@ def public_share_row(page: object, filename: str) -> object:
     raise SmokeCheckError("分享文件列表中缺少测试文件")
 
 
-def read_download_bytes(page: object, filename: str) -> bytes:
+def original_download_path(row: object, share_id: str, filename: str) -> str:
+    download_url = row.get_by_role("link", name=f"下载 {filename}").get_attribute("href")
+    check(download_url is not None, "分享文件缺少原下载地址")
+    match = re.fullmatch(
+        r"/api/public-share/([^/]+)/download/(\d+)",
+        urlsplit(download_url).path,
+    )
+    check(
+        match is not None and match.group(1) == share_id,
+        "原下载地址未使用当前公开分享授权",
+    )
+    assert match is not None
+    return urlsplit(download_url).path
+
+
+def preview_path_for_row(row: object, share_id: str, filename: str) -> str:
+    download_path = original_download_path(row, share_id, filename)
+    match = re.fullmatch(r"/api/public-share/[^/]+/download/(\d+)", download_path)
+    assert match is not None
+    return f"/api/public-share/{share_id}/preview/{match.group(1)}"
+
+
+def read_download_bytes(
+    page: object, filename: str, share_id: str
+) -> tuple[bytes, int]:
     row = public_share_row(page, filename)
+    download_link = row.get_by_role("link", name=f"下载 {filename}")
+    download_path = original_download_path(row, share_id, filename)
+    match = re.fullmatch(r"/api/public-share/[^/]+/download/(\d+)", download_path)
+    assert match is not None
     with page.expect_download() as download_event:
-        row.get_by_role("link", name=f"下载 {filename}").click()
+        download_link.click()
     download = download_event.value
     check(download.suggested_filename == filename, "下载文件名发生变化")
     download_path = download.path()
     check(download_path is not None, "下载未完成")
-    return Path(download_path).read_bytes()
+    return Path(download_path).read_bytes(), int(match.group(1))
 
 
 def run_browser_checks(
@@ -182,6 +220,8 @@ def run_browser_checks(
     console_errors: list[str] = []
     http_5xx_responses: list[int] = []
     preview_responses: list[dict[str, object]] = []
+    browser_steps: list[dict[str, object]] = []
+    expected_preview_path = [""]
 
     with sync_playwright() as playwright:
         browser_options: dict[str, object] = {"headless": True}
@@ -231,9 +271,20 @@ def run_browser_checks(
             share_card = owner_page.locator("#share-result-list .share-result-card").last
             share_card.wait_for(state="visible", timeout=10_000)
             share_url = share_card.locator(".share-link-input").input_value()
+            share_path = urlsplit(share_url).path
+            share_match = re.fullmatch(r"/s/([^/]+)", share_path)
             check(
-                urlsplit(share_url).path.startswith("/s/"),
+                share_match is not None,
                 "工作台未能创建公开分享链接",
+            )
+            assert share_match is not None
+            share_id = share_match.group(1)
+            browser_steps.append(
+                {
+                    "action": "工作台选中四个测试文件并创建公开分享",
+                    "route": "/s/[redacted]",
+                    "result": "成功；真实分享 ID 已脱敏",
+                }
             )
 
             visitor_page = context.new_page()
@@ -244,12 +295,18 @@ def run_browser_checks(
             check(rows.count() == len(FIXTURES), "public share file list is incomplete")
 
             def capture_preview_response(response: object) -> None:
-                if "/preview/" not in urlsplit(response.url).path:
+                path = urlsplit(response.url).path
+                if "/preview/" not in path:
                     return
                 headers = response.headers
                 preview_responses.append(
                     {
+                        "endpoint": public_share_endpoint_template(path),
+                        "matchesOriginalShareAndFile": path
+                        == expected_preview_path[0],
                         "status": response.status,
+                        "contentType": headers.get("content-type", ""),
+                        "nosniff": headers.get("x-content-type-options", ""),
                         "truncatedHeader": headers.get("x-preview-truncated", ""),
                     }
                 )
@@ -261,7 +318,9 @@ def run_browser_checks(
             small_panel = small_row.locator(".public-share-text-file-preview")
             small_status = small_row.locator(".public-share-text-file-preview-status")
             small_content = small_row.locator(".public-share-text-file-preview-content")
+            small_preview_path = preview_path_for_row(small_row, share_id, SMALL_NAME)
             preview_count = len(preview_responses)
+            expected_preview_path[0] = small_preview_path
             small_button.click()
             wait_for_text(visitor_page, f"#{small_panel.get_attribute('id')} .public-share-text-file-preview-status", "预览已加载。")
             check(small_panel.is_visible(), "small text preview did not open")
@@ -269,9 +328,20 @@ def run_browser_checks(
             check(small_button.get_attribute("aria-expanded") == "true", "preview button did not expose its open state")
             check(
                 len(preview_responses) == preview_count + 1
+                and preview_responses[-1]["matchesOriginalShareAndFile"] is True
                 and preview_responses[-1]["status"] == 200
+                and preview_responses[-1]["contentType"]
+                == "text/plain; charset=utf-8"
+                and preview_responses[-1]["nosniff"] == "nosniff"
                 and preview_responses[-1]["truncatedHeader"] == "",
                 "small text preview response headers were unexpected",
+            )
+            browser_steps.append(
+                {
+                    "action": "预览 UTF-8 文本并核对中文、缩进、空行和末尾换行",
+                    "endpoint": preview_responses[-1]["endpoint"],
+                    "result": "与原下载链接同分享、同文件；原文逐字符一致；响应为 UTF-8 纯文本并带 nosniff",
+                }
             )
             screenshot_path = evidence_directory / "text-preview.png"
             small_panel.screenshot(path=screenshot_path)
@@ -281,13 +351,28 @@ def run_browser_checks(
             ).click()
             check(small_panel.is_hidden(), "close preview did not hide the panel")
             check(small_button.get_attribute("aria-expanded") == "false", "closing preview did not reset its button")
+            browser_steps.append(
+                {
+                    "action": "关闭当前文本预览",
+                    "result": "面板隐藏且 aria-expanded=false",
+                }
+            )
+            expected_preview_path[0] = small_preview_path
             small_button.click()
             wait_for_text(visitor_page, f"#{small_panel.get_attribute('id')} .public-share-text-file-preview-status", "预览已加载。")
             check(small_content.text_content() == SMALL_CONTENT.decode("utf-8"), "reopened preview content changed")
+            browser_steps.append(
+                {
+                    "action": "重新打开同一文件预览",
+                    "result": "成功，内容仍与源文件逐字符一致",
+                }
+            )
 
             html_row = public_share_row(visitor_page, HTML_NAME)
             html_button = html_row.get_by_role("button", name=f"预览 {HTML_NAME}")
             html_panel = html_row.locator(".public-share-text-file-preview")
+            html_preview_path = preview_path_for_row(html_row, share_id, HTML_NAME)
+            expected_preview_path[0] = html_preview_path
             html_button.click()
             wait_for_text(visitor_page, f"#{html_panel.get_attribute('id')} .public-share-text-file-preview-status", "预览已加载。")
             html_content = html_row.locator(".public-share-text-file-preview-content")
@@ -295,23 +380,41 @@ def run_browser_checks(
             check(html_content.locator("*").count() == 0, "literal HTML was parsed as markup")
             check(small_panel.is_hidden(), "opening another preview left two panels active")
             check(small_button.get_attribute("aria-expanded") == "false", "previous preview button remained expanded")
+            browser_steps.append(
+                {
+                    "action": "切换到含 HTML 标签与 script 字面的 JSON 文件",
+                    "result": "标签作为纯文本显示，DOM 未创建子元素，旧面板已关闭",
+                }
+            )
 
             markdown_row = public_share_row(visitor_page, MARKDOWN_NAME)
             markdown_button = markdown_row.get_by_role("button", name=f"预览 {MARKDOWN_NAME}")
             markdown_panel = markdown_row.locator(".public-share-text-file-preview")
+            markdown_preview_path = preview_path_for_row(
+                markdown_row, share_id, MARKDOWN_NAME
+            )
+            expected_preview_path[0] = markdown_preview_path
             markdown_button.click()
             wait_for_text(visitor_page, f"#{markdown_panel.get_attribute('id')} .public-share-text-file-preview-status", "预览已加载。")
             markdown_content = markdown_row.locator(".public-share-text-file-preview-content")
             check(markdown_content.text_content() == MARKDOWN_CONTENT.decode("utf-8"), "Markdown 原文、缩进或换行发生变化")
             check(html_panel.is_hidden(), "切换 Markdown 预览后仍有多个预览面板打开")
+            browser_steps.append(
+                {
+                    "action": "切换到 Markdown 文件",
+                    "result": "中文标题、原文标记、缩进和换行均逐字符一致；仅一个面板打开",
+                }
+            )
 
             large_row = public_share_row(visitor_page, LARGE_NAME)
             large_button = large_row.get_by_role("button", name=f"预览 {LARGE_NAME}")
             large_panel = large_row.locator(".public-share-text-file-preview")
             large_status = large_row.locator(".public-share-text-file-preview-status")
             large_content = large_row.locator(".public-share-text-file-preview-content")
+            large_preview_path = preview_path_for_row(large_row, share_id, LARGE_NAME)
             large_preview_expected = LARGE_CONTENT[:PREVIEW_LIMIT_BYTES].decode("utf-8")
             preview_count = len(preview_responses)
+            expected_preview_path[0] = large_preview_path
             large_button.click()
             wait_for_text(
                 visitor_page,
@@ -323,19 +426,62 @@ def run_browser_checks(
             check(len(LARGE_CONTENT) > PREVIEW_LIMIT_BYTES, "large fixture is not larger than the preview limit")
             check(
                 len(preview_responses) == preview_count + 1
+                and preview_responses[-1]["matchesOriginalShareAndFile"] is True
                 and preview_responses[-1]["status"] == 200
+                and preview_responses[-1]["contentType"]
+                == "text/plain; charset=utf-8"
+                and preview_responses[-1]["nosniff"] == "nosniff"
                 and preview_responses[-1]["truncatedHeader"].lower() == "true",
                 "large text preview response did not signal truncation",
             )
             check(html_panel.is_hidden(), "opening the large preview left multiple panels active")
             check(html_button.get_attribute("aria-expanded") == "false", "previous preview button remained expanded")
+            browser_steps.append(
+                {
+                    "action": "预览超出限制的大型 UTF-8 文本",
+                    "endpoint": preview_responses[-1]["endpoint"],
+                    "result": "仅返回源文件前 262144 字节；响应标记 X-Preview-Truncated=true",
+                    "sourceBytes": len(LARGE_CONTENT),
+                    "previewBytes": len(large_preview_expected.encode("utf-8")),
+                }
+            )
 
             download_hashes: dict[str, str] = {}
             for filename, original_bytes in FIXTURES.items():
-                downloaded_bytes = read_download_bytes(visitor_page, filename)
+                downloaded_bytes, file_index = read_download_bytes(
+                    visitor_page, filename, share_id
+                )
                 check(downloaded_bytes == original_bytes, "download bytes differ from the source file")
                 download_hashes[filename] = hashlib.sha256(downloaded_bytes).hexdigest()
+                browser_steps.append(
+                    {
+                        "action": f"从原下载链接下载 {filename}",
+                        "endpoint": public_share_endpoint_template(
+                            f"/api/public-share/{share_id}/download/{file_index}"
+                        ),
+                        "result": "下载字节与源文件完全一致",
+                        "bytes": len(downloaded_bytes),
+                        "sha256": download_hashes[filename],
+                    }
+                )
 
+            check(
+                len(preview_responses) == 5
+                and all(
+                    response["matchesOriginalShareAndFile"] is True
+                    for response in preview_responses
+                ),
+                "文本预览请求未全部复用原下载地址对应的分享授权和文件序号",
+            )
+            check(
+                all(
+                    response["status"] == 200
+                    and response["contentType"] == "text/plain; charset=utf-8"
+                    and response["nosniff"] == "nosniff"
+                    for response in preview_responses
+                ),
+                "文本预览响应未全部使用安全的 UTF-8 纯文本头",
+            )
             check(not page_errors, "browser page errors occurred")
             check(not console_errors, "browser console errors occurred")
             check(not http_5xx_responses, "HTTP 5xx responses occurred")
@@ -347,6 +493,9 @@ def run_browser_checks(
                     "smallPreviewCloseAndReopen": True,
                     "literalHTMLRenderedAsText": True,
                     "onlyOnePreviewPanelActive": True,
+                    "previewUsesOriginalDownloadAuthorization": True,
+                    "allPreviewsSafePlainText": True,
+                    "previewResponseCount": len(preview_responses),
                     "largePreviewTruncated": {
                         "limitBytes": PREVIEW_LIMIT_BYTES,
                         "sourceBytes": len(LARGE_CONTENT),
@@ -372,6 +521,12 @@ def run_browser_checks(
                 "browserConsoleErrors": console_errors,
                 "http5xxResponses": http_5xx_responses,
                 "previewResponses": preview_responses,
+                "browserExecution": {
+                    "engine": "Chromium",
+                    "version": browser.version,
+                    "headless": True,
+                },
+                "browserSteps": browser_steps,
                 "screenshot": "text-preview.png",
             }
         finally:
