@@ -5,6 +5,8 @@
   let expiryTimer = 0;
   let shareFiles = [];
   let shareFileFilter = '';
+  let activeFileTextPreview = null;
+  let fileTextPreviewRequest = 0;
   const queuedIndices = new Set();
 
   function absoluteURL(value, fallback = '') {
@@ -311,6 +313,59 @@
     return absoluteURL(file.previewURL || file.previewUrl || file.preview_url);
   }
 
+  function supportsTextPreview(file) {
+    const name = String(file.name || '');
+    const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+    return ['txt', 'md', 'json'].includes(extension) && Boolean(previewURL(file));
+  }
+
+  function closeFileTextPreview(restoreFocus = false) {
+    const active = activeFileTextPreview;
+    fileTextPreviewRequest += 1;
+    activeFileTextPreview = null;
+    if (!active) return;
+    active.button.setAttribute('aria-expanded', 'false');
+    active.panel.hidden = true;
+    active.status.textContent = '';
+    active.status.classList.remove('is-error');
+    active.content.textContent = '';
+    if (restoreFocus && active.button.isConnected) active.button.focus();
+  }
+
+  async function toggleFileTextPreview(index, file, button, panel, status, content) {
+    if (activeFileTextPreview?.index === index) {
+      closeFileTextPreview(true);
+      return;
+    }
+    closeFileTextPreview();
+    const active = { index, button, panel, status, content };
+    activeFileTextPreview = active;
+    button.setAttribute('aria-expanded', 'true');
+    panel.hidden = false;
+    status.classList.remove('is-error');
+    status.textContent = '正在加载预览…';
+    content.textContent = '';
+    const request = ++fileTextPreviewRequest;
+    try {
+      const response = await fetch(previewURL(file), { credentials: 'same-origin' });
+      if (request !== fileTextPreviewRequest || activeFileTextPreview !== active) return;
+      if (response.status === 410) {
+        showExpiredState();
+        return;
+      }
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const text = await response.text();
+      if (request !== fileTextPreviewRequest || activeFileTextPreview !== active) return;
+      content.textContent = text;
+      const truncated = (response.headers.get('X-Preview-Truncated') || '').toLowerCase() === 'true';
+      status.textContent = truncated ? '仅显示文件开头部分，预览内容已截断。' : '预览已加载。';
+    } catch (error) {
+      if (request !== fileTextPreviewRequest || activeFileTextPreview !== active) return;
+      status.textContent = error.message || '读取预览失败，请稍后重试。';
+      status.classList.add('is-error');
+    }
+  }
+
   function setPrintCard(title, address, qrURL) {
     $('#print-card-title').textContent = title || '文件分享';
     $('#print-card-address').textContent = address || '';
@@ -468,6 +523,7 @@
 
   function renderVisibleFiles(emptyMessage = '此分享中没有可下载的文件。') {
     const list = $('#public-share-files');
+    closeFileTextPreview();
     const visible = visibleFileIndices();
     list.replaceChildren();
     visible.forEach((index) => {
@@ -498,8 +554,53 @@
       download.href = fileURL(file);
       download.textContent = '下载';
       download.setAttribute('aria-label', `下载 ${name.textContent}`);
-      heading.append(select, info, download);
+      const actions = document.createElement('div');
+      actions.className = 'public-share-file-actions';
+      let textPreviewPanel = null;
+      if (supportsTextPreview(file)) {
+        const preview = document.createElement('button');
+        preview.className = 'button button-secondary';
+        preview.type = 'button';
+        preview.textContent = '预览';
+        preview.setAttribute('aria-label', `预览 ${name.textContent}`);
+        preview.setAttribute('aria-expanded', 'false');
+        preview.setAttribute('aria-controls', `share-file-text-preview-${index}`);
+        const textPreview = document.createElement('section');
+        textPreview.className = 'public-share-text-file-preview';
+        textPreview.id = `share-file-text-preview-${index}`;
+        textPreview.setAttribute('aria-labelledby', `share-file-text-preview-title-${index}`);
+        textPreview.hidden = true;
+        const previewHeading = document.createElement('div');
+        previewHeading.className = 'public-share-text-file-preview-heading';
+        const previewTitle = document.createElement('h3');
+        previewTitle.id = `share-file-text-preview-title-${index}`;
+        previewTitle.textContent = `${fileName(file)} · 文本预览`;
+        const close = document.createElement('button');
+        close.className = 'text-button';
+        close.type = 'button';
+        close.textContent = '关闭预览';
+        close.setAttribute('aria-label', `关闭 ${fileName(file)} 的文本预览`);
+        const status = document.createElement('p');
+        status.className = 'public-share-text-file-preview-status';
+        status.setAttribute('role', 'status');
+        status.setAttribute('aria-live', 'polite');
+        const content = document.createElement('pre');
+        content.className = 'public-share-text-file-preview-content';
+        content.setAttribute('tabindex', '0');
+        content.setAttribute('aria-label', `${fileName(file)} 的文本内容`);
+        previewHeading.append(previewTitle, close);
+        textPreview.append(previewHeading, status, content);
+        preview.addEventListener('click', () => {
+          toggleFileTextPreview(index, file, preview, textPreview, status, content);
+        });
+        close.addEventListener('click', () => closeFileTextPreview(true));
+        actions.append(preview);
+        textPreviewPanel = textPreview;
+      }
+      actions.append(download);
+      heading.append(select, info, actions);
       row.append(heading);
+      if (textPreviewPanel) row.append(textPreviewPanel);
 
       const kind = mediaKind(file);
       const mediaURL = previewURL(file);

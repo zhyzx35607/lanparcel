@@ -1,0 +1,86 @@
+{
+  "exitCode": 0,
+  "status": "passed",
+  "checks": {
+    "shareCreatedThroughOwnerUI": true,
+    "smallTextExact": true,
+    "markdownTextExact": true,
+    "smallPreviewCloseAndReopen": true,
+    "literalHTMLRenderedAsText": true,
+    "onlyOnePreviewPanelActive": true,
+    "largePreviewTruncated": {
+      "limitBytes": 262144,
+      "sourceBytes": 262265,
+      "previewBytes": 262144,
+      "prefixMatchesSource": true,
+      "responseHeader": "true"
+    },
+    "sourceDownloadsByteIdentical": true
+  },
+  "fixtures": [
+    {
+      "name": "格式保留.txt",
+      "bytes": 93,
+      "sha256": "28302099f855dc19d5e3ab50dca632c5d01b8b0c4cbdb708a221ef5efd7e0e1f"
+    },
+    {
+      "name": "原文标记.md",
+      "bytes": 50,
+      "sha256": "9b051ef0c375782275dc6051f72ac6e016fe27094e83f7bb4f9f7cd18a9722f8"
+    },
+    {
+      "name": "大文件.txt",
+      "bytes": 262265,
+      "sha256": "7ffa60e949bbb5cf060a8dfa74f82c7c3e6e22fb24cf6fa68f6aaa5f60214a8e"
+    },
+    {
+      "name": "标记内容.json",
+      "bytes": 72,
+      "sha256": "5c7d93712a27262648364d8bd4f797d51f12d294b7153c42669902f5f46fb841"
+    }
+  ],
+  "downloads": {
+    "格式保留.txt": {
+      "bytes": 93,
+      "sha256": "28302099f855dc19d5e3ab50dca632c5d01b8b0c4cbdb708a221ef5efd7e0e1f"
+    },
+    "原文标记.md": {
+      "bytes": 50,
+      "sha256": "9b051ef0c375782275dc6051f72ac6e016fe27094e83f7bb4f9f7cd18a9722f8"
+    },
+    "大文件.txt": {
+      "bytes": 262265,
+      "sha256": "7ffa60e949bbb5cf060a8dfa74f82c7c3e6e22fb24cf6fa68f6aaa5f60214a8e"
+    },
+    "标记内容.json": {
+      "bytes": 72,
+      "sha256": "5c7d93712a27262648364d8bd4f797d51f12d294b7153c42669902f5f46fb841"
+    }
+  },
+  "browserPageErrors": [],
+  "browserConsoleErrors": [],
+  "http5xxResponses": [],
+  "previewResponses": [
+    {
+      "status": 200,
+      "truncatedHeader": ""
+    },
+    {
+      "status": 200,
+      "truncatedHeader": ""
+    },
+    {
+      "status": 200,
+      "truncatedHeader": ""
+    },
+    {
+      "status": 200,
+      "truncatedHeader": ""
+    },
+    {
+      "status": 200,
+      "truncatedHeader": "true"
+    }
+  ],
+  "screenshot": "text-preview.png"
+}
