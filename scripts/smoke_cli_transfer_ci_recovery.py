@@ -176,7 +176,7 @@ def run_smoke() -> None:
                 "--state-dir",
                 str(upload_state),
             ]
-            run_checked(upload_command, env=upload_env)
+            upload_result = run_checked(upload_command, env=upload_env)
 
             received = receiver_directory / "接收目录" / source.name
             if not received.is_file() or not stat.S_ISREG(received.stat().st_mode):
@@ -209,7 +209,7 @@ def run_smoke() -> None:
                 "--state-dir",
                 str(download_state),
             ]
-            run_checked(download_command, env=upload_env)
+            download_result = run_checked(download_command, env=upload_env)
 
             downloaded_size = downloaded.stat().st_size if downloaded.is_file() else -1
             downloaded_hash = sha256_file(downloaded) if downloaded.is_file() else "缺失"
@@ -234,10 +234,22 @@ def run_smoke() -> None:
                     f"关键日志：\n{redact(server_output(server_log)).strip()}"
                 )
 
-            print(f"真实 CLI 上传通过：{received.name}，大小 {received_size} 字节")
-            print(f"真实 CLI 下载通过：{downloaded.name}，大小 {downloaded_size} 字节")
-            print(f"SHA-256（源/接收/下载）：{source_hash_before} / {received_hash} / {downloaded_hash}")
-            print(f"发送源文件未改变：大小 {source_size_before} 字节，SHA-256 {source_hash_after}")
+            print(
+                f"发送进程退出码：{upload_result.returncode}；源文件：{source.name}，"
+                f"大小 {source_size_before} 字节，SHA-256 {source_hash_before}"
+            )
+            print(
+                f"接收进程状态：PID {process.pid} 在上传期间运行；接收文件：{received.name}，"
+                f"大小 {received_size} 字节，SHA-256 {received_hash}"
+            )
+            print(
+                f"下载进程退出码：{download_result.returncode}；下载文件：{downloaded.name}，"
+                f"大小 {downloaded_size} 字节，SHA-256 {downloaded_hash}"
+            )
+            print(
+                f"发送源文件未修改：传输前后大小均为 {source_size_before} 字节，"
+                f"SHA-256 均为 {source_hash_before}"
+            )
         finally:
             stop_server(process)
 

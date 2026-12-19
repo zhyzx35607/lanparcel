@@ -644,7 +644,8 @@ func verifyFolderExpiration(t *testing.T, client *http.Client, base *url.URL) {
 	t.Helper()
 	const relativePath = "资料/限时目录上传.txt"
 	const content = "文件夹上传也应支持有效期"
-	result := postFolderUpload(t, client, base, "rename", []folderUploadInput{{path: relativePath, content: []byte(content)}}, "1m")
+	const expirationWindow = 10 * time.Second
+	result := postFolderUpload(t, client, base, "rename", []folderUploadInput{{path: relativePath, content: []byte(content)}}, expirationWindow.String())
 	if len(result.Files) != 1 || result.Files[0].RelativePath != relativePath || result.Files[0].Status != "uploaded" || result.Files[0].ExpiresAt == nil || result.Files[0].RemainingSeconds <= 0 {
 		t.Fatalf("文件夹上传结果缺少到期时间或剩余时长：%+v", result)
 	}
@@ -653,15 +654,23 @@ func verifyFolderExpiration(t *testing.T, client *http.Client, base *url.URL) {
 		t.Fatalf("到期前的限时目录文件下载内容错误：%q", got)
 	}
 	entries := listDirectory(t, client, base, "资料")
+	listed := false
 	for _, item := range entries {
 		if item.Name == filepath.Base(relativePath) {
 			if item.ExpiresAt == nil || !item.ExpiresAt.Equal(*result.Files[0].ExpiresAt) || item.RemainingSeconds <= 0 {
 				t.Fatalf("文件夹上传文件列表没有展示有效期：%+v", item)
 			}
-			return
+			listed = true
+			break
 		}
 	}
-	t.Fatalf("文件列表没有找到限时文件夹上传结果：%+v", entries)
+	if !listed {
+		t.Fatalf("文件列表没有找到限时文件夹上传结果：%+v", entries)
+	}
+	if wait := time.Until(result.Files[0].ExpiresAt.Add(25 * time.Millisecond)); wait > 0 {
+		time.Sleep(wait)
+	}
+	assertExpiredDownload(t, client, base, relativePath)
 }
 
 func assertExpiredDownload(t *testing.T, client *http.Client, base *url.URL, name string) {
