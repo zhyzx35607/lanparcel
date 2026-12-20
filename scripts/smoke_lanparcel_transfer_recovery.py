@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 import sys
@@ -159,11 +160,30 @@ def run_smoke_check(temp_directory: Path) -> dict[str, str]:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="验证文件分享下载、重启恢复与过期拒绝")
+    parser.add_argument(
+        "--keep-temp-directory",
+        action="store_true",
+        help="保留临时目录和真实编译产物，以便审计",
+    )
+    arguments = parser.parse_args()
+
     try:
-        with tempfile.TemporaryDirectory(
-            prefix="lanparcel-smoke-transfer-recovery-", dir=tempfile.gettempdir()
-        ) as directory:
-            report = run_smoke_check(Path(directory))
+        if arguments.keep_temp_directory:
+            directory = Path(
+                tempfile.mkdtemp(
+                    prefix="lanparcel-smoke-transfer-recovery-",
+                    dir=tempfile.gettempdir(),
+                )
+            )
+            report = run_smoke_check(directory)
+            report["临时目录"] = str(directory)
+            report["编译产物"] = str(directory / "lanparcel")
+        else:
+            with tempfile.TemporaryDirectory(
+                prefix="lanparcel-smoke-transfer-recovery-", dir=tempfile.gettempdir()
+            ) as directory:
+                report = run_smoke_check(Path(directory))
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
     except SmokeCheckError as error:
