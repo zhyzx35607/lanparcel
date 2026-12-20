@@ -15,6 +15,7 @@ import threading
 import time
 import zipfile
 from pathlib import Path
+from pathlib import PurePosixPath
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
@@ -32,11 +33,12 @@ TOKEN_PATTERN = re.compile(r"([?&]token=)[^\s&#]+", re.IGNORECASE)
 ACCESS_CODE_PATTERN = re.compile(r"(访问口令：)[^\s]+")
 SHARE_PATH_PATTERN = re.compile(r"(/(?:s|api/public-share)/)[^/?#\s]+")
 FIXTURES = {
-    "公开文档-甲.txt": "第一份公开分享文件。\n".encode(),
-    "混合资料.bin": b"binary payload\x00\xff\x10\n",
-    "不应下载.txt": "此文件不应进入队列压缩包。\n".encode(),
+    "项目甲/资料/说明.txt": "项目甲选中的中文说明文件。\n".encode(),
+    "项目乙/资料/说明.txt": b"project B selected binary\x00\xff\x10\n",
+    "项目甲/资料/不应下载.bin": b"unselected sibling bytes\x00\xff",
+    "未选中目录/机密.txt": "此未选中文件不应进入队列压缩包。\n".encode(),
 }
-SELECTED_PATHS = ("公开文档-甲.txt", "混合资料.bin")
+SELECTED_PATHS = ("项目甲/资料/说明.txt", "项目乙/资料/说明.txt")
 
 
 class SmokeCheckError(RuntimeError):
@@ -59,6 +61,13 @@ def write_fixtures(share_directory: Path) -> None:
         file_path = share_directory / relative_path
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_bytes(content)
+
+
+def snapshot_sources(share_directory: Path) -> dict[str, str]:
+    return {
+        relative_path: hashlib.sha256((share_directory / relative_path).read_bytes()).hexdigest()
+        for relative_path in FIXTURES
+    }
 
 
 def build_server(binary_path: Path) -> None:
@@ -201,6 +210,7 @@ def run_browser_checks(
     share_directory: Path, binary_path: Path, artifacts_directory: Path
 ) -> dict[str, object]:
     write_fixtures(share_directory)
+    source_hashes_before = snapshot_sources(share_directory)
     build_server(binary_path)
     server, server_url = start_server(binary_path, share_directory)
     try:
@@ -240,6 +250,13 @@ def run_browser_checks(
                     file_rows.count() == len(FIXTURES),
                     f"public share page showed {file_rows.count()} files, expected {len(FIXTURES)}",
                 )
+                displayed_names = page.locator(
+                    "#public-share-files .public-share-file-info strong"
+                ).all_inner_texts()
+                check(
+                    displayed_names == list(FIXTURES),
+                    f"public share file names differ: {displayed_names}",
+                )
 
                 empty_prompt = page.locator("#share-queue-empty")
                 empty_prompt.wait_for(state="visible")
@@ -260,7 +277,8 @@ def run_browser_checks(
                 with page.expect_download() as single_download_event:
                     download_button.click()
                 single_download = single_download_event.value
-                expected_single_name = SELECTED_PATHS[0]
+                single_fixture_path = SELECTED_PATHS[0]
+                expected_single_name = PurePosixPath(single_fixture_path).name
                 check(
                     single_download.suggested_filename == expected_single_name,
                     f"single-file name differs: {single_download.suggested_filename}",
@@ -269,7 +287,7 @@ def run_browser_checks(
                 single_download.save_as(single_download_path)
                 single_bytes = single_download_path.read_bytes()
                 check(
-                    single_bytes == FIXTURES[expected_single_name],
+                    single_bytes == FIXTURES[single_fixture_path],
                     "single-file download bytes differ from the source fixture",
                 )
                 single_hash = hashlib.sha256(single_bytes).hexdigest()
@@ -305,6 +323,12 @@ def run_browser_checks(
                     path=str(artifacts_directory / "selected-queue.png"), full_page=True
                 )
 
+                source_hashes_after = snapshot_sources(share_directory)
+                check(
+                    source_hashes_after == source_hashes_before,
+                    "source files changed during browser downloads",
+                )
+
                 check(not page_errors, f"browser page errors: {'; '.join(page_errors)}")
                 check(not console_errors, f"browser console errors: {'; '.join(console_errors)}")
                 check(not server_errors, f"HTTP 5xx responses: {'; '.join(server_errors)}")
@@ -316,6 +340,8 @@ def run_browser_checks(
                         "sha256": single_hash,
                     },
                     "selectedFiles": list(SELECTED_PATHS),
+                    "sourceFilesUnchanged": True,
+                    "sourceSha256": source_hashes_after,
                     "archiveFilename": archive_download.suggested_filename,
                     "archive": archive_result,
                     "browserPageErrors": page_errors,
