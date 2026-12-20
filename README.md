@@ -443,9 +443,10 @@ npm run test:share-lifecycle
 浏览器检查需要 Chromium；若环境尚未提供，可运行 `npx playwright install --with-deps chromium`。CI 还会交叉构建 Linux/amd64、Windows/amd64 和 macOS/arm64；本地构建时把单程序输出放在临时目录，避免在仓库根目录留下产物：
 
 ```sh
-mkdir -p "$TMPDIR/lanparcel-ci-builds"
-GOOS=linux GOARCH=amd64 go build -o "$TMPDIR/lanparcel-ci-builds/lanparcel-linux" .
-GOOS=windows GOARCH=amd64 go build -o "$TMPDIR/lanparcel-ci-builds/lanparcel.exe" .
+build_dir="${TMPDIR:-/tmp}/lanparcel-ci-builds"
+mkdir -p "$build_dir"
+GOOS=linux GOARCH=amd64 go build -o "$build_dir/lanparcel-linux" .
+GOOS=windows GOARCH=amd64 go build -o "$build_dir/lanparcel.exe" .
 CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
 ```
 
