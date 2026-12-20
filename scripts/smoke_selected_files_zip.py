@@ -227,22 +227,29 @@ def run_browser_checks(
                 page_errors: list[str] = []
                 console_errors: list[str] = []
                 server_errors: list[str] = []
+                unauthorized_responses: list[str] = []
                 page.on("pageerror", lambda error: page_errors.append(redact(str(error))))
 
                 def record_console_error(message: object) -> None:
                     if message.type != "error":
                         return
-                    console_errors.append(redact(message.text))
+                    location = message.location
+                    source = location.get("url", "")
+                    detail = f"{message.text} ({source})" if source else message.text
+                    console_errors.append(redact(detail))
 
                 page.on("console", record_console_error)
-                page.on(
-                    "response",
-                    lambda response: server_errors.append(
-                        f"HTTP {response.status} {redact(response.url)}"
-                    )
-                    if response.status >= 500
-                    else None,
-                )
+                def record_response(response: object) -> None:
+                    if response.status >= 500:
+                        server_errors.append(
+                            f"HTTP {response.status} {redact(response.url)}"
+                        )
+                    elif response.status == 401:
+                        unauthorized_responses.append(
+                            f"{response.request.method} {redact(response.url)}"
+                        )
+
+                context.on("response", record_response)
 
                 page.goto(share_url, wait_until="networkidle")
                 page.add_style_tag(
@@ -381,10 +388,16 @@ def run_browser_checks(
                 expected_404_console_error = (
                     "Failed to load resource: the server responded with a status of 404 (Not Found)"
                 )
+                expected_404_console_suffix = "/api/public-share/[redacted]/zip)"
                 check(
                     len(missing_file_console_errors) <= 1
-                    and all(error == expected_404_console_error for error in missing_file_console_errors),
-                    "unexpected browser console errors while handling the selected-file HTTP 404",
+                    and all(
+                        error.startswith(expected_404_console_error + " (http://127.0.0.1:")
+                        and error.endswith(expected_404_console_suffix)
+                        for error in missing_file_console_errors
+                    ),
+                    "unexpected browser console errors while handling the selected-file HTTP 404: "
+                    + "; ".join(missing_file_console_errors),
                 )
                 page.screenshot(
                     path=str(artifacts_directory / "selected-missing-file-error.png"),
@@ -395,9 +408,16 @@ def run_browser_checks(
                 reported_console_errors.extend(
                     error
                     for error in missing_file_console_errors
-                    if error != expected_404_console_error
+                    if not (
+                        error.startswith(expected_404_console_error + " (http://127.0.0.1:")
+                        and error.endswith(expected_404_console_suffix)
+                    )
                 )
                 check(not page_errors, f"browser page errors: {'; '.join(page_errors)}")
+                check(
+                    not unauthorized_responses,
+                    f"unexpected HTTP 401 responses: {'; '.join(unauthorized_responses)}",
+                )
                 check(
                     not reported_console_errors,
                     f"browser console errors: {'; '.join(reported_console_errors)}",
