@@ -49,7 +49,8 @@ def build_server(binary_path: Path) -> None:
     if result.returncode != 0:
         details = (result.stdout or "") + (result.stderr or "")
         details = details.strip()
-        raise SmokeCheckError(f"Go build failed{':\n' + details if details else ''}")
+        suffix = f":\n{details}" if details else ""
+        raise SmokeCheckError(f"Go build failed{suffix}")
 
 
 def _read_server_output(
