@@ -807,6 +807,102 @@ func TestPublicShareSelectedZIPRejectsClosedShare(t *testing.T) {
 	}
 }
 
+func TestPublicShareSelectedZIPContainsOnlySelectedNestedPaths(t *testing.T) {
+	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]byte{
+		"docs/report.txt":   []byte("document report"),
+		"images/report.txt": []byte("image report"),
+		"notes/report.txt":  []byte("unselected report"),
+	}
+	share := uploadFolderShare(t, handler, want)
+	metadataResponse := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID), nil, "", false)
+	if metadataResponse.Code != http.StatusOK {
+		t.Fatalf("分享详情不可用：HTTP %d，%s", metadataResponse.Code, metadataResponse.Body.String())
+	}
+	var metadata publicShareMetadata
+	if err := json.Unmarshal(metadataResponse.Body.Bytes(), &metadata); err != nil {
+		t.Fatal(err)
+	}
+
+	selectedNames := map[string]bool{"docs/report.txt": true, "images/report.txt": true}
+	indices := make([]int, 0, len(selectedNames))
+	wantSelected := make(map[string][]byte, len(selectedNames))
+	for index, file := range metadata.Files {
+		if selectedNames[file.Name] {
+			indices = append(indices, index)
+			wantSelected[file.Name] = want[file.Name]
+		}
+	}
+	if len(indices) != len(selectedNames) {
+		t.Fatalf("未找到全部待选文件：indices=%v files=%+v", indices, metadata.Files)
+	}
+	requestBody, err := json.Marshal(struct {
+		Indices []int `json:"indices"`
+	}{Indices: indices})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := call(handler, http.MethodPost, "/api/public-share/"+url.PathEscape(share.ShareID)+"/zip", bytes.NewReader(requestBody), "application/json", false)
+	if response.Code != http.StatusOK || !strings.HasPrefix(response.Header().Get("Content-Type"), "application/zip") {
+		t.Fatalf("选中文件打包失败：HTTP %d，头=%v，%s", response.Code, response.Header(), response.Body.String())
+	}
+	gotSelected := readZIPEntries(t, response.Body.Bytes())
+	if !reflect.DeepEqual(gotSelected, wantSelected) {
+		t.Fatalf("压缩包应仅包含所选嵌套路径且保留完整路径：got=%q want=%q", gotSelected, wantSelected)
+	}
+}
+
+func TestPublicShareSelectedZIPRejectsMissingFileBeforeResponse(t *testing.T) {
+	root := t.TempDir()
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "present.txt"), []byte("present content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	share, err := handler.(*server).shares.Create("partial", []qr_share.File{
+		{Path: "present.txt", Name: "present.txt"},
+		{Path: "missing.txt", Name: "missing.txt"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := call(handler, http.MethodPost, "/api/public-share/"+url.PathEscape(share.ID)+"/zip", bytes.NewBufferString(`{"indices":[0,1]}`), "application/json", false)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("缺失的分享文件应在开始打包前被拒绝：HTTP %d，%s", response.Code, response.Body.String())
+	}
+	if strings.HasPrefix(response.Header().Get("Content-Type"), "application/zip") || bytes.HasPrefix(response.Body.Bytes(), []byte("PK\x03\x04")) || bytes.Contains(response.Body.Bytes(), []byte("present content")) {
+		t.Fatalf("缺失文件响应不应包含部分 ZIP：头=%v，内容=%q", response.Header(), response.Body.Bytes())
+	}
+}
+
+func TestPublicShareSelectedZIPRejectsExpiredShareBeforeResponse(t *testing.T) {
+	root := t.TempDir()
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "expired.txt"), []byte("expired content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	expiresAt := time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC)
+	share, err := handler.(*server).shares.Create("expired", []qr_share.File{{Path: "expired.txt", Name: "expired.txt"}}, &expiresAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := call(handler, http.MethodPost, "/api/public-share/"+url.PathEscape(share.ID)+"/zip", bytes.NewBufferString(`{"indices":[0]}`), "application/json", false)
+	if response.Code != http.StatusGone {
+		t.Fatalf("已到期分享不能创建选中文件压缩包：HTTP %d，%s", response.Code, response.Body.String())
+	}
+	if strings.HasPrefix(response.Header().Get("Content-Type"), "application/zip") || bytes.HasPrefix(response.Body.Bytes(), []byte("PK\x03\x04")) || bytes.Contains(response.Body.Bytes(), []byte("expired content")) {
+		t.Fatalf("到期分享响应不应包含 ZIP 内容：头=%v，内容=%q", response.Header(), response.Body.Bytes())
+	}
+}
+
 func TestPublicShareChecksumsMatchSelectedDownloadNames(t *testing.T) {
 	root := t.TempDir()
 	handler, err := New(root, "owner-secret", webui.FS())
@@ -1083,6 +1179,31 @@ func uploadFolderShare(t *testing.T, handler http.Handler, files map[string][]by
 		t.Fatalf("解析文件夹上传响应失败：%v；内容=%s", err, response.Body.String())
 	}
 	return result
+}
+
+func readZIPEntries(t *testing.T, contents []byte) map[string][]byte {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(contents), int64(len(contents)))
+	if err != nil {
+		t.Fatalf("响应不是有效 ZIP：%v", err)
+	}
+	entries := make(map[string][]byte, len(reader.File))
+	for _, item := range reader.File {
+		if _, exists := entries[item.Name]; exists {
+			t.Fatalf("ZIP 包含重复路径：%q", item.Name)
+		}
+		stream, err := item.Open()
+		if err != nil {
+			t.Fatalf("打开 ZIP 项 %q 失败：%v", item.Name, err)
+		}
+		data, readErr := io.ReadAll(stream)
+		closeErr := stream.Close()
+		if readErr != nil || closeErr != nil {
+			t.Fatalf("读取 ZIP 项 %q 失败：read err=%v close err=%v", item.Name, readErr, closeErr)
+		}
+		entries[item.Name] = data
+	}
+	return entries
 }
 
 func sameStrings(got, want []string) bool {

@@ -183,6 +183,14 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveStatic(w, r, r.URL.Path)
 		return
 	}
+	if r.URL.Path == "/favicon.ico" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			methodNotAllowed(w)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/request/") {
 		id := strings.TrimPrefix(r.URL.Path, "/api/request/")
 		if !validRequestID(id) {

@@ -85,12 +85,10 @@
     $('#share-queue-empty').hidden = selected.length > 0;
     $('#share-archive-name-wrap').hidden = selected.length < 2;
 
-    const visible = visibleFileIndices();
-    const visibleSelected = visible.filter((index) => queuedIndices.has(index)).length;
     const selectAll = $('#share-select-all');
-    selectAll.disabled = visible.length === 0;
-    selectAll.checked = visible.length > 0 && visibleSelected === visible.length;
-    selectAll.indeterminate = visibleSelected > 0 && visibleSelected < visible.length;
+    selectAll.disabled = shareFiles.length === 0;
+    selectAll.checked = shareFiles.length > 0 && selected.length === shareFiles.length;
+    selectAll.indeterminate = selected.length > 0 && selected.length < shareFiles.length;
     $('#clear-share-queue').disabled = selected.length === 0;
     const download = $('#download-share-queue');
     download.disabled = selected.length === 0 || download.dataset.busy === 'true';
@@ -817,14 +815,11 @@
   $('#print-share-card').addEventListener('click', printCard);
   $('#download-share-card').addEventListener('click', downloadPrintCard);
   $('#share-select-all').addEventListener('change', (event) => {
-    const visible = visibleFileIndices();
-    visible.forEach((index) => {
+    shareFiles.forEach((_, index) => {
       if (event.currentTarget.checked) queuedIndices.add(index);
       else queuedIndices.delete(index);
-      const checkbox = document.querySelector(`input[data-share-file-index="${index}"]`);
-      if (checkbox) checkbox.checked = event.currentTarget.checked;
     });
-    updateQueue();
+    renderVisibleFiles();
   });
   $('#clear-share-queue').addEventListener('click', () => {
     queuedIndices.clear();

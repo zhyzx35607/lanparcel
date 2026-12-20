@@ -47,6 +47,14 @@ jobs:
         run: npm ci
       - name: 安装 Chromium
         run: npx playwright install --with-deps chromium
+      - name: 安装 ZIP 浏览器冒烟绑定
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zip-smoke-venv"
+          "$RUNNER_TEMP/zip-smoke-venv/bin/python" -m pip install --disable-pip-version-check 'playwright==1.65.2'
+      - name: 真实浏览器所选文件 ZIP 冒烟
+        run: |
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" \
+            "$RUNNER_TEMP/zip-smoke-venv/bin/python" scripts/smoke_selected_files_zip.py
       - name: 真实浏览器分享二维码冒烟
         run: python3 scripts/smoke_share_qr.py
       - name: 分享有效期生命周期冒烟

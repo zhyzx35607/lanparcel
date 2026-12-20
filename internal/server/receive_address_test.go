@@ -82,3 +82,22 @@ func TestReceiveAddressAndQRRequireAuthentication(t *testing.T) {
 		t.Fatalf("通过接收地址打开根页面失败：HTTP %d", root.Code)
 	}
 }
+
+func TestFaviconDoesNotRequireAuthentication(t *testing.T) {
+	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		response := call(handler, method, "/favicon.ico", nil, "", false)
+		if response.Code != http.StatusNoContent || response.Body.Len() != 0 {
+			t.Errorf("未认证 favicon 请求应返回空响应：%s 得到 HTTP %d 和 %q", method, response.Code, response.Body.Bytes())
+		}
+	}
+
+	response := call(handler, http.MethodPost, "/favicon.ico", nil, "", false)
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Errorf("favicon 不应接受 POST：得到 HTTP %d", response.Code)
+	}
+}
