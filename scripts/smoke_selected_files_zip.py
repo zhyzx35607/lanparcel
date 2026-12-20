@@ -228,12 +228,13 @@ def run_browser_checks(
                 console_errors: list[str] = []
                 server_errors: list[str] = []
                 page.on("pageerror", lambda error: page_errors.append(redact(str(error))))
-                page.on(
-                    "console",
-                    lambda message: console_errors.append(redact(message.text))
-                    if message.type == "error"
-                    else None,
-                )
+
+                def record_console_error(message: object) -> None:
+                    if message.type != "error":
+                        return
+                    console_errors.append(redact(message.text))
+
+                page.on("console", record_console_error)
                 page.on(
                     "response",
                     lambda response: server_errors.append(
@@ -244,6 +245,13 @@ def run_browser_checks(
                 )
 
                 page.goto(share_url, wait_until="networkidle")
+                page.add_style_tag(
+                    content=(
+                        "#public-share-url, #public-share-qr-link, #download-qr "
+                        "{ visibility: hidden !important; } "
+                        "#print-card-panel { display: none !important; }"
+                    )
+                )
                 file_rows = page.locator("#public-share-files .public-share-file")
                 file_rows.first.wait_for(state="visible")
                 check(
@@ -264,6 +272,27 @@ def run_browser_checks(
                 check(bool(empty_text), "empty queue prompt did not contain explanatory text")
                 download_button = page.locator("#download-share-queue")
                 check(download_button.is_disabled(), "download button should disable for an empty queue")
+
+                single_fixture_path = SELECTED_PATHS[0]
+                direct_download_link = page.get_by_role(
+                    "link", name=f"下载 {single_fixture_path}"
+                )
+                with page.expect_download() as direct_download_event:
+                    direct_download_link.click()
+                direct_download = direct_download_event.value
+                expected_single_name = PurePosixPath(single_fixture_path).name
+                check(
+                    direct_download.suggested_filename == expected_single_name,
+                    f"original single-file name differs: {direct_download.suggested_filename}",
+                )
+                direct_download_path = artifacts_directory / "original-single-file-download"
+                direct_download.save_as(direct_download_path)
+                direct_bytes = direct_download_path.read_bytes()
+                check(
+                    direct_bytes == FIXTURES[single_fixture_path],
+                    "original single-file download bytes differ from the source fixture",
+                )
+                direct_hash = hashlib.sha256(direct_bytes).hexdigest()
                 page.screenshot(
                     path=str(artifacts_directory / "empty-queue.png"), full_page=True
                 )
@@ -277,18 +306,16 @@ def run_browser_checks(
                 with page.expect_download() as single_download_event:
                     download_button.click()
                 single_download = single_download_event.value
-                single_fixture_path = SELECTED_PATHS[0]
-                expected_single_name = PurePosixPath(single_fixture_path).name
                 check(
                     single_download.suggested_filename == expected_single_name,
-                    f"single-file name differs: {single_download.suggested_filename}",
+                    f"queued single-file name differs: {single_download.suggested_filename}",
                 )
-                single_download_path = artifacts_directory / "single-file-download"
+                single_download_path = artifacts_directory / "queued-single-file-download"
                 single_download.save_as(single_download_path)
                 single_bytes = single_download_path.read_bytes()
                 check(
                     single_bytes == FIXTURES[single_fixture_path],
-                    "single-file download bytes differ from the source fixture",
+                    "queued single-file download bytes differ from the source fixture",
                 )
                 single_hash = hashlib.sha256(single_bytes).hexdigest()
                 page.wait_for_function(
@@ -329,13 +356,61 @@ def run_browser_checks(
                     "source files changed during browser downloads",
                 )
 
+                missing_path = share_directory / SELECTED_PATHS[1]
+                missing_path.unlink()
+                console_errors_before_missing_file = len(console_errors)
+                with page.expect_response(
+                    lambda response: response.request.method == "POST"
+                    and "/api/public-share/" in response.url
+                    and response.url.endswith("/zip")
+                    and response.status == 404
+                ) as missing_file_response_event:
+                    download_button.click()
+                missing_file_response = missing_file_response_event.value
+                queue_status = page.locator("#share-queue-status")
+                page.wait_for_function(
+                    "document.querySelector('#share-queue-status')?.classList.contains('is-error')"
+                )
+                missing_file_message = queue_status.inner_text().strip()
+                check(
+                    missing_file_response.status == 404
+                    and "404" in missing_file_message,
+                    "a selected file disappearing should return HTTP 404 and show a queue error",
+                )
+                missing_file_console_errors = console_errors[console_errors_before_missing_file:]
+                expected_404_console_error = (
+                    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+                )
+                check(
+                    len(missing_file_console_errors) <= 1
+                    and all(error == expected_404_console_error for error in missing_file_console_errors),
+                    "unexpected browser console errors while handling the selected-file HTTP 404",
+                )
+                page.screenshot(
+                    path=str(artifacts_directory / "selected-missing-file-error.png"),
+                    full_page=True,
+                )
+
+                reported_console_errors = console_errors[:console_errors_before_missing_file]
+                reported_console_errors.extend(
+                    error
+                    for error in missing_file_console_errors
+                    if error != expected_404_console_error
+                )
                 check(not page_errors, f"browser page errors: {'; '.join(page_errors)}")
-                check(not console_errors, f"browser console errors: {'; '.join(console_errors)}")
+                check(
+                    not reported_console_errors,
+                    f"browser console errors: {'; '.join(reported_console_errors)}",
+                )
                 check(not server_errors, f"HTTP 5xx responses: {'; '.join(server_errors)}")
                 return {
                     "fixtureFiles": list(FIXTURES),
                     "emptyQueue": {"prompt": empty_text, "downloadDisabled": True},
-                    "singleFileDownload": {
+                    "originalSingleFileDownload": {
+                        "filename": direct_download.suggested_filename,
+                        "sha256": direct_hash,
+                    },
+                    "queuedSingleFileDownload": {
                         "filename": single_download.suggested_filename,
                         "sha256": single_hash,
                     },
@@ -344,12 +419,18 @@ def run_browser_checks(
                     "sourceSha256": source_hashes_after,
                     "archiveFilename": archive_download.suggested_filename,
                     "archive": archive_result,
+                    "missingSelectedFile": {
+                        "httpStatus": missing_file_response.status,
+                        "queueError": missing_file_message,
+                    },
                     "browserPageErrors": page_errors,
-                    "browserConsoleErrors": console_errors,
+                    "browserConsoleErrors": reported_console_errors,
+                    "expectedMissingFileConsoleErrors": missing_file_console_errors,
                     "http5xxResponses": server_errors,
                     "screenshots": [
                         str(artifacts_directory / "empty-queue.png"),
                         str(artifacts_directory / "selected-queue.png"),
+                        str(artifacts_directory / "selected-missing-file-error.png"),
                     ],
                 }
             finally:
