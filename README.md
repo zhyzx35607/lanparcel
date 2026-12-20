@@ -48,16 +48,16 @@ Apple 芯片 Mac 可直接在本机执行上述构建命令。也可在其他系
 CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
 ```
 
-CI 在 Ubuntu 上以 `CGO_ENABLED=0` 交叉构建所有 Go 包，不依赖 macOS Runner。交叉构建得到的程序只能在 macOS Apple 芯片设备上运行。可单独复现 CI 构建目标，也可运行完整恢复检查：
+CI 的构建矩阵在 Ubuntu Runner 上分别执行 Linux amd64 与 Windows amd64 目标构建，并以 `CGO_ENABLED=0` 交叉构建 macOS ARM64 的所有 Go 包；只有 macOS ARM64 这一项设置 `CGO_ENABLED=0`。可单独复现 macOS ARM64 构建目标，也可运行 Go 检查及该交叉构建：
 
 ```sh
 # 单独复现 CI 的 macOS ARM64 构建
 CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
-# 运行 Go 检查、端到端测试及 macOS ARM64 构建
+# 运行 Go 检查、端到端测试及 macOS ARM64 交叉构建
 bash scripts/smoke_macos_arm64_ci_recovery.sh
 ```
 
-恢复冒烟脚本会运行格式检查、静态检查、Go 测试、CLI 端到端测试及 macOS ARM64 交叉构建。
+该恢复冒烟脚本运行格式检查、静态检查、Go 测试、CLI 端到端测试及 macOS ARM64 交叉构建；它不代替完整 CI，也不包含浏览器冒烟或 Linux/Windows 构建矩阵。
 
 ## 一键运行
 
