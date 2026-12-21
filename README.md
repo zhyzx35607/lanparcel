@@ -495,13 +495,24 @@ python3 scripts/smoke_selected_files_zip.py
 
 该脚本需要 Go 1.22.2 或更高版本、Python 3.10 或更高版本、Python Playwright 及可用的 Chromium；它会构建并启动真实服务，通过浏览器检查空队列提示、单文件原名与内容、多文件 ZIP 名称与内容，并确认没有浏览器错误或 HTTP 5xx。脚本使用 Python 标准库检查 ZIP 内容，无需另装 `unzip`。如需指定已有 Chromium，可设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`；运行结果和临时文件保存在系统临时目录中。
 
-验证公开分享链接的创建、单文件下载和多选 ZIP 下载，可运行：
+验证公开分享链接的创建与浏览器完整下载（单文件和多选 ZIP；不测试下载中断后的续传），可运行：
 
 ```sh
 python3 scripts/smoke_lanparcel_current_download_ci.py
 ```
 
 该脚本会在临时目录创建中文及二进制样例，构建并启动真实 Go 程序，通过 HTTP 创建分享，再用 Chromium 打开分享页并下载原文件及 ZIP；脚本逐字节核对原文件与 ZIP 中全部文件，并检查浏览器错误和 HTTP 5xx。它需要 Go、Python Playwright 及可用 Chromium；如需指定已有 Chromium，可设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`。
+
+验证中文单文件分享页的真实下载、撤销访问拒绝和页面状态，可运行：
+
+```sh
+SMOKE_VENV="${TMPDIR:-/tmp}/lanparcel-download-recovery-venv"
+python3 -m venv "$SMOKE_VENV"
+"$SMOKE_VENV/bin/python" -m pip install --disable-pip-version-check 'playwright==1.65.2'
+"$SMOKE_VENV/bin/python" scripts/smoke_lanparcel_current_download_recovery.py
+```
+
+该脚本会构建并启动独立的真实 Go 进程，通过正式 API 创建含中文文件名的临时分享，再由 Chromium 打开分享页并逐字节核对下载内容；结束分享后会确认旧下载地址返回 HTTP 410、页面不再提供文件下载，并保存分享页与结束页截图。运行日志、摘要和截图默认保存在 `$TMPDIR/lanparcel-current-download-recovery-evidence`；可用 `--evidence-dir <目录>` 指定位置。运行前需准备可用 Chromium；如 Playwright 未自动找到浏览器，可设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向已有 Chromium。脚本不会安装浏览器，构建、浏览器启动或任何断言失败都会以非零状态退出。
 
 验证分享页文本预览和原文件下载，可运行：
 
