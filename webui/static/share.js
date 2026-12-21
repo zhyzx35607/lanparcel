@@ -360,11 +360,11 @@
         const previewErrors = {
           binary: '二进制文件不支持文本预览。',
           encoding: '文本预览仅支持 UTF-8 编码。',
-          unavailable: '文件不存在、已移除或当前不可访问，无法预览。',
+          unavailable: '文件不存在或已被移除，无法预览。',
         };
         throw new Error(previewErrors[response.headers.get('X-Preview-Error')] || '文件当前无法预览。');
       }
-      if (response.status === 404) throw new Error('文件不存在、已移除或当前不可访问，无法预览。');
+      if (response.status === 404) throw new Error('文件不存在或已被移除，无法预览。');
       if (!response.ok) {
         let message;
         try {

@@ -298,6 +298,40 @@ func TestPublicShareTextPreviewRejectsBinaryDecodeErrorsAndRemovedFiles(t *testi
 	}
 }
 
+func TestPublicShareTextPreviewSizeBoundary(t *testing.T) {
+	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const previewLimit = 128 * 1024
+	for _, size := range []int{previewLimit - 1, previewLimit, previewLimit + 1} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			contents := bytes.Repeat([]byte("a"), size)
+			share := uploadForShare(t, handler, "boundary-"+strconv.Itoa(size)+".txt", contents, "24h")
+			basePath := "/api/public-share/" + url.PathEscape(share.ShareID)
+			wantPreview := contents
+			wantTruncated := ""
+			if size > previewLimit {
+				wantPreview = contents[:previewLimit]
+				wantTruncated = "true"
+			}
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				preview := call(handler, method, basePath+"/preview/0", nil, "", false)
+				if preview.Code != http.StatusOK || preview.Header().Get("Content-Length") != strconv.Itoa(len(wantPreview)) || preview.Header().Get("X-Preview-Truncated") != wantTruncated {
+					t.Fatalf("%s %d 字节预览边界不匹配：HTTP %d，头=%v", method, size, preview.Code, preview.Header())
+				}
+				if method == http.MethodGet && !bytes.Equal(preview.Body.Bytes(), wantPreview) || method == http.MethodHead && preview.Body.Len() != 0 {
+					t.Fatalf("%s %d 字节预览正文不匹配：收到 %d 字节", method, size, preview.Body.Len())
+				}
+			}
+			download := call(handler, http.MethodGet, basePath+"/download/0", nil, "", false)
+			if download.Code != http.StatusOK || !bytes.Equal(download.Body.Bytes(), contents) {
+				t.Fatalf("%d 字节文件下载不应受预览上限影响：HTTP %d，收到 %d 字节", size, download.Code, download.Body.Len())
+			}
+		})
+	}
+}
+
 func TestPublicShareTextPreviewTruncatesAtUTF8Boundary(t *testing.T) {
 	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
 	if err != nil {
