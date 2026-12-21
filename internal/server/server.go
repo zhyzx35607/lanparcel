@@ -1388,11 +1388,21 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 			}
 		}
 		if err != nil {
-			_ = archive.Close()
+			closeErr := archive.Close()
+			if !errors.Is(err, errShareExpired) {
+				if closeErr != nil {
+					err = errors.Join(err, fmt.Errorf("finalize ZIP archive: %w", closeErr))
+				}
+				log.Printf("创建分享压缩包失败（%s）: 写入 %q: %v", id, archiveNames[i], err)
+			} else if closeErr != nil && !errors.Is(closeErr, errShareExpired) {
+				log.Printf("创建分享压缩包失败（%s）: 完成压缩包: %v", id, closeErr)
+			}
 			return
 		}
 	}
-	_ = archive.Close()
+	if err := archive.Close(); err != nil && !errors.Is(err, errShareExpired) {
+		log.Printf("创建分享压缩包失败（%s）: 完成压缩包: %v", id, err)
+	}
 }
 
 func (s *server) publicShareChecksums(w http.ResponseWriter, r *http.Request, id string) {
@@ -3501,11 +3511,16 @@ func (s *server) zipFiles(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err != nil {
-			_ = zw.Close()
+			if closeErr := zw.Close(); closeErr != nil {
+				err = errors.Join(err, fmt.Errorf("finalize ZIP archive: %w", closeErr))
+			}
+			log.Printf("创建压缩包失败: 写入 %q: %v", item.zipPath, err)
 			return
 		}
 	}
-	_ = zw.Close()
+	if err := zw.Close(); err != nil {
+		log.Printf("创建压缩包失败: 完成压缩包: %v", err)
+	}
 }
 
 func zipArchiveName(raw string) (string, error) {
