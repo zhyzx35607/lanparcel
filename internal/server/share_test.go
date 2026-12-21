@@ -935,6 +935,43 @@ func TestPublicShareSelectedZIPContainsOnlySelectedNestedPaths(t *testing.T) {
 	}
 }
 
+func TestPublicShareMetadataExposesOnlyCleanRelativePaths(t *testing.T) {
+	root := t.TempDir()
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	share, err := handler.(*server).shares.Create("路径验证", []qr_share.File{
+		{Path: "docs/报告.txt", Name: "报告.txt"},
+		{Path: filepath.Join(root, "private.txt"), Name: "外部文件.txt"},
+		{Path: "../outside.txt", Name: "上级文件.txt"},
+		{Path: `windows\\private.txt`, Name: "反斜杠路径.txt"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ID), nil, "", false)
+	if response.Code != http.StatusOK {
+		t.Fatalf("读取分享详情失败：HTTP %d，%s", response.Code, response.Body.String())
+	}
+	var metadata publicShareMetadata
+	if err := json.Unmarshal(response.Body.Bytes(), &metadata); err != nil {
+		t.Fatal(err)
+	}
+	wantPaths := []string{"docs/报告.txt", "", "", ""}
+	if len(metadata.Files) != len(wantPaths) {
+		t.Fatalf("分享文件数量错误：%+v", metadata.Files)
+	}
+	for index, want := range wantPaths {
+		if metadata.Files[index].RelativePath != want {
+			t.Errorf("第 %d 个文件相对路径错误：got=%q want=%q", index, metadata.Files[index].RelativePath, want)
+		}
+	}
+	if strings.Contains(response.Body.String(), root) {
+		t.Fatalf("公开分享详情暴露了服务端绝对路径：%s", response.Body.String())
+	}
+}
+
 func TestPublicShareSelectedZIPRejectsMissingFileBeforeResponse(t *testing.T) {
 	root := t.TempDir()
 	handler, err := New(root, "owner-secret", webui.FS())
@@ -1322,10 +1359,11 @@ type publicShareMetadata struct {
 	ExpiresAt string `json:"expiresAt"`
 	ItemCount int    `json:"itemCount"`
 	Files     []struct {
-		Name        string `json:"name"`
-		Size        int64  `json:"size"`
-		DownloadURL string `json:"downloadURL"`
-		PreviewURL  string `json:"previewURL"`
+		Name         string `json:"name"`
+		RelativePath string `json:"relativePath"`
+		Size         int64  `json:"size"`
+		DownloadURL  string `json:"downloadURL"`
+		PreviewURL   string `json:"previewURL"`
 	} `json:"files"`
 }
 

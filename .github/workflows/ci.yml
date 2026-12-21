@@ -87,6 +87,24 @@ jobs:
             ${{ runner.temp }}/image-gallery-evidence/summary.json
             ${{ runner.temp }}/image-gallery-evidence/end.log
 
+      - name: 真实浏览器分享页搜索冒烟
+        id: share-search-smoke
+        run: |
+          TMPDIR="$RUNNER_TEMP" \
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" \
+            "$RUNNER_TEMP/browser-smoke-venv/bin/python" scripts/smoke_lanparcel_share_search.py \
+              --evidence-dir "$RUNNER_TEMP/share-search-evidence"
+      - name: 上传分享页搜索冒烟证据
+        if: ${{ success() || steps.share-search-smoke.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: share-search-evidence
+          path: |
+            ${{ runner.temp }}/share-search-evidence/screenshots/*.png
+            ${{ runner.temp }}/share-search-evidence/evidence.json
+            ${{ runner.temp }}/share-search-evidence/run.log
+            ${{ runner.temp }}/share-search-evidence/failure.txt
+
   build:
     timeout-minutes: 6
     strategy:
