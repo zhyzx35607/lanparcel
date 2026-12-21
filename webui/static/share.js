@@ -7,6 +7,7 @@
   let shareFileFilter = '';
   let activeFileTextPreview = null;
   let fileTextPreviewRequest = 0;
+  let shareNoLongerAvailable = false;
   const queuedIndices = new Set();
 
   function absoluteURL(value, fallback = '') {
@@ -299,6 +300,34 @@
     link.setAttribute('tabindex', '-1');
   }
 
+  function setQRCodeUnavailable(message) {
+    const qrLink = $('#public-share-qr-link');
+    const downloadLink = $('#download-qr');
+    const qrImage = $('#public-share-qr');
+    const printCardQR = $('#print-card-qr');
+    qrLink.hidden = true;
+    downloadLink.hidden = true;
+    disableLink(qrLink);
+    disableLink(downloadLink);
+    qrImage.removeAttribute('src');
+    qrImage.alt = '二维码暂不可用';
+    printCardQR.removeAttribute('src');
+    printCardQR.alt = '二维码暂不可用';
+    const qrStatus = $('#public-share-qr-status');
+    qrStatus.textContent = message;
+    qrStatus.hidden = false;
+    const printStatus = $('#print-card-status');
+    printStatus.textContent = '二维码暂不可用，分享卡片无法打印或下载。';
+    printStatus.classList.add('is-error');
+    $('#print-share-card').disabled = true;
+    $('#download-share-card').disabled = true;
+  }
+
+  function handleQRCodeError() {
+    if (shareNoLongerAvailable) return;
+    setQRCodeUnavailable('二维码加载失败，请检查分享状态后刷新页面。');
+  }
+
   function mediaKind(file) {
     const name = String(file.name || '');
     const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
@@ -371,7 +400,9 @@
     qr.src = qrURL || '';
     qr.alt = `${title || '文件分享'}二维码`;
     $('#print-card-panel').hidden = !qrURL || !address;
-    $('#print-card-status').textContent = '';
+    const status = $('#print-card-status');
+    status.textContent = '';
+    status.classList.remove('is-error');
   }
 
   function wrapCanvasText(context, text, maxWidth) {
@@ -467,6 +498,7 @@
   }
 
   function showExpiredState(expiry, closed = false) {
+    shareNoLongerAvailable = true;
     window.clearInterval(expiryTimer);
     expiryTimer = 0;
     const status = closed ? '分享已结束' : '分享已到期';
@@ -496,11 +528,7 @@
     $('#public-share-text').textContent = '';
     $('#public-share-text').hidden = true;
     renderFiles([], closed ? '分享已结束，下载入口已关闭。' : '分享已到期，下载入口已关闭。');
-    disableLink($('#public-share-qr-link'));
-    $('#public-share-qr').removeAttribute('src');
-    $('#public-share-qr').alt = `${status}，二维码不可用`;
-    disableLink($('#download-qr'));
-    $('#download-qr').textContent = `${status}，二维码不可下载`;
+    setQRCodeUnavailable(`${status}，二维码不可用。`);
   }
 
   async function errorMessage(response) {
@@ -810,6 +838,8 @@
   }
 
   $('#copy-public-share').addEventListener('click', copyLink);
+  $('#public-share-qr').addEventListener('error', handleQRCodeError);
+  $('#print-card-qr').addEventListener('error', handleQRCodeError);
   const copySharedTextButton = $('#copy-shared-text');
   if (copySharedTextButton) copySharedTextButton.addEventListener('click', copySharedText);
   $('#print-share-card').addEventListener('click', printCard);
