@@ -1,0 +1,68 @@
+本地复跑记录（2026-12-21；秘密、动态端口与分享 token 未记录）
+
+=== #146 失败 SHA 的原命令复跑 ===
+$ git rev-parse HEAD
+161d7d9f0f204d0055cd1f1d347cc577d3fdf94d
+$ env GOCACHE=[isolated temporary cache redacted] GOTMPDIR=/tmp go test ./...
+ok   github.com/zhyzx35607/lanparcel 0.005s
+?    github.com/zhyzx35607/lanparcel/file_expiration [no test files]
+ok   github.com/zhyzx35607/lanparcel/internal/e2e 9.497s
+ok   github.com/zhyzx35607/lanparcel/internal/server 0.312s
+ok   github.com/zhyzx35607/lanparcel/qr_share 7.718s
+ok   github.com/zhyzx35607/lanparcel/recent_transfers 0.092s
+ok   github.com/zhyzx35607/lanparcel/text_transfer 0.065s
+?    github.com/zhyzx35607/lanparcel/webui [no test files]
+exit=0
+
+=== #147 绿灯 SHA 的真实分享下载冒烟 ===
+workflow step: 真实浏览器分享链接下载冒烟
+$ PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" "$RUNNER_TEMP/zip-smoke-venv/bin/python" scripts/smoke_lanparcel_current_download_ci.py
+{"browser": {"console_errors": 0, "engine": "Chromium", "http_5xx_responses": 0, "page_errors": 0}, "share_creation_http_status": 201, "single_file": {"bytes": 49, "content_verified": true, "name": "会议记录.txt", "sha256": "4402f143e2c5ec85fe9e9b4691aadc8a922ab638d69d9ea5cd74ef1bea215d21"}, "zip": {"content_verified": true, "entries": [{"bytes": 24, "name": "项目乙/批量/原始数据.bin", "sha256": "84af4332e0aab0aee41eda8cf09c2d42f4159188027d5281ece36bd5305accce"}, {"bytes": 33, "name": "项目乙/批量/说明.txt", "sha256": "c6b3305c267ccfb46b0c3cd9e84f18e979f8626aad0b225e83bf43046823eb90"}], "name": "多选文件-下载验证.zip"}}
+exit=0
+
+=== 绿灯 workflow 的多选队列 ZIP 冒烟 ===
+workflow step: 真实浏览器所选文件 ZIP 冒烟
+$ PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" "$RUNNER_TEMP/zip-smoke-venv/bin/python" scripts/smoke_selected_files_zip.py
+{
+  "fixtureFiles": ["项目甲/资料/说明.txt", "项目乙/资料/说明.txt", "项目甲/资料/不应下载.bin", "未选中目录/机密.txt"],
+  "emptyQueue": {"prompt": "尚未选择文件，请勾选下方文件后下载。", "downloadDisabled": true},
+  "originalSingleFileDownload": {"filename": "说明.txt", "sha256": "20306320ac9102ab08a716c3c55972356c56a81ff10be36afb1011a9618369d9"},
+  "queuedSingleFileDownload": {"filename": "说明.txt", "sha256": "20306320ac9102ab08a716c3c55972356c56a81ff10be36afb1011a9618369d9"},
+  "selectedFiles": ["项目甲/资料/说明.txt", "项目乙/资料/说明.txt"],
+  "sourceFilesUnchanged": true,
+  "sourceSha256": {
+    "项目甲/资料/说明.txt": "20306320ac9102ab08a716c3c55972356c56a81ff10be36afb1011a9618369d9",
+    "项目乙/资料/说明.txt": "4ba41e9a7bab54ff49c742fb740586a12aecd00e52494597be75fe301591a5a6",
+    "项目甲/资料/不应下载.bin": "f01275fa18e74a1c849e975137851733beb5dfe2afc666296fb08dbdead2ee93",
+    "未选中目录/机密.txt": "1b6ac97c17f9a5cac6ed27604bf4948fe3fc1795e62554eba991a32e8ef82a9b"
+  },
+  "archiveFilename": "公开分享-选中文件.zip",
+  "archive": {"entries": ["项目乙/资料/说明.txt", "项目甲/资料/说明.txt"], "sha256": {
+    "项目甲/资料/说明.txt": "20306320ac9102ab08a716c3c55972356c56a81ff10be36afb1011a9618369d9",
+    "项目乙/资料/说明.txt": "4ba41e9a7bab54ff49c742fb740586a12aecd00e52494597be75fe301591a5a6"
+  }},
+  "missingSelectedFile": {"httpStatus": 404, "queueError": "404 page not found"},
+  "browserPageErrors": [],
+  "browserConsoleErrors": [],
+  "expectedMissingFileConsoleErrors": ["Failed to load resource: the server responded with a status of 404 (Not Found) (http://127.0.0.1:[dynamic-port]/api/public-share/[share-token-redacted]/zip)"],
+  "http5xxResponses": []
+}
+exit=0
+
+=== 当前 .github/workflows/ci.yml 本地精确命令 ===
+test -z "$(gofmt -l .)"                                 exit=0
+go vet ./...                                             exit=0
+go test ./...                                            exit=0
+go test ./internal/e2e -run '^TestTransferE2E$' -count=1  exit=0
+npm ci                                                  exit=0
+npx playwright install --with-deps chromium              exit=0
+python3 -m venv "$RUNNER_TEMP/zip-smoke-venv"            exit=0
+"$RUNNER_TEMP/zip-smoke-venv/bin/python" -m pip install --disable-pip-version-check 'playwright==1.65.2'  exit=0
+真实浏览器所选文件 ZIP 冒烟（上方命令）                       exit=0
+真实浏览器分享链接下载冒烟（上方命令）                       exit=0
+python3 scripts/smoke_share_qr.py                        exit=0
+npm run test:share-lifecycle                             exit=0
+GOOS=linux GOARCH=amd64 go build .                       exit=0
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...    exit=0
+GOOS=windows GOARCH=amd64 go build .                     exit=0
+ALL WORKFLOW COMMANDS PASSED
