@@ -1,0 +1,94 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index fb47130..bf24371 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -47,18 +47,24 @@ jobs:
+         run: npm ci
+       - name: 安装 Chromium
+         run: npx playwright install --with-deps chromium
+-      - name: 安装 ZIP 浏览器冒烟绑定
++      - name: 安装 Python 浏览器冒烟绑定
+         run: |
+-          python3 -m venv "$RUNNER_TEMP/zip-smoke-venv"
+-          "$RUNNER_TEMP/zip-smoke-venv/bin/python" -m pip install --disable-pip-version-check 'playwright==1.65.2'
++          python3 -m venv "$RUNNER_TEMP/browser-smoke-venv"
++          "$RUNNER_TEMP/browser-smoke-venv/bin/python" -m pip install --disable-pip-version-check 'playwright==1.65.2'
+       - name: 真实浏览器所选文件 ZIP 冒烟
+         run: |
+           PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" \
+-            "$RUNNER_TEMP/zip-smoke-venv/bin/python" scripts/smoke_selected_files_zip.py
++            "$RUNNER_TEMP/browser-smoke-venv/bin/python" scripts/smoke_selected_files_zip.py
++      - name: 真实浏览器文本预览冒烟
++        working-directory: ${{ github.workspace }}
++        run: |
++          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" \
++            "$RUNNER_TEMP/browser-smoke-venv/bin/python" scripts/smoke_text_preview.py \
++              --evidence-dir "$RUNNER_TEMP/text-preview-evidence"
+       - name: 真实浏览器分享链接下载冒烟
+         run: |
+           PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" \
+-            "$RUNNER_TEMP/zip-smoke-venv/bin/python" scripts/smoke_lanparcel_current_download_ci.py
++            "$RUNNER_TEMP/browser-smoke-venv/bin/python" scripts/smoke_lanparcel_current_download_ci.py
+       - name: 真实浏览器分享二维码冒烟
+         run: python3 scripts/smoke_share_qr.py
+       - name: 分享有效期生命周期冒烟
+diff --git a/README.md b/README.md
+index 37ba481..0259bef 100644
+--- a/README.md
++++ b/README.md
+@@ -452,6 +452,14 @@ python3 scripts/smoke_lanparcel_current_download_ci.py
+ 
+ 该脚本会在临时目录创建中文及二进制样例，构建并启动真实 Go 程序，通过 HTTP 创建分享，再用 Chromium 打开分享页并下载原文件及 ZIP；脚本逐字节核对原文件与 ZIP 中全部文件，并检查浏览器错误和 HTTP 5xx。它需要 Go、Python Playwright 及可用 Chromium；如需指定已有 Chromium，可设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`。
+ 
++验证分享页文本预览和原文件下载，可运行：
++
++```sh
++python3 scripts/smoke_text_preview.py
++```
++
++该脚本需要 Go、Python Playwright 及可用 Chromium；它检查 UTF-8 文本原样显示、HTML 按纯文本处理、预览截断、预览响应头及完整下载字节。默认将脱敏运行记录和截图写入 `docs/verification/text-preview/`；可用 `--evidence-dir <目录>` 将证据写入其他位置。如需指定已有 Chromium，可设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`。
++
+ 验证分享页校验清单的浏览器与 HTTP 流程，需要 Go、Python Playwright、Chromium 和 `sha256sum`。运行：
+ 
+ ```sh
+diff --git a/internal/server/server.go b/internal/server/server.go
+index 482b3c0..96d79bb 100644
+--- a/internal/server/server.go
++++ b/internal/server/server.go
+@@ -1203,7 +1203,8 @@ func (s *server) publicSharePreview(w http.ResponseWriter, r *http.Request, id s
+ 		if errors.Is(err, errShareExpired) {
+ 			shareExpired(w)
+ 		} else {
+-			http.NotFound(w, r)
++			w.Header().Set("X-Preview-Error", "unavailable")
++			w.WriteHeader(http.StatusNoContent)
+ 		}
+ 		return
+ 	}
+diff --git a/internal/server/share_test.go b/internal/server/share_test.go
+index 4855e32..1798463 100644
+--- a/internal/server/share_test.go
++++ b/internal/server/share_test.go
+@@ -880,6 +880,22 @@ func TestPublicShareSelectedZIPRejectsMissingFileBeforeResponse(t *testing.T) {
+ 	}
+ }
+ 
++func TestPublicShareTextPreviewReportsUnavailableForMissingFile(t *testing.T) {
++	root := t.TempDir()
++	handler, err := New(root, "owner-secret", webui.FS())
++	if err != nil {
++		t.Fatal(err)
++	}
++	share, err := handler.(*server).shares.Create("missing preview", []qr_share.File{{Path: "missing.txt", Name: "missing.txt"}}, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	response := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ID)+"/preview/0", nil, "", false)
++	if response.Code != http.StatusNoContent || response.Header().Get("X-Preview-Error") != "unavailable" || response.Body.Len() != 0 {
++		t.Fatalf("缺失文本文件的预览应标记 unavailable：HTTP %d，头=%v，内容=%q", response.Code, response.Header(), response.Body.Bytes())
++	}
++}
++
+ func TestPublicShareSelectedZIPRejectsExpiredShareBeforeResponse(t *testing.T) {
+ 	root := t.TempDir()
+ 	handler, err := New(root, "owner-secret", webui.FS())
