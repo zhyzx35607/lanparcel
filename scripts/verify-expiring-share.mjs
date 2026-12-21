@@ -14,8 +14,10 @@ const temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'lanparcel-ex
 process.env.TMPDIR = path.join(temporaryDirectory, 'tmp');
 const shareDirectory = path.join(temporaryDirectory, 'share');
 const fixturePath = path.join(temporaryDirectory, '临时交付.txt');
+const revokedFixturePath = path.join(temporaryDirectory, '撤销验证.txt');
 const binaryPath = path.join(temporaryDirectory, 'lanparcel');
 const fixture = 'LanParcel 临时文件分享真实浏览器冒烟验证。\n';
+const revokedFixture = 'LanParcel 分享撤销真实浏览器冒烟验证。\n';
 
 const findAvailablePort = async () => {
   const probe = net.createServer();
@@ -89,6 +91,7 @@ try {
   await fs.mkdir(process.env.TMPDIR, { recursive: true });
   await fs.mkdir(shareDirectory, { recursive: true });
   await fs.writeFile(fixturePath, fixture);
+  await fs.writeFile(revokedFixturePath, revokedFixture);
   await execFileAsync('go', ['build', '-o', binaryPath, '.'], { cwd: repositoryRoot });
   const port = await findAvailablePort();
   const started = await startServer(port);
@@ -106,7 +109,10 @@ try {
   context.on('page', (page) => {
     page.on('pageerror', (error) => pageErrors.push(error.message));
     page.on('console', (message) => {
-      if (message.type() === 'error') consoleErrors.push(message.text());
+      if (message.type() === 'error') {
+        const location = message.location();
+        consoleErrors.push(`${page.url()} ${message.text()} (${location.url}:${location.lineNumber})`);
+      }
     });
     page.on('response', (response) => {
       if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`);
@@ -123,7 +129,8 @@ try {
     const status = document.querySelector('.share-management-status');
     return status?.textContent === '分享链接可正常访问。';
   }, null, { timeout: 30_000 });
-  assert.match(await card.locator('.share-expiration').textContent(), /到期 .*剩余/);
+  assert.match(await card.locator('.share-expiration:not(.share-created)').textContent(), /到期 .*剩余/);
+  assert.match(await card.locator('.share-created').textContent(), /^创建于 .+/);
   assert.equal(await card.locator('.share-manage-close').isDisabled(), false, '创建者结束分享按钮不可用');
   await card.locator('.share-qr-image').evaluate((image) => new Promise((resolve, reject) => {
     if (image.complete && image.naturalWidth > 0) return resolve();
@@ -137,6 +144,7 @@ try {
   const shareResponse = await context.request.get(new URL(`/api/public-share/${shareID}`, started.url).href);
   assert.equal(shareResponse.status(), 200, '分享详情不可访问');
   const share = await shareResponse.json();
+  assert.ok(share.createdAt, '分享详情没有返回创建时间');
   assert.ok(share.expiresAt, '分享详情没有返回到期时间');
   assert.ok(new Date(share.expiresAt).getTime() > Date.now(), '分享创建后已经到期');
 
@@ -170,7 +178,24 @@ try {
   assert.equal(download.suggestedFilename(), path.basename(fixturePath));
   assert.equal(await fs.readFile(await download.path(), 'utf8'), fixture, '到期前下载的文件内容不一致');
 
-  await ownerPage.close();
+  await ownerPage.locator('#file-input').setInputFiles(revokedFixturePath);
+  const revokedCard = ownerPage.locator('.share-result-card[data-share-key]').nth(1);
+  await revokedCard.waitFor({ state: 'visible', timeout: 30_000 });
+  await ownerPage.waitForFunction(() => {
+    const cards = document.querySelectorAll('.share-result-card[data-share-key]');
+    return cards.length > 1 && cards[1].querySelector('.share-management-status')?.textContent === '分享链接可正常访问。';
+  }, null, { timeout: 30_000 });
+  const revokedShareURL = await revokedCard.locator('.share-link-input').inputValue();
+  assert.ok(revokedShareURL, '没有生成撤销验证短链接');
+  await revokedCard.locator('.share-manage-close').click();
+  await ownerPage.waitForFunction(() => {
+    const cards = document.querySelectorAll('.share-result-card[data-share-key]');
+    return cards[1]?.querySelector('.share-management-status')?.textContent === '已提前结束，访问者无法再下载。';
+  }, null, { timeout: 10_000 });
+  assert.equal(await revokedCard.locator('.share-manage-close').isDisabled(), true);
+  assert.equal(await revokedCard.locator('.share-qr-link').isHidden(), true, '结束后的分享仍显示二维码入口');
+  assert.equal(await revokedCard.locator('.share-qr-download').isHidden(), true, '结束后的分享仍显示二维码下载入口');
+
   await stopServer(server);
   server = undefined;
 
@@ -217,6 +242,22 @@ try {
   await expiredTextPage.goto(new URL(`/s/${textShare.id}`, restarted.url).href, { waitUntil: 'networkidle' });
   assert.equal(await expiredTextPage.locator('#share-title').textContent(), '分享已到期');
   assert.match(await expiredTextPage.locator('#share-summary').textContent(), /已到期/);
+
+  const revokedShareID = new URL(revokedShareURL).pathname.split('/').filter(Boolean).at(-1);
+  await visitorPage.goto(revokedShareURL, { waitUntil: 'networkidle' });
+  assert.equal(await visitorPage.locator('#share-title').textContent(), '分享已结束');
+  assert.equal(await visitorPage.locator('#share-summary').textContent(), '创建者已提前结束此分享，当前无法获取内容。');
+  assert.equal(await visitorPage.locator('#share-expiry').textContent(), '此分享已被创建者提前结束');
+  assert.match(await visitorPage.locator('#public-share-files').textContent(), /分享已结束，下载入口已关闭。/);
+  const revokedDownload = await context.request.get(new URL(`/api/public-share/${revokedShareID}/download/0`, restarted.url).href);
+  assert.equal(revokedDownload.status(), 410, '撤销后服务端仍允许下载');
+  const revokedMetadataResponse = await context.request.get(new URL(`/api/public-share/${revokedShareID}`, restarted.url).href);
+  assert.equal(revokedMetadataResponse.status(), 200, '撤销分享元数据不可读取');
+  const revokedMetadata = await revokedMetadataResponse.json();
+  assert.equal(revokedMetadata.closed, true, '已撤销分享未标记为结束');
+  assert.equal(revokedMetadata.expired, true, '已撤销分享未标记为失效');
+  await ownerPage.close();
+
   assert.deepEqual(pageErrors, [], `浏览器页面报错：${pageErrors.join('; ')}`);
   assert.deepEqual(consoleErrors, [], `浏览器控制台报错：${consoleErrors.join('; ')}`);
   assert.deepEqual(serverErrors, [], `浏览器请求收到 HTTP 5xx：${serverErrors.join('; ')}`);
@@ -226,6 +267,7 @@ try {
     beforeExpiry: '10 分钟分享详情与二维码可用，短链接可打开，文件可下载',
     textShare: '文字分享有效期内返回正文，模拟到期后正文不再返回且接收页显示失效提示',
     afterExpiry: '模拟到期后接收页面显示中文失效提示，详情元数据脱敏且下载接口返回 HTTP 410',
+    afterRevocation: '网页创建者结束分享后，接收页面显示中文失效提示',
     downloadedFile: path.basename(fixturePath),
   }, null, 2));
 } finally {

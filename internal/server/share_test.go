@@ -105,7 +105,7 @@ func TestRepeatedSingleFileUploadsPreserveSameNamedFiles(t *testing.T) {
 		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 			t.Fatalf("解析上传响应失败：%v；内容=%s", err, response.Body.String())
 		}
-		if len(result.Files) != 1 {
+		if len(result.Files) != 1 || result.CreatedAt.IsZero() {
 			t.Fatalf("上传响应文件数错误：%+v", result.Files)
 		}
 		return result
@@ -498,14 +498,15 @@ func TestTextShareCreateReadRecentAndExpiration(t *testing.T) {
 	}
 	content := "fmt.Println(\"局域网分享\")"
 	created := callJSON[struct {
-		ID        string `json:"id"`
-		URL       string `json:"url"`
-		QRURL     string `json:"qrURL"`
-		Type      string `json:"type"`
-		Content   string `json:"content"`
-		ExpiresAt string `json:"expiresAt"`
+		ID        string    `json:"id"`
+		URL       string    `json:"url"`
+		QRURL     string    `json:"qrURL"`
+		Type      string    `json:"type"`
+		Content   string    `json:"content"`
+		CreatedAt time.Time `json:"createdAt"`
+		ExpiresAt string    `json:"expiresAt"`
 	}](t, handler, http.MethodPost, "/api/text-shares", `{"kind":"code","text":"fmt.Println(\"局域网分享\")"}`, true)
-	if created.ID == "" || created.URL == "" || created.QRURL == "" || created.Type != "code" || created.Content != content || created.ExpiresAt == "" {
+	if created.ID == "" || created.URL == "" || created.QRURL == "" || created.Type != "code" || created.Content != content || created.CreatedAt.IsZero() || created.ExpiresAt == "" {
 		t.Fatalf("文字分享响应缺少内容、地址或默认有效期：%+v", created)
 	}
 
@@ -555,7 +556,7 @@ func TestFolderUploadCreatesOneShareWithBatchDownload(t *testing.T) {
 	}
 	want := map[string][]byte{"资料/说明.txt": []byte("说明"), "照片/原图.bin": {0, 1, 2, 255}}
 	share := uploadFolderShare(t, handler, want)
-	if share.ShareID == "" || share.ShareURL == "" || share.QRURL == "" {
+	if share.ShareID == "" || share.ShareURL == "" || share.QRURL == "" || share.CreatedAt.IsZero() {
 		t.Fatalf("文件夹上传响应缺少分享链接或二维码：%+v", share)
 	}
 	metadataResponse := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID), nil, "", false)
@@ -1160,10 +1161,11 @@ func TestPublicShareZIPRejectsUnsafeStoredArchiveNameBeforeResponse(t *testing.T
 }
 
 type uploadedShare struct {
-	ShareID   string `json:"shareId"`
-	ShareURL  string `json:"shareURL"`
-	QRURL     string `json:"qrURL"`
-	ExpiresAt string `json:"expiresAt"`
+	ShareID   string    `json:"shareId"`
+	ShareURL  string    `json:"shareURL"`
+	QRURL     string    `json:"qrURL"`
+	CreatedAt time.Time `json:"createdAt"`
+	ExpiresAt string    `json:"expiresAt"`
 }
 
 func uploadFolderShare(t *testing.T, handler http.Handler, files map[string][]byte) uploadedShare {
