@@ -1,0 +1,11 @@
+
+===== npm-ci =====
+$ npm ci
+exit=0 log=/data/factory-workspaces/auto-20261222-lanparcel-current-ci-download-recovery/docs/verification/current-download-recovery/ci-local/npm-ci.log
+
+added 2 packages, and audited 3 packages in 7s
+
+found 0 vulnerabilities
+
+===== playwright-install =====
+$ npx playwright install --with-deps chromium

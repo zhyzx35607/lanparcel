@@ -1,0 +1,3 @@
+run_exit=0
+TMPDIR_length=4
+Chromium=Playwright-pinned-full-executable

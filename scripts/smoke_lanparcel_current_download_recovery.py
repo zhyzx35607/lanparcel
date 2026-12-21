@@ -29,6 +29,7 @@ ACCESS_URL_PATTERN = re.compile(r"访问地址：(http://127\.0\.0\.1:\d+/?\?tok
 TOKEN_QUERY_PATTERN = re.compile(r"([?&]token=)[^\s&#\"'<>]+", re.IGNORECASE)
 BEARER_PATTERN = re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~-]+")
 SHARE_PATH_PATTERN = re.compile(r"(/(?:s|api/public-share|api/share-links)/)[^/?#\s\"'<>]+")
+IPV4_PATTERN = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 
 
 class SmokeCheckError(RuntimeError):
@@ -51,6 +52,7 @@ class Redactor:
         result = TOKEN_QUERY_PATTERN.sub(r"\1[已脱敏]", result)
         result = BEARER_PATTERN.sub(r"\1[已脱敏]", result)
         result = SHARE_PATH_PATTERN.sub(r"\1[已脱敏]", result)
+        result = IPV4_PATTERN.sub("[地址已脱敏]", result)
         for secret in self._secrets:
             result = result.replace(secret, "[已脱敏]")
         return result
@@ -467,6 +469,7 @@ def run_recovery(evidence_directory: Path) -> dict[str, object]:
     screenshots_directory.mkdir(parents=True, exist_ok=True)
     redactor = Redactor()
     redactor.add_path(evidence_directory)
+    redactor.add_path(Path(os.environ.get("TMPDIR") or tempfile.gettempdir()))
     log = RunLog(evidence_directory / "run.log", redactor)
     work_directory = Path(tempfile.mkdtemp(prefix="lanparcel-download-recovery-"))
     redactor.add_path(work_directory)

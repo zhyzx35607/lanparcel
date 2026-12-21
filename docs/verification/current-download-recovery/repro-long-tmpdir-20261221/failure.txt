@@ -1,0 +1,80 @@
+无法启动 Chromium：BrowserType.launch: Target page, context or browser has been closed
+Browser logs:
+
+<launching> [已脱敏] --disable-field-trial-config --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-back-forward-cache --disable-breakpad --disable-component-extensions-with-background-pages --disable-component-update --no-default-browser-check --disable-default-apps --disable-dev-shm-usage --disable-edgeupdater --disable-extensions --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LensOverlay,MediaRouter,PaintHolding,ThirdPartyStoragePartitioning,AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion --enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies --allow-pre-commit-input --disable-hang-monitor --disable-ipc-flooding-protection --disable-popup-blocking --disable-prompt-on-repost --disable-renderer-backgrounding --disable-updater-scheduler --force-color-profile=srgb --metrics-recording-only --no-first-run --password-store=basic --use-mock-keychain --no-service-autorun --disable-search-engine-choice-screen --unsafely-disable-devtools-self-xss-warnings --enable-unsafe-swiftshader --edge-skip-compat-layer-relaunch --disable-stack-profiler --disable-infobars --disable-sync --do-not-de-elevate --headless --hide-scrollbars --mute-audio --blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4 --no-sandbox --user-data-dir=[已脱敏]/playwright_chromiumdev_profile-7b5gNn --remote-debugging-pipe --no-startup-window
+<launched> pid=1750587
+[pid=1750587][err] [1750587:1750587:1221/203118.732046:FATAL:chrome/browser/process_singleton_posix.cc:315] Socket path too long: [已脱敏]/org.chromium.Chromium.Y1oS1n/SingletonSocket.
+[pid=1750587][err] [1221/203118.743915:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:146] open /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq: No such file or directory (2)
+[pid=1750587][err] [1221/203118.744008:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:146] open /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq: No such file or directory (2)
+[pid=1750587][err] Received signal 6
+[pid=1750587][err] #0 0x62d5c5108b83 ([已脱敏]+0x670ab82)
+[pid=1750587][err] #1 0x62d5cb131ef4 ([已脱敏]+0xc733ef3)
+[pid=1750587][err] #2 0x78aa5f845330 (/usr/lib/x86_64-linux-gnu/libc.so.6+0x4532f)
+[pid=1750587][err] #3 0x78aa5f84527e (/usr/lib/x86_64-linux-gnu/libc.so.6+0x4527d)
+[pid=1750587][err] #4 0x78aa5f8288ff (/usr/lib/x86_64-linux-gnu/libc.so.6+0x288fe)
+[pid=1750587][err] #5 0x62d5cb1287e5 ([已脱敏]+0xc72a7e4)
+[pid=1750587][err] #6 0x62d5cb0e85cd ([已脱敏]+0xc6ea5cc)
+[pid=1750587][err] #7 0x62d5cb0e851d ([已脱敏]+0xc6ea51c)
+[pid=1750587][err] #8 0x62d5c4036a14 ([已脱敏]+0x5638a13)
+[pid=1750587][err] #9 0x62d5c593b529 ([已脱敏]+0x6f3d528)
+[pid=1750587][err] #10 0x62d5c4ec59e6 ([已脱敏]+0x64c79e5)
+[pid=1750587][err] #11 0x62d5c4ec5fbf ([已脱敏]+0x64c7fbe)
+[pid=1750587][err] #12 0x62d5c4ec5f74 ([已脱敏]+0x64c7f73)
+[pid=1750587][err] #13 0x62d5c5bc672d ([已脱敏]+0x71c872c)
+[pid=1750587][err] #14 0x62d5c5bc57c3 ([已脱敏]+0x71c77c2)
+[pid=1750587][err] #15 0x62d5c5252478 ([已脱敏]+0x6854477)
+[pid=1750587][err] #16 0x62d5c4ba881b ([已脱敏]+0x61aa81a)
+[pid=1750587][err] #17 0x62d5c4ba8f44 ([已脱敏]+0x61aaf43)
+[pid=1750587][err] #18 0x78aa5f82a1ca (/usr/lib/x86_64-linux-gnu/libc.so.6+0x2a1c9)
+[pid=1750587][err] #19 0x78aa5f82a28b (/usr/lib/x86_64-linux-gnu/libc.so.6+0x2a28a)
+[pid=1750587][err] #20 0x62d5c631d54a ([已脱敏]+0x791f549)
+[pid=1750587][err]   r8: 000024040014c1e3  r9: 0000000000000001 r10: 0000000000000008 r11: 0000000000000246
+[pid=1750587][err]  r12: 0000000000000006 r13: 000062d400000000 r14: 0000000000000016 r15: 00007fff15a64180
+[pid=1750587][err]   di: 00000000001ab63b  si: 00000000001ab63b  bp: 00007fff15a63b00  bx: 00000000001ab63b
+[pid=1750587][err]   dx: 0000000000000006  ax: 0000000000000000  cx: 000078aa5f89e8fc  sp: 00007fff15a63ac0
+[pid=1750587][err]   ip: 000078aa5f89e8fc efl: 0000000000000246 cgf: 002b000000000033 erf: 0000000000000000
+[pid=1750587][err]  trp: 0000000000000000 msk: 0000000000000000 cr2: 0000000000000000
+[pid=1750587][err] [end of stack trace]
+Call log:
+  - <launching> [已脱敏] --disable-field-trial-config --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-back-forward-cache --disable-breakpad --disable-component-extensions-with-background-pages --disable-component-update --no-default-browser-check --disable-default-apps --disable-dev-shm-usage --disable-edgeupdater --disable-extensions --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LensOverlay,MediaRouter,PaintHolding,ThirdPartyStoragePartitioning,AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion --enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies --allow-pre-commit-input --disable-hang-monitor --disable-ipc-flooding-protection --disable-popup-blocking --disable-prompt-on-repost --disable-renderer-backgrounding --disable-updater-scheduler --force-color-profile=srgb --metrics-recording-only --no-first-run --password-store=basic --use-mock-keychain --no-service-autorun --disable-search-engine-choice-screen --unsafely-disable-devtools-self-xss-warnings --enable-unsafe-swiftshader --edge-skip-compat-layer-relaunch --disable-stack-profiler --disable-infobars --disable-sync --do-not-de-elevate --headless --hide-scrollbars --mute-audio --blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4 --no-sandbox --user-data-dir=[已脱敏]/playwright_chromiumdev_profile-7b5gNn --remote-debugging-pipe --no-startup-window
+  - <launched> pid=1750587
+  - [pid=1750587][err] [1750587:1750587:1221/203118.732046:FATAL:chrome/browser/process_singleton_posix.cc:315] Socket path too long: [已脱敏]/org.chromium.Chromium.Y1oS1n/SingletonSocket.
+  - [pid=1750587][err] [1221/203118.743915:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:146] open /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq: No such file or directory (2)
+  - [pid=1750587][err] [1221/203118.744008:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:146] open /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq: No such file or directory (2)
+  - [pid=1750587][err] Received signal 6
+  - [pid=1750587][err] #0 0x62d5c5108b83 ([已脱敏]+0x670ab82)
+  - [pid=1750587][err] #1 0x62d5cb131ef4 ([已脱敏]+0xc733ef3)
+  - [pid=1750587][err] #2 0x78aa5f845330 (/usr/lib/x86_64-linux-gnu/libc.so.6+0x4532f)
+  - [pid=1750587][err] #3 0x78aa5f84527e (/usr/lib/x86_64-linux-gnu/libc.so.6+0x4527d)
+  - [pid=1750587][err] #4 0x78aa5f8288ff (/usr/lib/x86_64-linux-gnu/libc.so.6+0x288fe)
+  - [pid=1750587][err] #5 0x62d5cb1287e5 ([已脱敏]+0xc72a7e4)
+  - [pid=1750587][err] #6 0x62d5cb0e85cd ([已脱敏]+0xc6ea5cc)
+  - [pid=1750587][err] #7 0x62d5cb0e851d ([已脱敏]+0xc6ea51c)
+  - [pid=1750587][err] #8 0x62d5c4036a14 ([已脱敏]+0x5638a13)
+  - [pid=1750587][err] #9 0x62d5c593b529 ([已脱敏]+0x6f3d528)
+  - [pid=1750587][err] #10 0x62d5c4ec59e6 ([已脱敏]+0x64c79e5)
+  - [pid=1750587][err] #11 0x62d5c4ec5fbf ([已脱敏]+0x64c7fbe)
+  - [pid=1750587][err] #12 0x62d5c4ec5f74 ([已脱敏]+0x64c7f73)
+  - [pid=1750587][err] #13 0x62d5c5bc672d ([已脱敏]+0x71c872c)
+  - [pid=1750587][err] #14 0x62d5c5bc57c3 ([已脱敏]+0x71c77c2)
+  - [pid=1750587][err] #15 0x62d5c5252478 ([已脱敏]+0x6854477)
+  - [pid=1750587][err] #16 0x62d5c4ba881b ([已脱敏]+0x61aa81a)
+  - [pid=1750587][err] #17 0x62d5c4ba8f44 ([已脱敏]+0x61aaf43)
+  - [pid=1750587][err] #18 0x78aa5f82a1ca (/usr/lib/x86_64-linux-gnu/libc.so.6+0x2a1c9)
+  - [pid=1750587][err] #19 0x78aa5f82a28b (/usr/lib/x86_64-linux-gnu/libc.so.6+0x2a28a)
+  - [pid=1750587][err] #20 0x62d5c631d54a ([已脱敏]+0x791f549)
+  - [pid=1750587][err]   r8: 000024040014c1e3  r9: 0000000000000001 r10: 0000000000000008 r11: 0000000000000246
+  - [pid=1750587][err]  r12: 0000000000000006 r13: 000062d400000000 r14: 0000000000000016 r15: 00007fff15a64180
+  - [pid=1750587][err]   di: 00000000001ab63b  si: 00000000001ab63b  bp: 00007fff15a63b00  bx: 00000000001ab63b
+  - [pid=1750587][err]   dx: 0000000000000006  ax: 0000000000000000  cx: 000078aa5f89e8fc  sp: 00007fff15a63ac0
+  - [pid=1750587][err]   ip: 000078aa5f89e8fc efl: 0000000000000246 cgf: 002b000000000033 erf: 0000000000000000
+  - [pid=1750587][err]  trp: 0000000000000000 msk: 0000000000000000 cr2: 0000000000000000
+  - [pid=1750587][err] [end of stack trace]
+  - [pid=1750587] <gracefully close start>
+  - [pid=1750587] <kill>
+  - [pid=1750587] <will force kill>
+  - [pid=1750587] <process did exit: exitCode=null, signal=SIGABRT>
+  - [pid=1750587] starting temporary directories cleanup
+  - [pid=1750587] finished temporary directories cleanup
+  - [pid=1750587] <gracefully close end>
+
