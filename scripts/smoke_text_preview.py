@@ -22,7 +22,7 @@ from playwright.sync_api import sync_playwright
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_EVIDENCE_DIRECTORY = REPOSITORY_ROOT / "docs/verification/text-preview"
 STARTUP_TIMEOUT_SECONDS = 15
-PREVIEW_LIMIT_BYTES = 256 * 1024
+PREVIEW_LIMIT_BYTES = 128 * 1024
 ACCESS_URL_PATTERN = re.compile(
     r"访问地址：(http://127\.0\.0\.1:\d+/?\?token=[^\s]+)"
 )
@@ -440,7 +440,7 @@ def run_browser_checks(
                 {
                     "action": "预览超出限制的大型 UTF-8 文本",
                     "endpoint": preview_responses[-1]["endpoint"],
-                    "result": "仅返回源文件前 262144 字节；响应标记 X-Preview-Truncated=true",
+                    "result": f"仅返回源文件前 {PREVIEW_LIMIT_BYTES} 字节；响应标记 X-Preview-Truncated=true",
                     "sourceBytes": len(LARGE_CONTENT),
                     "previewBytes": len(large_preview_expected.encode("utf-8")),
                 }

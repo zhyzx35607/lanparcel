@@ -211,6 +211,8 @@ func TestPublicMediaAndTextPreviews(t *testing.T) {
 	}{
 		{name: "说明.txt", content: []byte("文本内容保持原样。\n")},
 		{name: "说明.md", content: []byte("<script>alert(1)</script>\n# 标题\n")},
+		{name: "说明.log", content: []byte("INFO started\n")},
+		{name: "表格.csv", content: []byte("name,value\nlanparcel,1\n")},
 		{name: "数据.json", content: []byte(`{"message":"纯文本预览"}`)},
 	}
 	for _, sample := range textFiles {
@@ -242,7 +244,7 @@ func TestPublicMediaAndTextPreviews(t *testing.T) {
 		})
 	}
 
-	for _, name := range []string{"page.html", "table.csv"} {
+	for _, name := range []string{"page.html", "table.bin"} {
 		t.Run(name, func(t *testing.T) {
 			unsupportedShare := uploadForShare(t, handler, name, []byte("not previewable"), "24h")
 			metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(unsupportedShare.ShareID), nil, "", false)
@@ -253,6 +255,44 @@ func TestPublicMediaAndTextPreviews(t *testing.T) {
 			preview := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(unsupportedShare.ShareID)+"/preview/0", nil, "", false)
 			if preview.Code != http.StatusNotFound {
 				t.Fatalf("不支持的扩展名不应通过预览接口返回：HTTP %d，%s", preview.Code, preview.Body.String())
+			}
+		})
+	}
+}
+
+func TestPublicShareTextPreviewRejectsBinaryDecodeErrorsAndRemovedFiles(t *testing.T) {
+	root := t.TempDir()
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name       string
+		contents   []byte
+		removeFile bool
+		wantError  string
+	}{
+		{name: "binary.txt", contents: []byte{'a', 0, 'b'}, wantError: "binary"},
+		{name: "decode.txt", contents: []byte{0xff, 0xfe}, wantError: "encoding"},
+		{name: "removed.txt", contents: []byte("gone"), removeFile: true, wantError: "unavailable"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			share := uploadForShare(t, handler, test.name, test.contents, "24h")
+			metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID), nil, "", false)
+			var detail publicShareMetadata
+			if metadata.Code != http.StatusOK || json.Unmarshal(metadata.Body.Bytes(), &detail) != nil || len(detail.Files) != 1 || detail.Files[0].PreviewURL == "" {
+				t.Fatalf("文本预览文件信息不可用：HTTP %d，%s", metadata.Code, metadata.Body.String())
+			}
+			if test.removeFile {
+				if err := os.Remove(filepath.Join(root, test.name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			preview := call(handler, http.MethodGet, routePath(t, detail.Files[0].PreviewURL), nil, "", false)
+			if preview.Code != http.StatusNoContent || preview.Header().Get("X-Preview-Error") != test.wantError || preview.Body.Len() != 0 {
+				t.Fatalf("预览状态不匹配：HTTP %d，X-Preview-Error=%q，内容=%q", preview.Code, preview.Header().Get("X-Preview-Error"), preview.Body.String())
 			}
 		})
 	}

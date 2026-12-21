@@ -3,6 +3,7 @@ package server
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -61,7 +62,7 @@ type Config struct {
 const (
 	resumableUploadLifetime = 24 * time.Hour
 	resumableChunkLimit     = 4 << 20
-	shareTextPreviewLimit   = 256 << 10
+	shareTextPreviewLimit   = 128 << 10
 )
 
 // resumableUpload is persisted in .lanparcel/uploads.json. The mutex is
@@ -1167,7 +1168,8 @@ func (s *server) publicShareDownload(w http.ResponseWriter, r *http.Request, id 
 		if errors.Is(err, errShareExpired) {
 			shareExpired(w)
 		} else {
-			http.NotFound(w, r)
+			w.Header().Set("X-Preview-Error", "unavailable")
+			w.WriteHeader(http.StatusNoContent)
 		}
 		return
 	}
@@ -1221,6 +1223,18 @@ func (s *server) publicSharePreview(w http.ResponseWriter, r *http.Request, id s
 		truncated := len(contents) > shareTextPreviewLimit
 		if truncated {
 			contents = trimIncompleteUTF8Suffix(contents[:shareTextPreviewLimit])
+		}
+		if bytes.IndexByte(contents, 0) >= 0 {
+			w.Header().Set("X-Preview-Error", "binary")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if !utf8.Valid(contents) {
+			w.Header().Set("X-Preview-Error", "encoding")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if truncated {
 			w.Header().Set("X-Preview-Truncated", "true")
 		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(contents)))
@@ -1237,7 +1251,7 @@ func (s *server) publicSharePreview(w http.ResponseWriter, r *http.Request, id s
 
 func sharePreviewContentType(name string) (string, bool) {
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".txt", ".md", ".json":
+	case ".txt", ".md", ".log", ".csv", ".json":
 		return "text/plain; charset=utf-8", true
 	case ".jpg", ".jpeg":
 		return "image/jpeg", true
@@ -1252,7 +1266,7 @@ func sharePreviewContentType(name string) (string, bool) {
 
 func isShareTextPreview(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".txt", ".md", ".json":
+	case ".txt", ".md", ".log", ".csv", ".json":
 		return true
 	default:
 		return false

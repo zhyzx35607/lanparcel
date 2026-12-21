@@ -51,6 +51,10 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/zip-smoke-venv"
           "$RUNNER_TEMP/zip-smoke-venv/bin/python" -m pip install --disable-pip-version-check 'playwright==1.65.2'
+      - name: 真实浏览器文本文件预览与下载冒烟
+        run: |
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" \
+            "$RUNNER_TEMP/zip-smoke-venv/bin/python" scripts/smoke_text_file_preview.py
       - name: 真实浏览器所选文件 ZIP 冒烟
         run: |
           PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" \

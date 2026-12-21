@@ -314,7 +314,7 @@
   function supportsTextPreview(file) {
     const name = String(file.name || '');
     const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
-    return ['txt', 'md', 'json'].includes(extension) && Boolean(previewURL(file));
+    return ['txt', 'md', 'json', 'log', 'csv'].includes(extension) && Boolean(previewURL(file));
   }
 
   function closeFileTextPreview(restoreFocus = false) {
@@ -345,18 +345,51 @@
     content.textContent = '';
     const request = ++fileTextPreviewRequest;
     try {
-      const response = await fetch(previewURL(file), { credentials: 'same-origin' });
+      let response;
+      try {
+        response = await fetch(previewURL(file), { credentials: 'same-origin' });
+      } catch (_) {
+        throw new Error('读取预览失败，请稍后重试。');
+      }
       if (request !== fileTextPreviewRequest || activeFileTextPreview !== active) return;
       if (response.status === 410) {
         showExpiredState();
         return;
       }
-      if (!response.ok) throw new Error(await errorMessage(response));
-      const text = await response.text();
+      if (response.status === 204) {
+        const previewErrors = {
+          binary: '二进制文件不支持文本预览。',
+          encoding: '文本预览仅支持 UTF-8 编码。',
+          unavailable: '文件不存在、已移除或当前不可访问，无法预览。',
+        };
+        throw new Error(previewErrors[response.headers.get('X-Preview-Error')] || '文件当前无法预览。');
+      }
+      if (response.status === 404) throw new Error('文件不存在、已移除或当前不可访问，无法预览。');
+      if (!response.ok) {
+        let message;
+        try {
+          message = await errorMessage(response);
+        } catch (_) {
+          throw new Error('读取预览失败，请稍后重试。');
+        }
+        throw new Error(message);
+      }
+      let text;
+      try {
+        text = await response.text();
+      } catch (_) {
+        throw new Error('读取预览失败，请稍后重试。');
+      }
       if (request !== fileTextPreviewRequest || activeFileTextPreview !== active) return;
       content.textContent = text;
       const truncated = (response.headers.get('X-Preview-Truncated') || '').toLowerCase() === 'true';
-      status.textContent = truncated ? '仅显示文件开头部分，预览内容已截断。' : '预览已加载。';
+      if (truncated) {
+        status.textContent = '仅显示文件开头部分，预览内容已截断。';
+      } else if (text.length === 0) {
+        status.textContent = '文件内容为空，暂无可预览内容。';
+      } else {
+        status.textContent = '预览已加载。';
+      }
     } catch (error) {
       if (request !== fileTextPreviewRequest || activeFileTextPreview !== active) return;
       status.textContent = error.message || '读取预览失败，请稍后重试。';

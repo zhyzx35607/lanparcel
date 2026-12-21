@@ -3,85 +3,141 @@
   "status": "passed",
   "checks": {
     "shareCreatedThroughOwnerUI": true,
-    "smallTextExact": true,
-    "markdownTextExact": true,
-    "smallPreviewCloseAndReopen": true,
+    "textPreviewExact": true,
+    "previewCloseAndReopen": true,
     "literalHTMLRenderedAsText": true,
-    "onlyOnePreviewPanelActive": true,
-    "previewUsesOriginalDownloadAuthorization": true,
-    "allPreviewsSafePlainText": true,
-    "previewResponseCount": 5,
-    "largePreviewTruncated": {
-      "limitBytes": 262144,
-      "sourceBytes": 262265,
-      "previewBytes": 262144,
-      "prefixMatchesSource": true,
-      "responseHeader": "true"
-    },
-    "sourceDownloadsByteIdentical": true
+    "largePreviewTruncatedAtSourcePrefix": true,
+    "logAndCsvPreviewExact": true,
+    "binaryHasNoTextPreview": true,
+    "nulTextPreviewRejectedAndDownloadable": true,
+    "allOriginalDownloadsByteIdentical": true,
+    "zipEntriesByteIdentical": true,
+    "previewResponseCount": 10,
+    "invalidUtf8PreviewRejected": true,
+    "removedFilePreviewRejected": true,
+    "noAutomaticPreviewRequests": true
   },
   "fixtures": [
     {
-      "name": "格式保留.txt",
+      "name": "中文 文本.txt",
       "bytes": 93,
       "sha256": "28302099f855dc19d5e3ab50dca632c5d01b8b0c4cbdb708a221ef5efd7e0e1f"
     },
     {
-      "name": "原文标记.md",
+      "name": "原文 标记.md",
       "bytes": 50,
       "sha256": "9b051ef0c375782275dc6051f72ac6e016fe27094e83f7bb4f9f7cd18a9722f8"
     },
     {
-      "name": "大文件.txt",
-      "bytes": 262265,
-      "sha256": "7ffa60e949bbb5cf060a8dfa74f82c7c3e6e22fb24cf6fa68f6aaa5f60214a8e"
-    },
-    {
-      "name": "标记内容.json",
+      "name": "标签 内容.json",
       "bytes": 72,
       "sha256": "5c7d93712a27262648364d8bd4f797d51f12d294b7153c42669902f5f46fb841"
+    },
+    {
+      "name": "访问记录.log",
+      "bytes": 79,
+      "sha256": "312bdef08c4612a944654d908296ac9c65a90a42c6089b1915b2cbf38a50c3d9"
+    },
+    {
+      "name": "表格 数据.csv",
+      "bytes": 58,
+      "sha256": "6fa8d64a5d64f6fbf533790573fca47b35b54320e4d1c1f97f4c56bea3578101"
+    },
+    {
+      "name": "大型 文件.txt",
+      "bytes": 340058,
+      "sha256": "af1695944cedb841e8353f9b4aedf93e4208e53ec347a4bd645348e51db7021f"
+    },
+    {
+      "name": "含空字节 文本.txt",
+      "bytes": 33,
+      "sha256": "894bce4d3cb367a5d01fdf0357bf83325b73afd5c0163d2c948fb4d0bc8e763b"
+    },
+    {
+      "name": "二进制 文件.dat",
+      "bytes": 283,
+      "sha256": "1613d8e5ff695358d52531fefaf57f15e61f09a55cb4587c4388a816e7ee64c4"
+    },
+    {
+      "name": "无效编码 文本.txt",
+      "bytes": 22,
+      "sha256": "e5266ef3422f143904222521fcc5fc850a0e56f01fe06fba91958f8fcbbf92ad"
     }
   ],
   "downloads": {
-    "格式保留.txt": {
+    "中文 文本.txt": {
       "bytes": 93,
       "sha256": "28302099f855dc19d5e3ab50dca632c5d01b8b0c4cbdb708a221ef5efd7e0e1f"
     },
-    "原文标记.md": {
+    "原文 标记.md": {
       "bytes": 50,
       "sha256": "9b051ef0c375782275dc6051f72ac6e016fe27094e83f7bb4f9f7cd18a9722f8"
     },
-    "大文件.txt": {
-      "bytes": 262265,
-      "sha256": "7ffa60e949bbb5cf060a8dfa74f82c7c3e6e22fb24cf6fa68f6aaa5f60214a8e"
-    },
-    "标记内容.json": {
+    "标签 内容.json": {
       "bytes": 72,
       "sha256": "5c7d93712a27262648364d8bd4f797d51f12d294b7153c42669902f5f46fb841"
+    },
+    "访问记录.log": {
+      "bytes": 79,
+      "sha256": "312bdef08c4612a944654d908296ac9c65a90a42c6089b1915b2cbf38a50c3d9"
+    },
+    "表格 数据.csv": {
+      "bytes": 58,
+      "sha256": "6fa8d64a5d64f6fbf533790573fca47b35b54320e4d1c1f97f4c56bea3578101"
+    },
+    "大型 文件.txt": {
+      "bytes": 340058,
+      "sha256": "af1695944cedb841e8353f9b4aedf93e4208e53ec347a4bd645348e51db7021f"
+    },
+    "含空字节 文本.txt": {
+      "bytes": 33,
+      "sha256": "894bce4d3cb367a5d01fdf0357bf83325b73afd5c0163d2c948fb4d0bc8e763b"
+    },
+    "二进制 文件.dat": {
+      "bytes": 283,
+      "sha256": "1613d8e5ff695358d52531fefaf57f15e61f09a55cb4587c4388a816e7ee64c4"
+    },
+    "无效编码 文本.txt": {
+      "bytes": 22,
+      "sha256": "e5266ef3422f143904222521fcc5fc850a0e56f01fe06fba91958f8fcbbf92ad"
     }
   },
+  "zip": {
+    "name": "lanparcel.zip",
+    "bytes": 2997,
+    "sha256": "b980ee197c698cfded360992da329596cd0a6351dde61aa8c9e33fede4703a45",
+    "entries": [
+      "中文 文本.txt",
+      "原文 标记.md",
+      "标签 内容.json",
+      "访问记录.log",
+      "表格 数据.csv",
+      "大型 文件.txt",
+      "含空字节 文本.txt",
+      "二进制 文件.dat",
+      "无效编码 文本.txt"
+    ]
+  },
+  "largePreview": {
+    "sourceBytes": 340058,
+    "previewBytes": 131072,
+    "prefixMatchesSource": true
+  },
   "browserPageErrors": [],
-  "browserConsoleErrors": [],
+  "browserConsoleErrors": [
+    "Failed to load resource: the server responded with a status of 415 (Unsupported Media Type)",
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "ignoredExpectedConsoleErrors": [
+    "Failed to load resource: the server responded with a status of 415 (Unsupported Media Type)",
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
   "http5xxResponses": [],
   "previewResponses": [
     {
-      "endpoint": "/api/public-share/[redacted]/preview/3",
-      "matchesOriginalShareAndFile": true,
-      "status": 200,
-      "contentType": "text/plain; charset=utf-8",
-      "nosniff": "nosniff",
-      "truncatedHeader": ""
-    },
-    {
-      "endpoint": "/api/public-share/[redacted]/preview/3",
-      "matchesOriginalShareAndFile": true,
-      "status": 200,
-      "contentType": "text/plain; charset=utf-8",
-      "nosniff": "nosniff",
-      "truncatedHeader": ""
-    },
-    {
-      "endpoint": "/api/public-share/[redacted]/preview/2",
+      "endpoint": "/api/public-share/[redacted]/preview/0",
       "matchesOriginalShareAndFile": true,
       "status": 200,
       "contentType": "text/plain; charset=utf-8",
@@ -97,12 +153,68 @@
       "truncatedHeader": ""
     },
     {
-      "endpoint": "/api/public-share/[redacted]/preview/1",
+      "endpoint": "/api/public-share/[redacted]/preview/6",
+      "matchesOriginalShareAndFile": true,
+      "status": 200,
+      "contentType": "text/plain; charset=utf-8",
+      "nosniff": "nosniff",
+      "truncatedHeader": ""
+    },
+    {
+      "endpoint": "/api/public-share/[redacted]/preview/2",
+      "matchesOriginalShareAndFile": true,
+      "status": 200,
+      "contentType": "text/plain; charset=utf-8",
+      "nosniff": "nosniff",
+      "truncatedHeader": ""
+    },
+    {
+      "endpoint": "/api/public-share/[redacted]/preview/4",
       "matchesOriginalShareAndFile": true,
       "status": 200,
       "contentType": "text/plain; charset=utf-8",
       "nosniff": "nosniff",
       "truncatedHeader": "true"
+    },
+    {
+      "endpoint": "/api/public-share/[redacted]/preview/8",
+      "matchesOriginalShareAndFile": true,
+      "status": 200,
+      "contentType": "text/plain; charset=utf-8",
+      "nosniff": "nosniff",
+      "truncatedHeader": ""
+    },
+    {
+      "endpoint": "/api/public-share/[redacted]/preview/7",
+      "matchesOriginalShareAndFile": true,
+      "status": 200,
+      "contentType": "text/plain; charset=utf-8",
+      "nosniff": "nosniff",
+      "truncatedHeader": ""
+    },
+    {
+      "endpoint": "/api/public-share/[redacted]/preview/3",
+      "matchesOriginalShareAndFile": true,
+      "status": 415,
+      "contentType": "text/plain; charset=utf-8",
+      "nosniff": "nosniff",
+      "truncatedHeader": ""
+    },
+    {
+      "endpoint": "/api/public-share/[redacted]/preview/5",
+      "matchesOriginalShareAndFile": true,
+      "status": 422,
+      "contentType": "text/plain; charset=utf-8",
+      "nosniff": "nosniff",
+      "truncatedHeader": ""
+    },
+    {
+      "endpoint": "/api/public-share/[redacted]/preview/8",
+      "matchesOriginalShareAndFile": true,
+      "status": 404,
+      "contentType": "text/plain; charset=utf-8",
+      "nosniff": "nosniff",
+      "truncatedHeader": ""
     }
   ],
   "browserExecution": {
@@ -112,65 +224,117 @@
   },
   "browserSteps": [
     {
-      "action": "工作台选中四个测试文件并创建公开分享",
+      "action": "通过工作台选择六个测试文件并创建公开分享",
       "route": "/s/[redacted]",
-      "result": "成功；真实分享 ID 已脱敏"
+      "result": "成功；分享 ID 已脱敏"
     },
     {
-      "action": "预览 UTF-8 文本并核对中文、缩进、空行和末尾换行",
-      "endpoint": "/api/public-share/[redacted]/preview/3",
-      "result": "与原下载链接同分享、同文件；原文逐字符一致；响应为 UTF-8 纯文本并带 nosniff"
+      "action": "打开公开分享页但不点击预览",
+      "result": "页面加载期间未批量请求文本预览内容"
     },
     {
-      "action": "关闭当前文本预览",
-      "result": "面板隐藏且 aria-expanded=false"
+      "action": "预览含中文文件名的 UTF-8 文本并核对空白字符",
+      "result": "中文、缩进、空行与末尾换行均逐字符一致"
     },
     {
-      "action": "重新打开同一文件预览",
-      "result": "成功，内容仍与源文件逐字符一致"
+      "action": "预览超过 128 KiB 的大型文本",
+      "result": "预览已截断，显示内容与源文件前缀完全一致",
+      "sourceBytes": 340058,
+      "previewBytes": 131072
     },
     {
-      "action": "切换到含 HTML 标签与 script 字面的 JSON 文件",
-      "result": "标签作为纯文本显示，DOM 未创建子元素，旧面板已关闭"
+      "action": "预览 访问记录.log",
+      "result": "UTF-8 文本与源文件逐字符一致"
     },
     {
-      "action": "切换到 Markdown 文件",
-      "result": "中文标题、原文标记、缩进和换行均逐字符一致；仅一个面板打开"
+      "action": "预览 表格 数据.csv",
+      "result": "UTF-8 文本与源文件逐字符一致"
     },
     {
-      "action": "预览超出限制的大型 UTF-8 文本",
-      "endpoint": "/api/public-share/[redacted]/preview/1",
-      "result": "仅返回源文件前 262144 字节；响应标记 X-Preview-Truncated=true",
-      "sourceBytes": 262265,
-      "previewBytes": 262144
+      "action": "点击预览含 NUL 字节的 .txt 文件",
+      "result": "服务以 HTTP 415 显示中文二进制错误；原文件仍可下载"
     },
     {
-      "action": "从原下载链接下载 格式保留.txt",
-      "endpoint": "/api/public-share/[redacted]/download/3",
+      "action": "尝试预览无效 UTF-8 文本",
+      "result": "服务以 HTTP 422 拒绝预览；原文件仍可下载"
+    },
+    {
+      "action": "检查二进制文件行",
+      "result": "未显示文本预览按钮或预览面板"
+    },
+    {
+      "action": "下载原文件 中文 文本.txt",
+      "endpoint": "/api/public-share/[redacted]/download/0",
       "result": "下载字节与源文件完全一致",
       "bytes": 93,
       "sha256": "28302099f855dc19d5e3ab50dca632c5d01b8b0c4cbdb708a221ef5efd7e0e1f"
     },
     {
-      "action": "从原下载链接下载 原文标记.md",
-      "endpoint": "/api/public-share/[redacted]/download/0",
+      "action": "下载原文件 原文 标记.md",
+      "endpoint": "/api/public-share/[redacted]/download/2",
       "result": "下载字节与源文件完全一致",
       "bytes": 50,
       "sha256": "9b051ef0c375782275dc6051f72ac6e016fe27094e83f7bb4f9f7cd18a9722f8"
     },
     {
-      "action": "从原下载链接下载 大文件.txt",
-      "endpoint": "/api/public-share/[redacted]/download/1",
-      "result": "下载字节与源文件完全一致",
-      "bytes": 262265,
-      "sha256": "7ffa60e949bbb5cf060a8dfa74f82c7c3e6e22fb24cf6fa68f6aaa5f60214a8e"
-    },
-    {
-      "action": "从原下载链接下载 标记内容.json",
-      "endpoint": "/api/public-share/[redacted]/download/2",
+      "action": "下载原文件 标签 内容.json",
+      "endpoint": "/api/public-share/[redacted]/download/6",
       "result": "下载字节与源文件完全一致",
       "bytes": 72,
       "sha256": "5c7d93712a27262648364d8bd4f797d51f12d294b7153c42669902f5f46fb841"
+    },
+    {
+      "action": "下载原文件 访问记录.log",
+      "endpoint": "/api/public-share/[redacted]/download/8",
+      "result": "下载字节与源文件完全一致",
+      "bytes": 79,
+      "sha256": "312bdef08c4612a944654d908296ac9c65a90a42c6089b1915b2cbf38a50c3d9"
+    },
+    {
+      "action": "下载原文件 表格 数据.csv",
+      "endpoint": "/api/public-share/[redacted]/download/7",
+      "result": "下载字节与源文件完全一致",
+      "bytes": 58,
+      "sha256": "6fa8d64a5d64f6fbf533790573fca47b35b54320e4d1c1f97f4c56bea3578101"
+    },
+    {
+      "action": "下载原文件 大型 文件.txt",
+      "endpoint": "/api/public-share/[redacted]/download/4",
+      "result": "下载字节与源文件完全一致",
+      "bytes": 340058,
+      "sha256": "af1695944cedb841e8353f9b4aedf93e4208e53ec347a4bd645348e51db7021f"
+    },
+    {
+      "action": "下载原文件 含空字节 文本.txt",
+      "endpoint": "/api/public-share/[redacted]/download/3",
+      "result": "下载字节与源文件完全一致",
+      "bytes": 33,
+      "sha256": "894bce4d3cb367a5d01fdf0357bf83325b73afd5c0163d2c948fb4d0bc8e763b"
+    },
+    {
+      "action": "下载原文件 二进制 文件.dat",
+      "endpoint": "/api/public-share/[redacted]/download/1",
+      "result": "下载字节与源文件完全一致",
+      "bytes": 283,
+      "sha256": "1613d8e5ff695358d52531fefaf57f15e61f09a55cb4587c4388a816e7ee64c4"
+    },
+    {
+      "action": "下载原文件 无效编码 文本.txt",
+      "endpoint": "/api/public-share/[redacted]/download/5",
+      "result": "下载字节与源文件完全一致",
+      "bytes": 22,
+      "sha256": "e5266ef3422f143904222521fcc5fc850a0e56f01fe06fba91958f8fcbbf92ad"
+    },
+    {
+      "action": "通过公开分享页下载 ZIP 并检查全部条目",
+      "endpoint": "/s/[redacted]/zip",
+      "result": "全部文件名和每个条目的原始字节均与源文件一致",
+      "bytes": 2997,
+      "sha256": "b980ee197c698cfded360992da329596cd0a6351dde61aa8c9e33fede4703a45"
+    },
+    {
+      "action": "从分享目录移除文件后点击其预览",
+      "result": "服务返回 HTTP 404，页面显示文件已移除的中文错误"
     }
   ],
   "screenshot": "text-preview.png"
