@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import Message
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -44,10 +44,15 @@ SHARE_PATH_PATTERN = re.compile(r"(/(?:s|api/public-share)/)[^/?#\s]+")
 FIXTURES = {
     "项目甲/资料/说明.txt": "项目甲选中的中文说明文件。\n".encode("utf-8"),
     "项目乙/资料/说明.txt": b"project B selected binary\x00\xff\x10\n",
+    "空白目录/空文件.txt": b"",
     "项目甲/资料/不应下载.bin": b"unselected sibling bytes\x00\xff",
     "未选中目录/机密.txt": "此未选中文件不应进入队列压缩包。\n".encode("utf-8"),
 }
-SELECTED_PATHS = ("项目甲/资料/说明.txt", "项目乙/资料/说明.txt")
+SELECTED_PATHS = (
+    "项目甲/资料/说明.txt",
+    "项目乙/资料/说明.txt",
+    "空白目录/空文件.txt",
+)
 
 
 class SmokeCheckError(RuntimeError):
@@ -295,6 +300,60 @@ def verify_archive(archive_path: Path) -> dict[str, object]:
     return {"entries": sorted(actual_names), "contents": contents}
 
 
+def verify_authenticated_download(
+    base_url: str,
+    access_token: str,
+    relative_path: str,
+    expected: bytes,
+) -> dict[str, object]:
+    url = f"{base_url}/api/download?{urlencode({'path': relative_path})}"
+    auth_headers = {"X-Lanparcel-Token": access_token}
+    status, headers, full_body = http_request(url, headers=auth_headers)
+    check(status == 200, f"authenticated download returned HTTP {status}")
+    check(full_body == expected, "authenticated download bytes differed from the source fixture")
+    etag = headers.get("ETag", "")
+    expected_etag = f'"{hashlib.sha256(expected).hexdigest()}"'
+    check(etag == expected_etag, f"authenticated download ETag differed: {etag!r}")
+    check(len(full_body) > 1, "range fixture must contain at least two bytes")
+
+    split_at = len(full_body) // 2
+    ranges = ((0, split_at - 1), (split_at, len(full_body) - 1))
+    chunks: list[bytes] = []
+    content_ranges: list[str] = []
+    for start, end in ranges:
+        range_status, range_headers, range_body = http_request(
+            url,
+            headers={
+                **auth_headers,
+                "Range": f"bytes={start}-{end}",
+                "If-Range": etag,
+            },
+        )
+        expected_content_range = f"bytes {start}-{end}/{len(full_body)}"
+        check(range_status == 206, f"authenticated range request returned HTTP {range_status}")
+        check(
+            range_headers.get("Content-Range") == expected_content_range,
+            "authenticated range Content-Range differed: "
+            f"{range_headers.get('Content-Range')!r}",
+        )
+        check(len(range_body) == end - start + 1, "authenticated range body had an incorrect length")
+        chunks.append(range_body)
+        content_ranges.append(expected_content_range)
+
+    reconstructed = b"".join(chunks)
+    check(reconstructed == full_body, "authenticated range responses did not reconstruct the full file")
+    digest = hashlib.sha256(reconstructed).hexdigest()
+    check(digest == hashlib.sha256(expected).hexdigest(), "authenticated range SHA-256 differed")
+    return {
+        "status": status,
+        "etag": etag,
+        "rangeStatuses": [206, 206],
+        "contentRanges": content_ranges,
+        "bytes": len(reconstructed),
+        "sha256": digest,
+    }
+
+
 def load_playwright():
     try:
         from playwright.sync_api import sync_playwright
@@ -398,7 +457,12 @@ def verify_denied_share(
     }
 
 
-def force_expiry(manifest_path: Path, share_id: str, log: RunLog) -> None:
+def force_expiry(
+    manifest_path: Path,
+    share_id: str,
+    expected_expiration: datetime,
+    log: RunLog,
+) -> None:
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -407,10 +471,9 @@ def force_expiry(manifest_path: Path, share_id: str, log: RunLog) -> None:
     entry = manifest.get(share_id)
     check(isinstance(entry, dict), "expiring share was absent from the share manifest")
     expiration = parse_timestamp(entry.get("expiresAt"), "manifest expiration")
-    remaining = expiration - datetime.now(timezone.utc)
     check(
-        timedelta(minutes=9) < remaining < timedelta(minutes=11),
-        "share API did not create a real ten-minute share",
+        expiration == expected_expiration,
+        "manifest expiration differed from the ten-minute share API response",
     )
     entry["expiresAt"] = (
         datetime.now(timezone.utc) - timedelta(minutes=1)
@@ -470,6 +533,12 @@ def run_smoke(
         revoked_share = create_share(
             base_url, access_token, (SELECTED_PATHS[0],), expires_in="24h"
         )
+        authenticated_download_result = verify_authenticated_download(
+            base_url,
+            access_token,
+            SELECTED_PATHS[0],
+            FIXTURES[SELECTED_PATHS[0]],
+        )
         expiring_at = parse_timestamp(expiring_share.get("expiresAt"), "short-lived share expiration")
         remaining = expiring_at - datetime.now(timezone.utc)
         check(
@@ -477,6 +546,7 @@ def run_smoke(
             "share API did not return an expiration approximately ten minutes away",
         )
         log.write("created the main, expiring, and revocation-test shares")
+        log.write("verified authenticated full-file and ranged downloads")
 
         sync_playwright = load_playwright()
         browser_path = browser_executable()
@@ -556,6 +626,33 @@ def run_smoke(
                             sum(name.endswith("说明.txt") for name in displayed_names) == 2,
                             "public share did not show two identical basenames in separate directories",
                         )
+                        single_file = SELECTED_PATHS[0]
+                        single_index = list(FIXTURES).index(single_file)
+                        single_row = file_rows.nth(single_index)
+                        single_link = single_row.get_by_role(
+                            "link", name=f"下载 {single_file}"
+                        )
+                        with page.expect_download() as single_download_event:
+                            single_link.click()
+                        single_download = single_download_event.value
+                        expected_single_name = single_file.rsplit("/", 1)[-1]
+                        check(
+                            single_download.suggested_filename == expected_single_name,
+                            "single-file download filename differed: "
+                            f"{single_download.suggested_filename}",
+                        )
+                        single_path = artifacts_directory / "single-selected-file.txt"
+                        single_download.save_as(single_path)
+                        check(single_download.failure() is None, "single-file browser download failed")
+                        check(
+                            single_path.read_bytes() == FIXTURES[single_file],
+                            "single-file browser download bytes differed from the source fixture",
+                        )
+                        single_download_result = {
+                            "filename": single_download.suggested_filename,
+                            "bytes": single_path.stat().st_size,
+                            "sha256": hashlib.sha256(single_path.read_bytes()).hexdigest(),
+                        }
                         queue_empty = page.locator("#share-queue-empty")
                         queue_empty.wait_for(state="visible")
                         page.screenshot(
@@ -616,7 +713,12 @@ def run_smoke(
             stop_server(server, log)
             server = None
 
-        force_expiry(share_directory / ".lanparcel" / "qr-shares.json", str(expiring_share["shareId"]), log)
+        force_expiry(
+            share_directory / ".lanparcel" / "qr-shares.json",
+            str(expiring_share["shareId"]),
+            expiring_at,
+            log,
+        )
         server, access_url = start_server(binary_path, share_directory, log)
         base_url, access_token = access_details(access_url)
         expired_result = verify_denied_share(
@@ -648,6 +750,8 @@ def run_smoke(
             "duplicateBasename": "说明.txt",
             "archiveFilename": archive_download.suggested_filename,
             "archive": archive_result,
+            "singleFileDownload": single_download_result,
+            "authenticatedDownload": authenticated_download_result,
             "sourceSha256Before": source_hashes_before,
             "sourceSha256After": source_hashes_after,
             "sourceFilesUnchanged": True,
