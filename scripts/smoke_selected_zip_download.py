@@ -177,10 +177,18 @@ def run_browser_checks(share_directory: Path, binary_path: Path, artifacts_direc
             )
             operation_log = ["Opened the authenticated file browser."]
 
-            root_file.check()
-            assert page.locator("#selection-empty-hint").is_hidden(), (
-                "empty-selection prompt should hide after selecting a file"
+            download_notice = page.locator("#selection-download-notice")
+            assert download_notice.is_visible(), "ZIP download notice should be visible"
+            download_notice_text = download_notice.inner_text()
+            assert "不继承单文件下载的断点进度" in download_notice_text, (
+                "ZIP download notice should explain that single-file resume progress is not reused"
             )
+            empty_selection_prompt = page.locator("#selection-empty-hint")
+            assert empty_selection_prompt.is_visible(), "empty-selection prompt should be visible initially"
+
+            root_file.check()
+            assert download_notice.is_visible(), "ZIP download notice should stay visible after selecting a file"
+            assert empty_selection_prompt.is_hidden(), "empty-selection prompt should hide after selecting a file"
             assert page.locator("#zip-hint").is_visible(), "minimum-selection hint should show for one file"
             assert "至少两个文件" in page.locator("#zip-hint").inner_text(), (
                 "minimum-selection hint text is incorrect"
@@ -216,13 +224,12 @@ def run_browser_checks(share_directory: Path, binary_path: Path, artifacts_direc
             operation_log.append("Downloaded ZIP; verified selected paths, directory prefixes, exclusions, and SHA-256 hashes.")
 
             page.locator("#clear-selection").click()
-            empty_selection_prompt = page.locator("#selection-empty-hint")
-            empty_selection_visible = empty_selection_prompt.is_visible()
-            assert empty_selection_visible, "empty-selection prompt should be visible"
+            assert download_notice.is_visible(), "ZIP download notice should stay visible after clearing selection"
+            assert empty_selection_prompt.is_visible(), "empty-selection prompt should return after clearing selection"
+            assert page.locator("#download-zip").is_disabled(), "ZIP button should disable with no selection"
             empty_selection_text = empty_selection_prompt.inner_text().strip()
             assert empty_selection_text, "empty-selection prompt should have explanatory text"
-            assert page.locator("#download-zip").is_disabled(), "ZIP button should disable with no selection"
-            operation_log.append("Cleared selection; explicit empty-selection prompt appeared and ZIP remained unavailable.")
+            operation_log.append("Cleared selection; empty-selection prompt returned and ZIP remained unavailable.")
 
             page.locator("#breadcrumbs button").first.click()
             page.locator('#file-rows input[data-path="根目录保留.txt"]').wait_for()
@@ -274,8 +281,12 @@ def run_browser_checks(share_directory: Path, binary_path: Path, artifacts_direc
             return {
                 "selectedFiles": list(SELECTED_PATHS),
                 "archive": archive_result,
+                "selectionDownloadNotice": {
+                    "visible": download_notice.is_visible(),
+                    "text": download_notice_text,
+                },
                 "emptySelectionPrompt": {
-                    "visible": empty_selection_visible,
+                    "visible": empty_selection_prompt.is_visible(),
                     "text": empty_selection_text,
                 },
                 "minimumSelectionHint": {
