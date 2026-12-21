@@ -1,0 +1,262 @@
+++ gofmt -l .
++ test -z ''
++ go vet ./...
++ go test ./...
+ok  	github.com/zhyzx35607/lanparcel	(cached)
+?   	github.com/zhyzx35607/lanparcel/file_expiration	[no test files]
+ok  	github.com/zhyzx35607/lanparcel/internal/e2e	9.611s
+ok  	github.com/zhyzx35607/lanparcel/internal/server	0.815s
+ok  	github.com/zhyzx35607/lanparcel/qr_share	12.492s
+ok  	github.com/zhyzx35607/lanparcel/recent_transfers	0.215s
+ok  	github.com/zhyzx35607/lanparcel/text_transfer	0.078s
+?   	github.com/zhyzx35607/lanparcel/webui	[no test files]
++ go test ./internal/e2e -run '^TestTransferE2E$' -count=1
+ok  	github.com/zhyzx35607/lanparcel/internal/e2e	9.277s
++ npm ci
+
+added 2 packages, and audited 3 packages in 3s
+
+found 0 vulnerabilities
++ npx playwright install --with-deps chromium
+Installing dependencies...
+Hit:1 https://dl.google.com/linux/chrome-stable/deb stable InRelease
+Hit:2 http://archive.ubuntu.com/ubuntu noble InRelease
+Hit:3 http://security.ubuntu.com/ubuntu noble-security InRelease
+Hit:4 http://archive.ubuntu.com/ubuntu noble-updates InRelease
+Hit:5 http://archive.ubuntu.com/ubuntu noble-backports InRelease
+Hit:6 https://deb.nodesource.com/node_22.x nodistro InRelease
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+libasound2t64 is already the newest version (1.2.11-1ubuntu0.6).
+libatk-bridge2.0-0t64 is already the newest version (2.52.0-1build1).
+libatk1.0-0t64 is already the newest version (2.52.0-1build1).
+libatspi2.0-0t64 is already the newest version (2.52.0-1build1).
+libcairo2 is already the newest version (1.18.0-3build1).
+libcups2t64 is already the newest version (2.4.7-1.2ubuntu7.17).
+libdbus-1-3 is already the newest version (1.14.10-4ubuntu4.2).
+libdrm2 is already the newest version (2.4.125-1ubuntu0.1~24.04.2).
+libgbm1 is already the newest version (25.2.8-0ubuntu0.24.04.5).
+libglib2.0-0t64 is already the newest version (2.80.0-6ubuntu3.10).
+libnspr4 is already the newest version (2:4.35-1.1build1).
+libnss3 is already the newest version (2:3.98-1ubuntu0.3).
+libpango-1.0-0 is already the newest version (1.52.1+ds-1ubuntu0.24.04.1).
+libx11-6 is already the newest version (2:1.8.7-1ubuntu0.1).
+libxcb1 is already the newest version (1.15-1ubuntu2).
+libxcomposite1 is already the newest version (1:0.4.5-1build3).
+libxdamage1 is already the newest version (1:1.1.6-1build1).
+libxext6 is already the newest version (2:1.3.4-1build2).
+libxfixes3 is already the newest version (1:6.0.0-2build1).
+libxkbcommon0 is already the newest version (1.6.0-1build1).
+libxrandr2 is already the newest version (2:1.5.2-2build1).
+xvfb is already the newest version (2:21.1.12-1ubuntu1.9).
+fonts-noto-color-emoji is already the newest version (2.047-0ubuntu0.24.04.1).
+fonts-unifont is already the newest version (1:15.1.01-1build1).
+libfontconfig1 is already the newest version (2.15.0-1.1ubuntu2).
+libfreetype6 is already the newest version (2.13.2+dfsg-1ubuntu0.2).
+xfonts-cyrillic is already the newest version (1:1.0.5+nmu1).
+xfonts-scalable is already the newest version (1:1.0.3-1.3).
+fonts-liberation is already the newest version (1:2.1.5-3).
+fonts-ipafont-gothic is already the newest version (00303-21ubuntu1).
+fonts-wqy-zenhei is already the newest version (0.9.45-8).
+fonts-tlwg-loma-otf is already the newest version (1:0.7.3-1).
+fonts-freefont-ttf is already the newest version (20211204+svn4273-2).
+The following packages were automatically installed and are no longer required:
+  gyp handlebars libcares2 libjs-async libjs-events libjs-inherits
+  libjs-is-typedarray libjs-prettify libjs-regenerate libjs-source-map
+  libjs-sprintf-js libjs-typedarray-to-buffer libre2-10 libssl-dev libuv1-dev
+  node-abbrev node-ampproject-remapping node-ansi-escapes node-ansi-regex
+  node-ansi-styles node-aproba node-are-we-there-yet node-argparse node-arrify
+  node-async node-async-each node-auto-bind
+  node-babel-plugin-add-module-exports node-babel7-runtime node-balanced-match
+  node-base64-js node-binary-extensions node-brace-expansion node-busboy
+  node-camelcase node-caniuse-lite node-chownr node-chrome-trace-event
+  node-ci-info node-cjs-module-lexer node-cli-boxes node-cli-cursor node-clone
+  node-clone-deep node-collection-visit node-color-convert node-color-name
+  node-colors node-commander node-commondir node-concat-stream
+  node-console-control-strings node-convert-source-map node-core-js
+  node-core-js-pure node-core-util-is node-data-uri-to-buffer
+  node-decompress-response node-deep-is node-defaults node-define-property
+  node-delegates node-depd node-diff node-electron-to-chromium node-encoding
+  node-end-of-stream node-err-code node-error-ex node-es-module-lexer
+  node-escape-string-regexp node-eslint-utils node-eslint-visitor-keys
+  node-esquery node-estraverse node-esutils node-events node-fancy-log
+  node-fast-deep-equal node-fast-levenshtein node-fetch node-find-up
+  node-flatted node-for-in node-for-own node-foreground-child
+  node-fs-readdir-recursive node-fs-write-stream-atomic node-fs.realpath
+  node-function-bind node-functional-red-black-tree node-get-caller-file
+  node-get-stream node-get-value node-glob node-globals node-got
+  node-graceful-fs node-growl node-has-flag node-has-unicode node-has-value
+  node-has-values node-hosted-git-info node-iconv-lite node-ieee754 node-iferr
+  node-imurmurhash node-indent-string node-inflight node-inherits node-ini
+  node-interpret node-ip node-ip-regex node-is-arrayish node-is-binary-path
+  node-is-buffer node-is-descriptor node-is-extendable node-is-extglob
+  node-is-path-cwd node-is-plain-obj node-is-plain-object node-is-stream
+  node-is-typedarray node-is-windows node-isarray node-isexe node-isobject
+  node-js-tokens node-jsesc node-json-buffer node-json-parse-better-errors
+  node-json-schema node-json-schema-traverse node-json-stable-stringify
+  node-jsonify node-jsonparse node-kind-of node-levn node-loader-runner
+  node-locate-path node-lodash-packages node-log-driver node-lowercase-keys
+  node-lru-cache node-map-visit node-memfs node-merge-stream
+  node-mimic-response node-minimatch node-minimist node-minipass
+  node-mixin-deep node-mute-stream node-n3 node-negotiator node-neo-async
+  node-npm-run-path node-object-inspect node-object-visit node-once
+  node-optimist node-optionator node-osenv node-p-cancelable node-p-limit
+  node-p-locate node-p-map node-pascalcase node-path-dirname node-path-exists
+  node-path-is-absolute node-path-is-inside node-path-type node-pify
+  node-pkg-dir node-postcss-value-parser node-prelude-ls
+  node-process-nextick-args node-promise-inflight node-promise-retry
+  node-promzard node-prr node-pump node-punycode node-quick-lru
+  node-randombytes node-read node-readable-stream node-rechoir node-regenerate
+  node-regenerate-unicode-properties node-regenerator-runtime
+  node-regenerator-transform node-regexpp node-regjsgen node-repeat-string
+  node-require-directory node-require-from-string node-resolve
+  node-resolve-cwd node-resolve-from node-restore-cursor node-resumer
+  node-retry node-run-queue node-safe-buffer node-sellside-emitter
+  node-serialize-javascript node-set-blocking node-set-immediate-shim
+  node-shebang-command node-shebang-regex node-shell-quote node-signal-exit
+  node-slash node-slice-ansi node-source-list-map node-source-map
+  node-source-map-support node-spdx-correct node-spdx-exceptions
+  node-spdx-expression-parse node-spdx-license-ids node-sprintf-js node-ssri
+  node-stack-utils node-string-decoder node-strip-bom node-strip-json-comments
+  node-supports-color node-tapable node-terser node-text-table node-through
+  node-time-stamp node-to-fast-properties node-tslib node-type-check
+  node-typedarray node-typedarray-to-buffer node-undici
+  node-unicode-canonical-property-names-ecmascript
+  node-unicode-match-property-value-ecmascript
+  node-unicode-property-aliases-ecmascript node-unique-filename
+  node-unset-value node-uri-js node-util-deprecate node-uuid node-v8flags
+  node-validate-npm-package-license node-wcwidth.js node-webpack-sources
+  node-wordwrap node-wrappy node-write-file-atomic node-xtend node-y18n
+  node-yallist node-yaml
+Use 'apt autoremove' to remove them.
+0 upgraded, 0 newly installed, 0 to remove and 128 not upgraded.
++ python3 -m venv /tmp/lprun/browser-smoke-venv
++ /tmp/lprun/browser-smoke-venv/bin/python -m pip install --disable-pip-version-check playwright==1.65.2
+Looking in indexes: https://mirrors.aliyun.com/pypi/simple/
+Collecting playwright==1.65.2
+  Using cached https://mirrors.aliyun.com/pypi/packages/de/c3/2fc4b7da0496401ecf35c3fba50235e7f2cdbe141b42be83eb2d93f08fc5/playwright-1.65.2-py3-none-manylinux1_x86_64.whl (53.5 MB)
+Collecting greenlet<4.0.0,>=3.1.1 (from playwright==1.65.2)
+  Using cached https://mirrors.aliyun.com/pypi/packages/66/6a/1594f3869c57c149abdb380492529e04d4c0229b5e4d79572c5bd0aaa673/greenlet-3.5.6-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl (621 kB)
+Installing collected packages: greenlet, playwright
+Successfully installed greenlet-3.5.6 playwright-1.65.2
+++ node -e 'process.stdout.write(require("playwright").chromium.executablePath())'
++ PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome
++ /tmp/lprun/browser-smoke-venv/bin/python scripts/smoke_selected_files_zip.py
+{
+  "fixtureFiles": [
+    "项目甲/资料/说明.txt",
+    "项目乙/资料/说明.txt",
+    "项目甲/资料/不应下载.bin",
+    "未选中目录/机密.txt"
+  ],
+  "emptyQueue": {
+    "prompt": "尚未选择文件，请勾选下方文件后下载。",
+    "downloadDisabled": true
+  },
+  "originalSingleFileDownload": {
+    "filename": "说明.txt",
+    "bytes": 40,
+    "byteIdenticalToSource": true,
+    "sha256": "20306320ac9102ab08a716c3c55972356c56a81ff10be36afb1011a9618369d9"
+  },
+  "queuedSingleFileDownload": {
+    "filename": "说明.txt",
+    "bytes": 40,
+    "byteIdenticalToSource": true,
+    "sha256": "20306320ac9102ab08a716c3c55972356c56a81ff10be36afb1011a9618369d9"
+  },
+  "selectedFiles": [
+    "项目甲/资料/说明.txt",
+    "项目乙/资料/说明.txt"
+  ],
+  "sourceFilesUnchanged": true,
+  "sourceSha256": {
+    "项目甲/资料/说明.txt": "20306320ac9102ab08a716c3c55972356c56a81ff10be36afb1011a9618369d9",
+    "项目乙/资料/说明.txt": "4ba41e9a7bab54ff49c742fb740586a12aecd00e52494597be75fe301591a5a6",
+    "项目甲/资料/不应下载.bin": "f01275fa18e74a1c849e975137851733beb5dfe2afc666296fb08dbdead2ee93",
+    "未选中目录/机密.txt": "1b6ac97c17f9a5cac6ed27604bf4948fe3fc1795e62554eba991a32e8ef82a9b"
+  },
+  "archiveFilename": "公开分享-选中文件.zip",
+  "archive": {
+    "entries": [
+      "项目乙/资料/说明.txt",
+      "项目甲/资料/说明.txt"
+    ],
+    "contents": {
+      "项目甲/资料/说明.txt": {
+        "bytes": 40,
+        "byteIdenticalToSource": true,
+        "sha256": "20306320ac9102ab08a716c3c55972356c56a81ff10be36afb1011a9618369d9"
+      },
+      "项目乙/资料/说明.txt": {
+        "bytes": 29,
+        "byteIdenticalToSource": true,
+        "sha256": "4ba41e9a7bab54ff49c742fb740586a12aecd00e52494597be75fe301591a5a6"
+      }
+    }
+  },
+  "missingSelectedFile": {
+    "httpStatus": 404,
+    "queueError": "404 page not found"
+  },
+  "browserPageErrors": [],
+  "browserConsoleErrors": [],
+  "expectedMissingFileConsoleErrors": [
+    "Failed to load resource: the server responded with a status of 404 (Not Found) (http://127.0.0.1:35439/api/public-share/[redacted]/zip)"
+  ],
+  "http5xxResponses": [],
+  "screenshots": [
+    "/tmp/lpt/lanparcel-selected-files-zip-aqb51v95/empty-queue.png",
+    "/tmp/lpt/lanparcel-selected-files-zip-aqb51v95/selected-queue.png",
+    "/tmp/lpt/lanparcel-selected-files-zip-aqb51v95/selected-missing-file-error.png"
+  ],
+  "artifactsDirectory": "/tmp/lpt/lanparcel-selected-files-zip-aqb51v95",
+  "evidence": "/tmp/lpt/lanparcel-selected-files-zip-aqb51v95/evidence.json"
+}
+++ node -e 'process.stdout.write(require("playwright").chromium.executablePath())'
++ PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome
++ /tmp/lprun/browser-smoke-venv/bin/python scripts/smoke_text_preview.py --evidence-dir /tmp/lprun/text-preview-evidence
+文本预览冒烟验证通过；运行记录和截图已保存。
+++ node -e 'process.stdout.write(require("playwright").chromium.executablePath())'
++ PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome
++ /tmp/lprun/browser-smoke-venv/bin/python scripts/smoke_lanparcel_current_download_ci.py
+{"browser": {"console_errors": 0, "engine": "Chromium", "http_5xx_responses": 0, "page_errors": 0}, "share_creation_http_status": 201, "single_file": {"bytes": 49, "content_verified": true, "name": "会议记录.txt", "sha256": "4402f143e2c5ec85fe9e9b4691aadc8a922ab638d69d9ea5cd74ef1bea215d21"}, "zip": {"content_verified": true, "entries": [{"bytes": 24, "name": "项目乙/批量/原始数据.bin", "sha256": "84af4332e0aab0aee41eda8cf09c2d42f4159188027d5281ece36bd5305accce"}, {"bytes": 33, "name": "项目乙/批量/说明.txt", "sha256": "c6b3305c267ccfb46b0c3cd9e84f18e979f8626aad0b225e83bf43046823eb90"}], "name": "多选文件-下载验证.zip"}}
++ python3 scripts/smoke_share_qr.py
+{
+  "sharePage": "opened from the uploaded short URL",
+  "renderedQRCode": "decoded and matches current share URL",
+  "displayedAddress": "matches current share URL",
+  "clipboardAddress": "matches current share URL",
+  "fileList": "one uploaded file shown",
+  "browserDownload": "matches uploaded file",
+  "httpDownload": "matches uploaded file",
+  "shareURL": "http://127.0.0.1:43471/s/[redacted]",
+  "workbenchToken": "redacted"
+}
++ npm run test:share-lifecycle
+
+> test:share-lifecycle
+> node scripts/verify-expiring-share.mjs
+
+{
+  "shareExpiry": "2026-12-21T07:56:53.311544053Z",
+  "beforeExpiry": "10 分钟分享详情与二维码可用，短链接可打开，文件可下载",
+  "textShare": "文字分享有效期内返回正文，模拟到期后正文不再返回且接收页显示失效提示",
+  "afterExpiry": "模拟到期后接收页面显示中文失效提示，详情元数据脱敏且下载接口返回 HTTP 410",
+  "downloadedFile": "临时交付.txt"
+}
++ GOOS=linux
++ GOARCH=amd64
++ go build .
++ GOOS=darwin
++ GOARCH=arm64
++ CGO_ENABLED=0
++ go build ./...
++ GOOS=windows
++ GOARCH=amd64
++ go build .
++ printf '\nALL WORKFLOW COMMANDS PASSED\n'
+
+ALL WORKFLOW COMMANDS PASSED

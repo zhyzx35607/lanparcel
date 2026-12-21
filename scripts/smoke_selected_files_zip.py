@@ -195,15 +195,18 @@ def verify_archive(archive_path: Path) -> dict[str, object]:
             set(actual_names) == expected_names,
             f"ZIP entries differ from the selected files: {actual_names}",
         )
-        hashes: dict[str, str] = {}
+        contents: dict[str, dict[str, object]] = {}
         for relative_path in SELECTED_PATHS:
             actual = archive.read(relative_path)
             expected = FIXTURES[relative_path]
+            check(actual == expected, f"ZIP content differs byte-for-byte: {relative_path}")
             actual_hash = hashlib.sha256(actual).hexdigest()
-            expected_hash = hashlib.sha256(expected).hexdigest()
-            check(actual_hash == expected_hash, f"ZIP content differs: {relative_path}")
-            hashes[relative_path] = actual_hash
-    return {"entries": sorted(actual_names), "sha256": hashes}
+            contents[relative_path] = {
+                "bytes": len(actual),
+                "byteIdenticalToSource": True,
+                "sha256": actual_hash,
+            }
+    return {"entries": sorted(actual_names), "contents": contents}
 
 
 def run_browser_checks(
@@ -428,10 +431,14 @@ def run_browser_checks(
                     "emptyQueue": {"prompt": empty_text, "downloadDisabled": True},
                     "originalSingleFileDownload": {
                         "filename": direct_download.suggested_filename,
+                        "bytes": len(direct_bytes),
+                        "byteIdenticalToSource": True,
                         "sha256": direct_hash,
                     },
                     "queuedSingleFileDownload": {
                         "filename": single_download.suggested_filename,
+                        "bytes": len(single_bytes),
+                        "byteIdenticalToSource": True,
                         "sha256": single_hash,
                     },
                     "selectedFiles": list(SELECTED_PATHS),

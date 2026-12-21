@@ -1,0 +1,70 @@
+{
+  "fixtureFiles": [
+    "项目甲/资料/说明.txt",
+    "项目乙/资料/说明.txt",
+    "项目甲/资料/不应下载.bin",
+    "未选中目录/机密.txt"
+  ],
+  "emptyQueue": {
+    "prompt": "尚未选择文件，请勾选下方文件后下载。",
+    "downloadDisabled": true
+  },
+  "originalSingleFileDownload": {
+    "filename": "说明.txt",
+    "bytes": 40,
+    "byteIdenticalToSource": true,
+    "sha256": "20306320ac9102ab08a716c3c55972356c56a81ff10be36afb1011a9618369d9"
+  },
+  "queuedSingleFileDownload": {
+    "filename": "说明.txt",
+    "bytes": 40,
+    "byteIdenticalToSource": true,
+    "sha256": "20306320ac9102ab08a716c3c55972356c56a81ff10be36afb1011a9618369d9"
+  },
+  "selectedFiles": [
+    "项目甲/资料/说明.txt",
+    "项目乙/资料/说明.txt"
+  ],
+  "sourceFilesUnchanged": true,
+  "sourceSha256": {
+    "项目甲/资料/说明.txt": "20306320ac9102ab08a716c3c55972356c56a81ff10be36afb1011a9618369d9",
+    "项目乙/资料/说明.txt": "4ba41e9a7bab54ff49c742fb740586a12aecd00e52494597be75fe301591a5a6",
+    "项目甲/资料/不应下载.bin": "f01275fa18e74a1c849e975137851733beb5dfe2afc666296fb08dbdead2ee93",
+    "未选中目录/机密.txt": "1b6ac97c17f9a5cac6ed27604bf4948fe3fc1795e62554eba991a32e8ef82a9b"
+  },
+  "archiveFilename": "公开分享-选中文件.zip",
+  "archive": {
+    "entries": [
+      "项目乙/资料/说明.txt",
+      "项目甲/资料/说明.txt"
+    ],
+    "contents": {
+      "项目甲/资料/说明.txt": {
+        "bytes": 40,
+        "byteIdenticalToSource": true,
+        "sha256": "20306320ac9102ab08a716c3c55972356c56a81ff10be36afb1011a9618369d9"
+      },
+      "项目乙/资料/说明.txt": {
+        "bytes": 29,
+        "byteIdenticalToSource": true,
+        "sha256": "4ba41e9a7bab54ff49c742fb740586a12aecd00e52494597be75fe301591a5a6"
+      }
+    }
+  },
+  "missingSelectedFile": {
+    "httpStatus": 404,
+    "queueError": "404 page not found"
+  },
+  "browserPageErrors": [],
+  "browserConsoleErrors": [],
+  "expectedMissingFileConsoleErrors": [
+    "Failed to load resource: the server responded with a status of 404 (Not Found) (http://127.0.0.1:33939/api/public-share/[redacted]/zip)"
+  ],
+  "http5xxResponses": [],
+  "screenshots": [
+    "/tmp/lanparcel-selected-files-zip-3qlim_hq/empty-queue.png",
+    "/tmp/lanparcel-selected-files-zip-3qlim_hq/selected-queue.png",
+    "/tmp/lanparcel-selected-files-zip-3qlim_hq/selected-missing-file-error.png"
+  ],
+  "artifactsDirectory": "/tmp/lanparcel-selected-files-zip-3qlim_hq"
+}

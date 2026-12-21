@@ -880,6 +880,22 @@ func TestPublicShareSelectedZIPRejectsMissingFileBeforeResponse(t *testing.T) {
 	}
 }
 
+func TestPublicShareTextPreviewReportsUnavailableForMissingFile(t *testing.T) {
+	root := t.TempDir()
+	handler, err := New(root, "owner-secret", webui.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	share, err := handler.(*server).shares.Create("missing preview", []qr_share.File{{Path: "missing.txt", Name: "missing.txt"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ID)+"/preview/0", nil, "", false)
+	if response.Code != http.StatusNoContent || response.Header().Get("X-Preview-Error") != "unavailable" || response.Body.Len() != 0 {
+		t.Fatalf("缺失文本文件的预览应标记 unavailable：HTTP %d，头=%v，内容=%q", response.Code, response.Header(), response.Body.Bytes())
+	}
+}
+
 func TestPublicShareSelectedZIPRejectsExpiredShareBeforeResponse(t *testing.T) {
 	root := t.TempDir()
 	handler, err := New(root, "owner-secret", webui.FS())
