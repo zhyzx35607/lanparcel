@@ -1,0 +1,6 @@
+run_exit=0
+TMPDIR_length=173
+Chromium=Playwright-pinned-full-executable
+started_utc=2026-12-21T21:36:24.686588+00:00
+finished_utc=2026-12-21T21:38:08.818130+00:00
+script_sha256=c2604c1e29286f726b5bf946aacba01ef34862f7ea3e5cacfa51e37205c58ca1

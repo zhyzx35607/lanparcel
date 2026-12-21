@@ -1,0 +1,11 @@
+step=静态检查
+started_utc=2026-12-21T21:34:14.284353+00:00
+command:
+go vet ./...
+go: downloading github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
+go: downloading github.com/makiuchi-d/gozxing v0.1.1
+go: downloading golang.org/x/xerrors v0.0.0-20200804184101-5ec99f83aff1
+go: downloading golang.org/x/text v0.3.7
+
+exit=0
+finished_utc=2026-12-21T21:34:25.704085+00:00

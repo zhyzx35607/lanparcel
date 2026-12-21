@@ -512,7 +512,7 @@ python3 -m venv "$SMOKE_VENV"
 "$SMOKE_VENV/bin/python" scripts/smoke_lanparcel_current_download_recovery.py
 ```
 
-该脚本会构建并启动独立的真实 Go 进程，通过正式 API 创建含中文文件名的临时分享，再由 Chromium 打开分享页并逐字节核对下载内容；结束分享后会确认旧下载地址返回 HTTP 410、页面不再提供文件下载，并保存分享页与结束页截图。运行日志、摘要和截图默认保存在 `$TMPDIR/lanparcel-current-download-recovery-evidence`；可用 `--evidence-dir <目录>` 指定位置。运行前需准备可用 Chromium；如 Playwright 未自动找到浏览器，可设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向已有 Chromium。脚本不会安装浏览器，构建、浏览器启动或任何断言失败都会以非零状态退出。
+该脚本会构建并启动独立的真实 Go 进程，通过正式 API 创建含中文文件名的临时分享，再由 Chromium 打开分享页并逐字节核对下载内容；结束分享后会确认旧下载地址返回 HTTP 410、页面不再提供文件下载，并保存分享页与结束页截图。运行日志、摘要和截图默认保存在 `$TMPDIR/lanparcel-current-download-recovery-evidence`；可用 `--evidence-dir <目录>` 指定位置。在 POSIX 系统且 `/tmp` 可写时，仅 Chromium 子进程的临时文件和独立浏览器配置使用短 `/tmp` 路径，避免长 `TMPDIR` 导致单实例套接字超长；业务样本和证据位置不变，浏览器退出后清理独立配置。运行前需准备可用 Chromium；如 Playwright 未自动找到浏览器，可设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向已有 Chromium。脚本不会安装浏览器，构建、浏览器启动或任何断言失败都会以非零状态退出。
 
 验证分享页文本预览和原文件下载，可运行：
 

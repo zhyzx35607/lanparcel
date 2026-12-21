@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -230,6 +232,55 @@ def create_share(
     return share_id, owner_token, share_url
 
 
+def browser_profile_directory() -> Path:
+    if os.name != "nt":
+        short_root = Path("/tmp")
+        if short_root.is_dir() and os.access(short_root, os.W_OK):
+            return Path(tempfile.mkdtemp(prefix="lp-browser-", dir=short_root))
+    return Path(tempfile.mkdtemp(prefix="lp-browser-"))
+
+
+@contextmanager
+def launch_browser_context(playwright: object, log: RunLog):
+    executable_path = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+    browser_options: dict[str, object] = {
+        "headless": True,
+        "accept_downloads": True,
+        "viewport": {"width": 390, "height": 844},
+    }
+    if os.name != "nt":
+        short_temp_root = Path("/tmp")
+        if short_temp_root.is_dir() and os.access(short_temp_root, os.W_OK):
+            browser_environment = os.environ.copy()
+            browser_environment["TMPDIR"] = str(short_temp_root)
+            browser_environment["TMP"] = str(short_temp_root)
+            browser_environment["TEMP"] = str(short_temp_root)
+            browser_options["env"] = browser_environment
+    if executable_path:
+        browser_path = Path(executable_path).expanduser()
+        check(browser_path.is_file() and os.access(browser_path, os.X_OK), "指定的 Chromium 不可执行")
+        log.redactor.add_path(browser_path)
+        browser_options["executable_path"] = executable_path
+
+    profile_directory = browser_profile_directory()
+    log.redactor.add_path(profile_directory)
+    context = None
+    try:
+        try:
+            context = playwright.chromium.launch_persistent_context(
+                user_data_dir=str(profile_directory), **browser_options
+            )
+        except Exception as error:
+            raise SmokeCheckError(f"无法启动 Chromium：{log.redactor.clean(error)}") from error
+        yield context
+    finally:
+        try:
+            if context is not None:
+                context.close()
+        finally:
+            shutil.rmtree(profile_directory, ignore_errors=True)
+
+
 def verify_browser_download(
     share_url: str,
     work_directory: Path,
@@ -241,86 +292,66 @@ def verify_browser_download(
     except ImportError as error:
         raise SmokeCheckError("缺少 Python Playwright 依赖；浏览器验证未运行") from error
 
-    executable_path = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
-    if executable_path:
-        browser_path = Path(executable_path).expanduser()
-        check(browser_path.is_file() and os.access(browser_path, os.X_OK), "指定的 Chromium 不可执行")
-        log.redactor.add_path(browser_path)
-
     with sync_playwright() as playwright:
-        browser_options: dict[str, object] = {"headless": True}
-        if executable_path:
-            browser_options["executable_path"] = executable_path
-        try:
-            browser = playwright.chromium.launch(**browser_options)
-        except Exception as error:
-            raise SmokeCheckError(f"无法启动 Chromium：{log.redactor.clean(error)}") from error
-        try:
-            context = browser.new_context(accept_downloads=True, viewport={"width": 390, "height": 844})
-            try:
-                page = context.new_page()
-                console_errors: list[str] = []
-                page_errors: list[str] = []
-                http_errors: list[int] = []
-                page.on(
-                    "console",
-                    lambda message: console_errors.append(log.redactor.clean(message.text))
-                    if message.type == "error"
-                    else None,
-                )
-                page.on("pageerror", lambda error: page_errors.append(log.redactor.clean(error)))
-                page.on(
-                    "response",
-                    lambda response: http_errors.append(response.status)
-                    if response.status >= 500
-                    else None,
-                )
-                page.goto(share_url, wait_until="networkidle", timeout=REQUEST_TIMEOUT_SECONDS * 1000)
-                rows = page.locator("#public-share-files .public-share-file")
-                rows.first.wait_for(state="visible", timeout=REQUEST_TIMEOUT_SECONDS * 1000)
-                check(rows.count() == 1, "分享页没有恰好展示一个中文样本文件")
-                displayed_name = page.locator(
-                    "#public-share-files .public-share-file-info strong"
-                ).first.inner_text()
-                check(displayed_name == FILENAME, "分享页文件名与中文样本不一致")
-                page.screenshot(
-                    path=str(evidence_directory / "screenshots" / "01-share-page.png"),
-                    full_page=True,
-                )
-                log.write("Chromium 已打开真实分享页并保存页面截图")
+        with launch_browser_context(playwright, log) as context:
+            context.set_default_timeout(REQUEST_TIMEOUT_SECONDS * 1000)
+            page = context.new_page()
+            console_errors: list[str] = []
+            page_errors: list[str] = []
+            http_errors: list[int] = []
+            page.on(
+                "console",
+                lambda message: console_errors.append(log.redactor.clean(message.text))
+                if message.type == "error"
+                else None,
+            )
+            page.on("pageerror", lambda error: page_errors.append(log.redactor.clean(error)))
+            page.on(
+                "response",
+                lambda response: http_errors.append(response.status)
+                if response.status >= 500
+                else None,
+            )
+            page.goto(share_url, wait_until="networkidle", timeout=REQUEST_TIMEOUT_SECONDS * 1000)
+            rows = page.locator("#public-share-files .public-share-file")
+            rows.first.wait_for(state="visible", timeout=REQUEST_TIMEOUT_SECONDS * 1000)
+            check(rows.count() == 1, "分享页没有恰好展示一个中文样本文件")
+            displayed_name = page.locator(
+                "#public-share-files .public-share-file-info strong"
+            ).first.inner_text()
+            check(displayed_name == FILENAME, "分享页文件名与中文样本不一致")
+            page.screenshot(
+                path=str(evidence_directory / "screenshots" / "01-share-page.png"),
+                full_page=True,
+            )
+            log.write("Chromium 已打开真实分享页并保存页面截图")
 
-                download_link = page.get_by_role("link", name=f"下载 {FILENAME}")
-                with page.expect_download(timeout=REQUEST_TIMEOUT_SECONDS * 1000) as download_event:
-                    download_link.click()
-                download = download_event.value
-                expected_filename = PurePosixPath(FILENAME).name
-                check(download.suggested_filename == expected_filename, "浏览器下载的中文文件名不匹配")
-                downloaded_path = work_directory / "downloaded-sample"
-                download.save_as(downloaded_path)
-                check(download.failure() is None, "浏览器报告下载失败")
-                downloaded_bytes = downloaded_path.read_bytes()
-                check(downloaded_bytes == FIXTURE, "下载文件与源样本逐字节不一致")
-                check(not console_errors, f"浏览器 console.error 数量为 {len(console_errors)}")
-                check(not page_errors, f"浏览器 pageerror 数量为 {len(page_errors)}")
-                check(not http_errors, f"浏览器收到 HTTP 5xx 数量为 {len(http_errors)}")
-                log.write(
-                    f"浏览器下载已通过：文件名匹配，逐字节一致，共 {len(downloaded_bytes)} 字节"
-                )
-                return {
-                    "engine": "Chromium",
-                    "filename": expected_filename,
-                    "bytes": len(downloaded_bytes),
-                    "sha256": hashlib.sha256(downloaded_bytes).hexdigest(),
-                    "content_verified_byte_for_byte": True,
-                    "console_errors": len(console_errors),
-                    "page_errors": len(page_errors),
-                    "http_5xx_responses": len(http_errors),
-                    "screenshot": "screenshots/01-share-page.png",
-                }
-            finally:
-                context.close()
-        finally:
-            browser.close()
+            download_link = page.get_by_role("link", name=f"下载 {FILENAME}")
+            with page.expect_download(timeout=REQUEST_TIMEOUT_SECONDS * 1000) as download_event:
+                download_link.click()
+            download = download_event.value
+            expected_filename = PurePosixPath(FILENAME).name
+            check(download.suggested_filename == expected_filename, "浏览器下载的中文文件名不匹配")
+            downloaded_path = work_directory / "downloaded-sample"
+            download.save_as(downloaded_path)
+            check(download.failure() is None, "浏览器报告下载失败")
+            downloaded_bytes = downloaded_path.read_bytes()
+            check(downloaded_bytes == FIXTURE, "下载文件与源样本逐字节不一致")
+            check(not console_errors, f"浏览器 console.error 数量为 {len(console_errors)}")
+            check(not page_errors, f"浏览器 pageerror 数量为 {len(page_errors)}")
+            check(not http_errors, f"浏览器收到 HTTP 5xx 数量为 {len(http_errors)}")
+            log.write(f"浏览器下载已通过：文件名匹配，逐字节一致，共 {len(downloaded_bytes)} 字节")
+            return {
+                "engine": "Chromium",
+                "filename": expected_filename,
+                "bytes": len(downloaded_bytes),
+                "sha256": hashlib.sha256(downloaded_bytes).hexdigest(),
+                "content_verified_byte_for_byte": True,
+                "console_errors": len(console_errors),
+                "page_errors": len(page_errors),
+                "http_5xx_responses": len(http_errors),
+                "screenshot": "screenshots/01-share-page.png",
+            }
 
 
 def get_original_download_url(
@@ -403,21 +434,10 @@ def verify_revoked_browser_page(
     except ImportError as error:
         raise SmokeCheckError("缺少 Python Playwright 依赖；浏览器验证未运行") from error
 
-    executable_path = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
-    browser_options: dict[str, object] = {"headless": True}
-    if executable_path:
-        browser_path = Path(executable_path).expanduser()
-        check(browser_path.is_file() and os.access(browser_path, os.X_OK), "指定的 Chromium 不可执行")
-        log.redactor.add_path(browser_path)
-        browser_options["executable_path"] = executable_path
-
     with sync_playwright() as playwright:
-        try:
-            browser = playwright.chromium.launch(**browser_options)
-        except Exception as error:
-            raise SmokeCheckError(f"无法启动 Chromium：{log.redactor.clean(error)}") from error
-        try:
-            page = browser.new_page(viewport={"width": 390, "height": 844})
+        with launch_browser_context(playwright, log) as context:
+            context.set_default_timeout(REQUEST_TIMEOUT_SECONDS * 1000)
+            page = context.new_page()
             page_errors: list[str] = []
             http_errors: list[int] = []
             page.on("pageerror", lambda error: page_errors.append(log.redactor.clean(error)))
@@ -454,8 +474,6 @@ def verify_revoked_browser_page(
                 "http_5xx_responses": len(http_errors),
                 "screenshot": "screenshots/02-share-revoked.png",
             }
-        finally:
-            browser.close()
 
 
 def write_fixture(share_directory: Path) -> None:
@@ -507,8 +525,6 @@ def run_recovery(evidence_directory: Path) -> dict[str, object]:
         raise SmokeCheckError(message) from error
     finally:
         stop_server(server, log)
-        import shutil
-
         shutil.rmtree(work_directory, ignore_errors=True)
 
 

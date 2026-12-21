@@ -1,0 +1,7 @@
+step=检查 Go 格式
+started_utc=2026-12-21T21:34:12.406312+00:00
+command:
+test -z "$(gofmt -l .)"
+
+exit=0
+finished_utc=2026-12-21T21:34:13.392810+00:00

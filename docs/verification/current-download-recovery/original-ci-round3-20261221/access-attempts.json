@@ -1,0 +1,80 @@
+{
+  "run_id": 50694550659,
+  "job_id": 156429236797,
+  "previously_recorded_head_sha": "161d7d9f0f204d0055cd1f1d347cc577d3fdf94d",
+  "complete_original_log_obtained": false,
+  "attempts": [
+    {
+      "resource": "job-logs",
+      "url": "https://api.github.com/repos/zhyzx35607/lanparcel/actions/jobs/156429236797/logs",
+      "started_utc": "2026-12-21T21:36:59.096392+00:00",
+      "curl_exit": 0,
+      "http_status": "403",
+      "headers": {
+        "date": "Mon, 21 Dec 2026 21:37:09 GMT",
+        "content-type": "application/json; charset=utf-8",
+        "x-ratelimit-limit": "60",
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-used": "60",
+        "x-ratelimit-reset": "1797890695"
+      },
+      "response_bytes": 280,
+      "response_sha256": "4d4ef383aba044d63db6248d0ad4163bc10318d5e539e437b20cf6244eae692a",
+      "response_excerpt_redacted": "{\"message\":\"API rate limit exceeded for [出口IP已脱敏]. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)\",\"documentation_url\":\"https://docs.github.com/rest/overview/resources-in-the-rest-api#rate-limiting\"}\n",
+      "transport_error": ""
+    },
+    {
+      "resource": "run-metadata",
+      "url": "https://api.github.com/repos/zhyzx35607/lanparcel/actions/runs/50694550659",
+      "started_utc": "2026-12-21T21:37:00.999972+00:00",
+      "curl_exit": 0,
+      "http_status": "403",
+      "headers": {
+        "date": "Mon, 21 Dec 2026 21:37:11 GMT",
+        "content-type": "application/json; charset=utf-8",
+        "x-ratelimit-limit": "60",
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-used": "60",
+        "x-ratelimit-reset": "1797890695"
+      },
+      "response_bytes": 280,
+      "response_sha256": "4d4ef383aba044d63db6248d0ad4163bc10318d5e539e437b20cf6244eae692a",
+      "response_excerpt_redacted": "{\"message\":\"API rate limit exceeded for [出口IP已脱敏]. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)\",\"documentation_url\":\"https://docs.github.com/rest/overview/resources-in-the-rest-api#rate-limiting\"}\n",
+      "transport_error": ""
+    },
+    {
+      "resource": "job-metadata",
+      "url": "https://api.github.com/repos/zhyzx35607/lanparcel/actions/jobs/156429236797",
+      "started_utc": "2026-12-21T21:37:02.420469+00:00",
+      "curl_exit": 0,
+      "http_status": "403",
+      "headers": {
+        "date": "Mon, 21 Dec 2026 21:37:13 GMT",
+        "content-type": "application/json; charset=utf-8",
+        "x-ratelimit-limit": "60",
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-used": "60",
+        "x-ratelimit-reset": "1797890695"
+      },
+      "response_bytes": 280,
+      "response_sha256": "4d4ef383aba044d63db6248d0ad4163bc10318d5e539e437b20cf6244eae692a",
+      "response_excerpt_redacted": "{\"message\":\"API rate limit exceeded for [出口IP已脱敏]. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)\",\"documentation_url\":\"https://docs.github.com/rest/overview/resources-in-the-rest-api#rate-limiting\"}\n",
+      "transport_error": ""
+    },
+    {
+      "resource": "job-page",
+      "url": "https://github.com/zhyzx35607/lanparcel/actions/runs/50694550659/job/156429236797",
+      "started_utc": "2026-12-21T21:37:05.200446+00:00",
+      "curl_exit": 0,
+      "http_status": "200",
+      "headers": {
+        "date": "Mon, 21 Dec 2026 21:37:16 GMT",
+        "content-type": "text/html; charset=utf-8"
+      },
+      "response_bytes": 162405,
+      "response_sha256": "9ff4278cd8a5f02a951f793e5b8bd8566013607e1542d718cd8558355f73fe37",
+      "response_excerpt_redacted": "Sign in to view logs",
+      "transport_error": ""
+    }
+  ]
+}

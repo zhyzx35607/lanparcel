@@ -1,0 +1,15 @@
+step=功能测试
+started_utc=2026-12-21T21:34:25.721394+00:00
+command:
+go test ./...
+ok  	github.com/zhyzx35607/lanparcel	(cached)
+?   	github.com/zhyzx35607/lanparcel/file_expiration	[no test files]
+ok  	github.com/zhyzx35607/lanparcel/internal/e2e	21.698s
+ok  	github.com/zhyzx35607/lanparcel/internal/server	3.778s
+ok  	github.com/zhyzx35607/lanparcel/qr_share	25.440s
+ok  	github.com/zhyzx35607/lanparcel/recent_transfers	0.194s
+ok  	github.com/zhyzx35607/lanparcel/text_transfer	0.231s
+?   	github.com/zhyzx35607/lanparcel/webui	[no test files]
+
+exit=0
+finished_utc=2026-12-21T21:35:41.089320+00:00

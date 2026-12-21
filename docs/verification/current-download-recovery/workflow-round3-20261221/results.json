@@ -1,0 +1,91 @@
+{
+  "source_commit": "5133fce73fa2be207531e11f84cf87a7f638482d",
+  "source_workflow": ".github/workflows/ci.yml",
+  "source_workflow_sha256": "ebbe07673b0f3b6f00b7761adf2d1d68e43b842ae3e43b539c68807ec85b2ebb",
+  "uses_skipped": [
+    "actions/checkout@v4",
+    "actions/setup-go@v5",
+    "actions/setup-node@v4",
+    "actions/upload-artifact@v4"
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "job": "test",
+      "name": "检查 Go 格式",
+      "command": "test -z \"$(gofmt -l .)\"",
+      "matrix_environment": null,
+      "exit": 0,
+      "started_utc": "2026-12-21T21:34:12.406312+00:00",
+      "finished_utc": "2026-12-21T21:34:13.392810+00:00",
+      "log": "01-test.log"
+    },
+    {
+      "number": 2,
+      "job": "test",
+      "name": "静态检查",
+      "command": "go vet ./...",
+      "matrix_environment": null,
+      "exit": 0,
+      "started_utc": "2026-12-21T21:34:14.284353+00:00",
+      "finished_utc": "2026-12-21T21:34:25.704085+00:00",
+      "log": "02-test.log"
+    },
+    {
+      "number": 3,
+      "job": "test",
+      "name": "功能测试",
+      "command": "go test ./...",
+      "matrix_environment": null,
+      "exit": 0,
+      "started_utc": "2026-12-21T21:34:25.721394+00:00",
+      "finished_utc": "2026-12-21T21:35:41.089320+00:00",
+      "log": "03-test.log"
+    },
+    {
+      "number": 4,
+      "job": "test",
+      "name": "分享链接有效期冒烟测试",
+      "command": "python3 scripts/smoke_expiring_share_link.py",
+      "matrix_environment": null,
+      "exit": 0,
+      "started_utc": "2026-12-21T21:35:41.101401+00:00",
+      "finished_utc": "2026-12-21T21:36:00.083704+00:00",
+      "log": "04-test.log"
+    },
+    {
+      "number": 5,
+      "job": "test",
+      "name": "命令行端到端传输测试",
+      "command": "go test ./internal/e2e -run '^TestTransferE2E$' -count=1",
+      "matrix_environment": null,
+      "exit": 0,
+      "started_utc": "2026-12-21T21:36:00.391853+00:00",
+      "finished_utc": "2026-12-21T21:37:00.528598+00:00",
+      "log": "05-test.log"
+    },
+    {
+      "number": 6,
+      "job": "browser-smoke",
+      "name": "安装浏览器验证依赖",
+      "command": "npm ci",
+      "matrix_environment": null,
+      "exit": 0,
+      "started_utc": "2026-12-21T21:37:00.797905+00:00",
+      "finished_utc": "2026-12-21T21:37:55.023216+00:00",
+      "log": "06-browser-smoke.log"
+    },
+    {
+      "number": 7,
+      "job": "browser-smoke",
+      "name": "安装 Chromium",
+      "command": "npx playwright install --with-deps chromium",
+      "matrix_environment": null,
+      "exit": 0,
+      "started_utc": "2026-12-21T21:37:55.204926+00:00",
+      "finished_utc": "2026-12-21T21:41:23.716814+00:00",
+      "log": "07-browser-smoke.log"
+    }
+  ],
+  "all_passed": true
+}

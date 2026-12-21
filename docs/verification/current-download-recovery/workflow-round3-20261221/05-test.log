@@ -1,0 +1,8 @@
+step=命令行端到端传输测试
+started_utc=2026-12-21T21:36:00.391853+00:00
+command:
+go test ./internal/e2e -run '^TestTransferE2E$' -count=1
+ok  	github.com/zhyzx35607/lanparcel/internal/e2e	26.715s
+
+exit=0
+finished_utc=2026-12-21T21:37:00.528598+00:00

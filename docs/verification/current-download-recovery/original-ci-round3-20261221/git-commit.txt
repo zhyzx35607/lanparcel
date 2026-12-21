@@ -1,0 +1,4 @@
+161d7d9f0f204d0055cd1f1d347cc577d3fdf94d
+10ddd525fd642bb7d6d46434a40edc8ea75ca13f
+2026-12-21T07:25:40+08:00
+feat(standalone_products): 在分享页勾选多个文件，一次下载为 ZIP (Closes #69)

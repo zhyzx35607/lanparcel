@@ -1,0 +1,11 @@
+step=安装浏览器验证依赖
+started_utc=2026-12-21T21:37:00.797905+00:00
+command:
+npm ci
+
+added 2 packages, and audited 3 packages in 51s
+
+found 0 vulnerabilities
+
+exit=0
+finished_utc=2026-12-21T21:37:55.023216+00:00
