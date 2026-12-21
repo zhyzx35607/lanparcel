@@ -50,7 +50,8 @@
     const query = normalizeFileFilter(shareFileFilter);
     if (!query) return shareFiles.map((_, index) => index);
     return shareFiles.reduce((indices, file, index) => {
-      if (normalizeFileFilter(fileName(file)).includes(query)) indices.push(index);
+      const searchableValues = [fileName(file), file.path, file.relativePath, file.relative_path];
+      if (searchableValues.some((value) => normalizeFileFilter(value).includes(query))) indices.push(index);
       return indices;
     }, []);
   }
@@ -97,7 +98,8 @@
     $('#clear-share-queue').disabled = selected.length === 0;
     const download = $('#download-share-queue');
     download.disabled = selected.length === 0 || download.dataset.busy === 'true';
-    download.textContent = selected.length > 1 ? `打包下载所选文件（${selected.length}）` : '下载所选文件';
+    const downloadLabel = selected.length > 1 ? '打包下载所选文件' : '下载所选文件';
+    download.textContent = `${downloadLabel}（${selected.length}）`;
     const checksums = $('#download-share-checksums');
     checksums.disabled = selected.length === 0 || checksums.dataset.busy === 'true';
     checksums.textContent = checksums.dataset.busy === 'true' ? '正在生成清单…' : '下载校验清单';

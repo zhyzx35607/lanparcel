@@ -946,10 +946,11 @@ func (s *server) completeResumableUpload(w http.ResponseWriter, r *http.Request,
 }
 
 type publicShareFile struct {
-	Name        string `json:"name"`
-	Size        int64  `json:"size"`
-	DownloadURL string `json:"downloadURL"`
-	PreviewURL  string `json:"previewURL,omitempty"`
+	Name         string `json:"name"`
+	RelativePath string `json:"relativePath,omitempty"`
+	Size         int64  `json:"size"`
+	DownloadURL  string `json:"downloadURL"`
+	PreviewURL   string `json:"previewURL,omitempty"`
 }
 
 type publicShareResponse struct {
@@ -1602,8 +1603,12 @@ func (s *server) shareResponse(r *http.Request, share qr_share.Share) publicShar
 	}
 	if available {
 		for i, file := range share.Files {
+			relativePath, err := cleanRel(file.Path)
+			if err != nil {
+				relativePath = ""
+			}
 			entry := publicShareFile{
-				Name: file.Name, Size: file.Size,
+				Name: file.Name, RelativePath: relativePath, Size: file.Size,
 				DownloadURL: "/api/public-share/" + share.ID + "/download/" + strconv.Itoa(i),
 			}
 			if _, supported := sharePreviewContentType(file.Name); supported {
