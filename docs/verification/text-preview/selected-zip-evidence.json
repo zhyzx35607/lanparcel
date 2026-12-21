@@ -58,12 +58,13 @@
   "browserPageErrors": [],
   "browserConsoleErrors": [],
   "expectedMissingFileConsoleErrors": [
-    "Failed to load resource: the server responded with a status of 404 (Not Found) (http://127.0.0.1:[redacted]/api/public-share/[redacted]/zip)"
+    "Failed to load resource: the server responded with a status of 404 (Not Found) (http://127.0.0.1:33939/api/public-share/[redacted]/zip)"
   ],
   "http5xxResponses": [],
   "screenshots": [
-    "empty-queue.png",
-    "selected-queue.png",
-    "selected-missing-file-error.png"
-  ]
+    "/tmp/lanparcel-selected-files-zip-3qlim_hq/empty-queue.png",
+    "/tmp/lanparcel-selected-files-zip-3qlim_hq/selected-queue.png",
+    "/tmp/lanparcel-selected-files-zip-3qlim_hq/selected-missing-file-error.png"
+  ],
+  "artifactsDirectory": "/tmp/lanparcel-selected-files-zip-3qlim_hq"
 }
