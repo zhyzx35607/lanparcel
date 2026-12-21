@@ -175,12 +175,16 @@ try {
   const text = filesByName.get('note.txt');
   assert.ok(jpeg?.previewURL, 'JPEG 分享详情没有原文件预览地址');
   assert.ok(png?.previewURL, 'PNG 分享详情没有原文件预览地址');
+  assert.ok(jpeg?.downloadURL, 'JPEG 分享详情没有原文件下载地址');
+  assert.ok(png?.downloadURL, 'PNG 分享详情没有原文件下载地址');
   assert.ok(mp3?.previewURL, 'MP3 分享详情没有原文件预览地址');
   assert.ok(text?.previewURL, '文本文件详情缺少预览地址');
   const jpegPreviewURL = new URL(jpeg.previewURL, started.url).href;
   const pngPreviewURL = new URL(png.previewURL, started.url).href;
   const mp3PreviewURL = new URL(mp3.previewURL, started.url).href;
   const textPreviewURL = new URL(text.previewURL, started.url).href;
+  const jpegDownloadURL = new URL(jpeg.downloadURL, started.url).href;
+  const pngDownloadURL = new URL(png.downloadURL, started.url).href;
 
   const visitorPage = await context.newPage();
   visitorPage.on('pageerror', (error) => pageErrors.push(redactDiagnostics(error.message)));
@@ -188,25 +192,80 @@ try {
   visitorPage.on('request', (request) => {
     if (request.url().includes('/preview/')) mediaRequests.push(request.url());
   });
-  const jpegResponsePromise = visitorPage.waitForResponse((response) => response.url() === jpegPreviewURL);
-  const pngResponsePromise = visitorPage.waitForResponse((response) => response.url() === pngPreviewURL);
   await visitorPage.goto(shareURL, { waitUntil: 'networkidle' });
+
+  assert.equal(await visitorPage.locator('#share-image-gallery').evaluate((dialog) => dialog.open), false,
+    '打开分享页时图片图库不应自动打开');
+  assert.equal(await visitorPage.locator('button[aria-label="预览 landscape.jpg"]').count(), 1,
+    'JPEG 文件没有显示预览图片按钮');
+  assert.equal(await visitorPage.locator('button[aria-label="预览 landscape.png"]').count(), 1,
+    'PNG 文件没有显示预览图片按钮');
+  assert.equal(mediaRequests.includes(jpegPreviewURL), false, '打开分享页时不应请求 JPEG 预览');
+  assert.equal(mediaRequests.includes(pngPreviewURL), false, '打开分享页时不应请求 PNG 预览');
+
+  const waitForDecodedGalleryImage = async (expectedURL) => {
+    await visitorPage.waitForFunction((expected) => {
+      const image = document.querySelector('#share-image-gallery-image');
+      return image?.complete && image.currentSrc === expected
+        && image.naturalWidth > 0 && image.naturalHeight > 0;
+    }, expectedURL, { timeout: 15_000 });
+  };
+  const jpegResponsePromise = visitorPage.waitForResponse((response) => response.url() === jpegPreviewURL, { timeout: 15_000 });
+  await visitorPage.locator('button[aria-label="预览 landscape.jpg"]').click();
   const jpegResponse = await jpegResponsePromise;
-  const pngResponse = await pngResponsePromise;
   assert.equal(jpegResponse.status(), 200, '浏览器加载 JPEG 预览失败');
   assert.equal(jpegResponse.headers()['content-type'], 'image/jpeg', 'JPEG 预览未以内嵌图片类型返回');
+  await waitForDecodedGalleryImage(jpegPreviewURL);
+  assert.equal(await visitorPage.locator('#share-image-gallery-name').textContent(), 'landscape.jpg');
+  assert.equal(await visitorPage.locator('#share-image-gallery-counter').textContent(), '1 / 2');
+  assert.equal(await visitorPage.locator('#share-image-gallery-prev').isDisabled(), true, '图库首张图片的上一张按钮应禁用');
+  assert.equal(await visitorPage.locator('#share-image-gallery-next').isDisabled(), false, '图库首张图片的下一张按钮应可用');
+  const jpegPreview = visitorPage.locator('#share-image-gallery-image');
+  const jpegDimensions = await jpegPreview.evaluate((image) => ({ width: image.naturalWidth, height: image.naturalHeight }));
+  assert.ok(jpegDimensions.width > 0 && jpegDimensions.height > 0, '分享页没有显示 JPEG 照片');
+  const galleryDownload = visitorPage.locator('#share-image-gallery-download');
+  assert.equal(await galleryDownload.evaluate((link) => link.href), jpegDownloadURL, 'JPEG 图库下载链接没有指向原文件');
+  assert.equal(await galleryDownload.getAttribute('download'), 'landscape.jpg', 'JPEG 图库下载链接没有保留原文件名');
+  const [jpegDownload] = await Promise.all([
+    visitorPage.waitForEvent('download'),
+    galleryDownload.click(),
+  ]);
+  assert.equal(jpegDownload.suggestedFilename(), 'landscape.jpg');
+  assert.deepEqual(
+    await fs.readFile(await jpegDownload.path()),
+    fixtures.find((fixture) => fixture.name === 'landscape.jpg').content,
+    'JPEG 图库下载内容与上传前不一致',
+  );
+
+  const pngResponsePromise = visitorPage.waitForResponse((response) => response.url() === pngPreviewURL, { timeout: 15_000 });
+  await visitorPage.locator('#share-image-gallery-next').click();
+  const pngResponse = await pngResponsePromise;
   assert.equal(pngResponse.status(), 200, '浏览器加载 PNG 预览失败');
   assert.equal(pngResponse.headers()['content-type'], 'image/png', 'PNG 预览未以内嵌图片类型返回');
-  const jpegPreview = visitorPage.locator('.public-share-image-preview').nth(0);
-  await visitorPage.waitForFunction(() => {
-    const images = [...document.querySelectorAll('.public-share-image-preview')];
-    return images.length === 2 && images.every((image) => image.complete && image.naturalWidth > 0 && image.naturalHeight > 0);
-  }, null, { timeout: 15_000 });
-  const jpegDimensions = await jpegPreview.evaluate((image) => ({ width: image.naturalWidth, height: image.naturalHeight }));
-  const pngPreview = visitorPage.locator('.public-share-image-preview');
-  const pngDimensions = await pngPreview.nth(1).evaluate((image) => ({ width: image.naturalWidth, height: image.naturalHeight }));
-  assert.ok(jpegDimensions.width > 0 && jpegDimensions.height > 0, '分享页没有显示 JPEG 照片');
+  await waitForDecodedGalleryImage(pngPreviewURL);
+  assert.equal(await visitorPage.locator('#share-image-gallery-name').textContent(), 'landscape.png');
+  assert.equal(await visitorPage.locator('#share-image-gallery-counter').textContent(), '2 / 2');
+  assert.equal(await visitorPage.locator('#share-image-gallery-prev').isDisabled(), false, '图库末张图片的上一张按钮应可用');
+  assert.equal(await visitorPage.locator('#share-image-gallery-next').isDisabled(), true, '图库末张图片的下一张按钮应禁用');
+  const pngDimensions = await jpegPreview.evaluate((image) => ({ width: image.naturalWidth, height: image.naturalHeight }));
   assert.ok(pngDimensions.width > 0 && pngDimensions.height > 0, '分享页没有显示 PNG 照片');
+  assert.equal(await galleryDownload.evaluate((link) => link.href), pngDownloadURL, 'PNG 图库下载链接没有指向原文件');
+  assert.equal(await galleryDownload.getAttribute('download'), 'landscape.png', 'PNG 图库下载链接没有保留原文件名');
+  const [pngDownload] = await Promise.all([
+    visitorPage.waitForEvent('download'),
+    galleryDownload.click(),
+  ]);
+  assert.equal(pngDownload.suggestedFilename(), 'landscape.png');
+  assert.deepEqual(
+    await fs.readFile(await pngDownload.path()),
+    fixtures.find((fixture) => fixture.name === 'landscape.png').content,
+    'PNG 图库下载内容与上传前不一致',
+  );
+  await visitorPage.locator('#share-image-gallery-prev').click();
+  await visitorPage.waitForFunction(() => document.querySelector('#share-image-gallery-name')?.textContent === 'landscape.jpg');
+  assert.equal(await visitorPage.locator('#share-image-gallery-counter').textContent(), '1 / 2');
+  await visitorPage.locator('#share-image-gallery-close').click();
+  await visitorPage.waitForFunction(() => !document.querySelector('#share-image-gallery')?.open);
   assert.equal(await visitorPage.locator('#public-share-files .public-share-file').count(), 4);
   for (const name of fixtureNames) {
     assert.equal(

@@ -8,6 +8,10 @@
   let activeFileTextPreview = null;
   let fileTextPreviewRequest = 0;
   let shareNoLongerAvailable = false;
+  let imageGalleryEntries = [];
+  let imageGalleryPosition = -1;
+  let imageGalleryOpener = null;
+  let imageGalleryRequest = 0;
   const queuedIndices = new Set();
 
   function absoluteURL(value, fallback = '') {
@@ -331,13 +335,115 @@
   function mediaKind(file) {
     const name = String(file.name || '');
     const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
-    if (['jpg', 'jpeg', 'png'].includes(extension)) return 'image';
+    if (['jpg', 'jpeg', 'png', 'webp'].includes(extension)) return 'image';
     if (extension === 'mp3') return 'audio';
     return '';
   }
 
   function previewURL(file) {
     return absoluteURL(file.previewURL || file.previewUrl || file.preview_url);
+  }
+
+  function currentImageGalleryEntries() {
+    return visibleFileIndices().reduce((entries, index) => {
+      const file = shareFiles[index];
+      const url = previewURL(file);
+      if (mediaKind(file) === 'image' && url) entries.push({ index, file, url });
+      return entries;
+    }, []);
+  }
+
+  function clearImageGallery(restoreFocus = true) {
+    const opener = imageGalleryOpener;
+    imageGalleryRequest += 1;
+    imageGalleryEntries = [];
+    imageGalleryPosition = -1;
+    imageGalleryOpener = null;
+    const image = $('#share-image-gallery-image');
+    image.removeAttribute('src');
+    image.removeAttribute('data-preview-url');
+    image.alt = '';
+    image.onload = null;
+    image.onerror = null;
+    $('#share-image-gallery-name').textContent = '';
+    $('#share-image-gallery-counter').textContent = '';
+    $('#share-image-gallery-status').textContent = '';
+    const download = $('#share-image-gallery-download');
+    download.removeAttribute('href');
+    download.removeAttribute('download');
+    download.removeAttribute('aria-disabled');
+    download.removeAttribute('tabindex');
+    $('#share-image-gallery').removeAttribute('data-restore-focus');
+    if (restoreFocus && opener?.isConnected) opener.focus();
+  }
+
+  function closeImageGallery(restoreFocus = true) {
+    const dialog = $('#share-image-gallery');
+    if (dialog.open) {
+      dialog.dataset.restoreFocus = restoreFocus ? 'true' : 'false';
+      dialog.close();
+      return;
+    }
+    clearImageGallery(restoreFocus);
+  }
+
+  function updateImageGallery() {
+    const dialog = $('#share-image-gallery');
+    if (!dialog.open || imageGalleryPosition < 0 || imageGalleryPosition >= imageGalleryEntries.length) return;
+    const entry = imageGalleryEntries[imageGalleryPosition];
+    const name = fileName(entry.file);
+    const image = $('#share-image-gallery-image');
+    const status = $('#share-image-gallery-status');
+    const download = $('#share-image-gallery-download');
+    const request = ++imageGalleryRequest;
+    $('#share-image-gallery-name').textContent = name;
+    $('#share-image-gallery-counter').textContent = `${imageGalleryPosition + 1} / ${imageGalleryEntries.length}`;
+    $('#share-image-gallery-prev').disabled = imageGalleryPosition <= 0;
+    $('#share-image-gallery-next').disabled = imageGalleryPosition >= imageGalleryEntries.length - 1;
+    image.alt = `${name} 预览`;
+    image.removeAttribute('src');
+    image.dataset.previewURL = entry.url;
+    image.onload = () => {
+      if (request !== imageGalleryRequest || image.dataset.previewURL !== entry.url) return;
+      status.textContent = '';
+    };
+    image.onerror = () => {
+      if (request !== imageGalleryRequest || image.dataset.previewURL !== entry.url) return;
+      status.textContent = '图片预览无法加载，请下载文件查看。';
+    };
+    status.textContent = '正在加载图片…';
+    const downloadURL = fileURL(entry.file);
+    if (downloadURL) {
+      download.href = downloadURL;
+      download.download = name;
+      download.removeAttribute('aria-disabled');
+      download.removeAttribute('tabindex');
+    } else {
+      disableLink(download);
+    }
+    image.src = entry.url;
+  }
+
+  function openImageGallery(index, opener) {
+    if (shareNoLongerAvailable) return;
+    const entries = currentImageGalleryEntries();
+    const position = entries.findIndex((entry) => entry.index === index);
+    if (position < 0) return;
+    closeImageGallery(false);
+    imageGalleryEntries = entries;
+    imageGalleryPosition = position;
+    imageGalleryOpener = opener || null;
+    const dialog = $('#share-image-gallery');
+    if (!dialog.open) dialog.showModal();
+    updateImageGallery();
+  }
+
+  function moveImageGallery(step) {
+    if (!$('#share-image-gallery').open) return;
+    const nextPosition = imageGalleryPosition + step;
+    if (nextPosition < 0 || nextPosition >= imageGalleryEntries.length) return;
+    imageGalleryPosition = nextPosition;
+    updateImageGallery();
   }
 
   function supportsTextPreview(file) {
@@ -499,6 +605,7 @@
 
   function showExpiredState(expiry, closed = false) {
     shareNoLongerAvailable = true;
+    closeImageGallery(false);
     window.clearInterval(expiryTimer);
     expiryTimer = 0;
     const status = closed ? '分享已结束' : '分享已到期';
@@ -541,6 +648,7 @@
   }
 
   function renderFiles(files, emptyMessage = '此分享中没有可下载的文件。') {
+    closeImageGallery(false);
     shareFiles = files;
     shareFileFilter = '';
     queuedIndices.clear();
@@ -549,6 +657,7 @@
 
   function renderVisibleFiles(emptyMessage = '此分享中没有可下载的文件。') {
     const list = $('#public-share-files');
+    closeImageGallery(false);
     closeFileTextPreview();
     const visible = visibleFileIndices();
     list.replaceChildren();
@@ -623,31 +732,24 @@
         actions.append(preview);
         textPreviewPanel = textPreview;
       }
+      const kind = mediaKind(file);
+      const mediaURL = previewURL(file);
+      if (kind === 'image' && mediaURL) {
+        const imageTrigger = document.createElement('button');
+        imageTrigger.className = 'button button-secondary public-share-image-trigger';
+        imageTrigger.type = 'button';
+        imageTrigger.textContent = '预览图片';
+        imageTrigger.setAttribute('aria-label', `预览 ${name.textContent}`);
+        imageTrigger.dataset.shareImageIndex = String(index);
+        imageTrigger.addEventListener('click', () => openImageGallery(index, imageTrigger));
+        actions.append(imageTrigger);
+      }
       actions.append(download);
       heading.append(select, info, actions);
       row.append(heading);
       if (textPreviewPanel) row.append(textPreviewPanel);
 
-      const kind = mediaKind(file);
-      const mediaURL = previewURL(file);
-      if (kind === 'image' && mediaURL) {
-        const preview = document.createElement('div');
-        preview.className = 'public-share-media-preview';
-        const image = document.createElement('img');
-        image.className = 'public-share-image-preview';
-        image.alt = `${name.textContent} 预览`;
-        image.loading = 'lazy';
-        image.decoding = 'async';
-        image.src = mediaURL;
-        image.addEventListener('error', () => {
-          const message = document.createElement('p');
-          message.className = 'public-share-preview-error';
-          message.textContent = '图片预览无法加载，请下载文件查看。';
-          preview.replaceChildren(message);
-        }, { once: true });
-        preview.append(image);
-        row.append(preview);
-      } else if (kind === 'audio' && mediaURL) {
+      if (kind === 'audio' && mediaURL) {
         const preview = document.createElement('div');
         preview.className = 'public-share-audio-preview';
         const button = document.createElement('button');
@@ -872,6 +974,26 @@
   $('#select-share-filtered').addEventListener('click', () => {
     visibleFileIndices().forEach((index) => queuedIndices.add(index));
     renderVisibleFiles();
+  });
+  const imageGallery = $('#share-image-gallery');
+  imageGallery.addEventListener('close', () => {
+    clearImageGallery(imageGallery.dataset.restoreFocus !== 'false');
+  });
+  imageGallery.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    closeImageGallery(true);
+  });
+  $('#share-image-gallery-close').addEventListener('click', () => closeImageGallery(true));
+  $('#share-image-gallery-prev').addEventListener('click', () => moveImageGallery(-1));
+  $('#share-image-gallery-next').addEventListener('click', () => moveImageGallery(1));
+  imageGallery.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      moveImageGallery(-1);
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      moveImageGallery(1);
+    }
   });
   loadShare().catch((error) => {
     $('#share-title').textContent = '无法打开此分享';

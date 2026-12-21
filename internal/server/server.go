@@ -1245,6 +1245,8 @@ func sharePreviewContentType(name string) (string, bool) {
 		return "image/jpeg", true
 	case ".png":
 		return "image/png", true
+	case ".webp":
+		return "image/webp", true
 	case ".mp3":
 		return "audio/mpeg", true
 	default:

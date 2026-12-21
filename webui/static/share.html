@@ -123,6 +123,30 @@
       <div id="public-share-files" class="public-share-files"></div>
     </section>
 
+    <dialog id="share-image-gallery" class="share-image-gallery" aria-labelledby="share-image-gallery-name">
+      <div class="share-image-gallery-shell">
+        <div class="share-image-gallery-heading">
+          <div class="share-image-gallery-title-wrap">
+            <p class="share-image-gallery-kicker">图片预览</p>
+            <h2 id="share-image-gallery-name"></h2>
+            <p id="share-image-gallery-counter" class="share-image-gallery-counter" role="status" aria-live="polite"></p>
+          </div>
+          <button id="share-image-gallery-close" class="text-button" type="button">关闭预览</button>
+        </div>
+        <div class="share-image-gallery-viewer">
+          <button id="share-image-gallery-prev" class="share-image-gallery-nav" type="button" aria-label="上一张">上一张</button>
+          <div class="share-image-gallery-image-wrap">
+            <img id="share-image-gallery-image" alt="">
+            <p id="share-image-gallery-status" class="share-image-gallery-status" role="status" aria-live="polite"></p>
+          </div>
+          <button id="share-image-gallery-next" class="share-image-gallery-nav" type="button" aria-label="下一张">下一张</button>
+        </div>
+        <div class="share-image-gallery-actions">
+          <a id="share-image-gallery-download" class="button button-primary" href="#" download>下载图片</a>
+        </div>
+      </div>
+    </dialog>
+
     <footer class="footer">由 <a href="https://github.com/zhyzx35607/lanparcel" target="_blank" rel="noreferrer">lanparcel</a> 提供 · 分享内容仅在有效期内可用</footer>
   </main>
   <script src="/share.js" defer></script>
