@@ -196,6 +196,7 @@ try {
   assert.equal(await revokedCard.locator('.share-qr-link').isHidden(), true, '结束后的分享仍显示二维码入口');
   assert.equal(await revokedCard.locator('.share-qr-download').isHidden(), true, '结束后的分享仍显示二维码下载入口');
 
+  await ownerPage.close();
   await stopServer(server);
   server = undefined;
 
@@ -256,7 +257,6 @@ try {
   const revokedMetadata = await revokedMetadataResponse.json();
   assert.equal(revokedMetadata.closed, true, '已撤销分享未标记为结束');
   assert.equal(revokedMetadata.expired, true, '已撤销分享未标记为失效');
-  await ownerPage.close();
 
   assert.deepEqual(pageErrors, [], `浏览器页面报错：${pageErrors.join('; ')}`);
   assert.deepEqual(consoleErrors, [], `浏览器控制台报错：${consoleErrors.join('; ')}`);

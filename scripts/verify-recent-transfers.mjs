@@ -43,7 +43,7 @@ const startServer = async () => {
   const url = await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error(`服务启动超时：${redactDiagnostics(`${output}\n${errorOutput}`)}`)), 15_000);
     const checkOutput = () => {
-      const match = output.match(/访问地址：(http:\/\/127\.0\.0\.1:\d+\?token=[^\s]+)/);
+      const match = output.match(/访问地址：(http:\/\/127\.0\.0\.1:\d+\/?\?token=[^\s]+)/);
       if (!match) return;
       clearTimeout(timeout);
       resolve(match[1]);

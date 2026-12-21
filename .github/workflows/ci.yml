@@ -71,6 +71,21 @@ jobs:
         run: python3 scripts/smoke_share_qr.py
       - name: 分享有效期生命周期冒烟
         run: npm run test:share-lifecycle
+      - name: 真实浏览器图片图库预览冒烟
+        id: image-gallery-smoke
+        run: |
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" \
+            "$RUNNER_TEMP/browser-smoke-venv/bin/python" scripts/smoke_lanparcel_image_gallery.py \
+              --evidence-dir "$RUNNER_TEMP/image-gallery-evidence"
+      - name: 上传图片图库冒烟证据
+        if: ${{ success() || steps.image-gallery-smoke.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-gallery-evidence
+          path: |
+            ${{ runner.temp }}/image-gallery-evidence/screenshots/*.png
+            ${{ runner.temp }}/image-gallery-evidence/summary.json
+            ${{ runner.temp }}/image-gallery-evidence/end.log
 
   build:
     timeout-minutes: 6

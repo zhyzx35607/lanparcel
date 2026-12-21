@@ -163,7 +163,10 @@ func TestPublicMediaAndTextPreviews(t *testing.T) {
 		content     []byte
 	}{
 		{name: "照片.jpg", contentType: "image/jpeg", content: []byte{0xff, 0xd8, 0xff, 0x10, 0x20, 0x30, 0xff, 0xd9}},
+		{name: "照片.JPEG", contentType: "image/jpeg", content: []byte{0xff, 0xd8, 0xff, 0x40, 0x50, 0x60, 0xff, 0xd9}},
 		{name: "图片.png", contentType: "image/png", content: []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4}},
+		{name: "图片.webp", contentType: "image/webp", content: []byte("RIFF\x10\x00\x00\x00WEBPVP8L\x04\x00\x00\x00\x00\x01\x02\x03")},
+		{name: "图片.WEBP", contentType: "image/webp", content: []byte("RIFF\x10\x00\x00\x00WEBPVP8L\x04\x00\x00\x00\x00\x04\x05\x06")},
 		{name: "试听.mp3", contentType: "audio/mpeg", content: []byte("ID3\x04\x00\x00\x00\x00\x00\x00\x10\x11\x12\x13\x14\x15\x16\x17")},
 	}
 	for _, sample := range media {
@@ -185,6 +188,16 @@ func TestPublicMediaAndTextPreviews(t *testing.T) {
 			preview := call(handler, http.MethodGet, previewPath, nil, "", false)
 			if preview.Code != http.StatusOK || preview.Header().Get("Content-Type") != sample.contentType || !strings.HasPrefix(preview.Header().Get("Content-Disposition"), "inline") || preview.Header().Get("X-Content-Type-Options") != "nosniff" || !bytes.Equal(preview.Body.Bytes(), sample.content) {
 				t.Fatalf("%s 预览响应不匹配：HTTP %d，头=%v，内容=%x", sample.name, preview.Code, preview.Header(), preview.Body.Bytes())
+			}
+
+			head := call(handler, http.MethodHead, previewPath, nil, "", false)
+			if head.Code != http.StatusOK || head.Header().Get("Content-Type") != sample.contentType || head.Header().Get("Content-Length") != strconv.Itoa(len(sample.content)) || head.Header().Get("Content-Disposition") != preview.Header().Get("Content-Disposition") || head.Body.Len() != 0 {
+				t.Fatalf("%s HEAD 预览响应不匹配：HTTP %d，头=%v，内容=%x", sample.name, head.Code, head.Header(), head.Body.Bytes())
+			}
+
+			download := call(handler, http.MethodGet, routePath(t, detail.Files[0].DownloadURL), nil, "", false)
+			if download.Code != http.StatusOK || !strings.HasPrefix(download.Header().Get("Content-Disposition"), "attachment") || !bytes.Equal(download.Body.Bytes(), sample.content) {
+				t.Fatalf("%s 下载应返回完整源文件：HTTP %d，头=%v，内容=%x", sample.name, download.Code, download.Header(), download.Body.Bytes())
 			}
 
 			request := httptest.NewRequest(http.MethodGet, previewPath, nil)
@@ -253,6 +266,72 @@ func TestPublicMediaAndTextPreviews(t *testing.T) {
 			preview := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(unsupportedShare.ShareID)+"/preview/0", nil, "", false)
 			if preview.Code != http.StatusNotFound {
 				t.Fatalf("不支持的扩展名不应通过预览接口返回：HTTP %d，%s", preview.Code, preview.Body.String())
+			}
+		})
+	}
+}
+
+func TestPublicShareWebPPreviewAvailability(t *testing.T) {
+	expiredAt := time.Now().Add(-time.Minute)
+	tests := []struct {
+		name           string
+		expiresAt      *time.Time
+		prepare        func(*server, qr_share.Share) error
+		wantStatusCode int
+	}{
+		{name: "expired share", expiresAt: &expiredAt, wantStatusCode: http.StatusGone},
+		{
+			name: "closed share",
+			prepare: func(app *server, share qr_share.Share) error {
+				_, err := app.shares.Close(share.ID)
+				return err
+			},
+			wantStatusCode: http.StatusGone,
+		},
+		{
+			name: "expired file",
+			prepare: func(app *server, share qr_share.Share) error {
+				return app.expiration.Set([]string{share.Files[0].Path}, expiredAt)
+			},
+			wantStatusCode: http.StatusGone,
+		},
+		{
+			name: "missing file",
+			prepare: func(app *server, share qr_share.Share) error {
+				return os.Remove(filepath.Join(app.root, share.Files[0].Path))
+			},
+			wantStatusCode: http.StatusNoContent,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			handler, err := New(root, "owner-secret", webui.FS())
+			if err != nil {
+				t.Fatal(err)
+			}
+			const name = "photo.webp"
+			if err := os.WriteFile(filepath.Join(root, name), []byte("webp source bytes"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			app := handler.(*server)
+			share, err := app.shares.Create(name, []qr_share.File{{Path: name, Name: name}}, test.expiresAt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.prepare != nil {
+				if err := test.prepare(app, share); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				response := call(handler, method, "/api/public-share/"+url.PathEscape(share.ID)+"/preview/0", nil, "", false)
+				if response.Code != test.wantStatusCode || bytes.Contains(response.Body.Bytes(), []byte("webp source bytes")) {
+					t.Fatalf("%s 不可用图片预览响应错误：HTTP %d，头=%v，内容=%q", method, response.Code, response.Header(), response.Body.Bytes())
+				}
+				if test.wantStatusCode == http.StatusNoContent && (response.Header().Get("X-Preview-Error") != "unavailable" || response.Body.Len() != 0) {
+					t.Fatalf("%s 缺失图片应报告 unavailable：头=%v，内容=%q", method, response.Header(), response.Body.Bytes())
+				}
 			}
 		})
 	}
