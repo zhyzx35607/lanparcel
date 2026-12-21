@@ -939,7 +939,7 @@ func (s *server) completeResumableUpload(w http.ResponseWriter, r *http.Request,
 		log.Printf("清理断点上传会话失败（%s）: %v", id, err)
 	}
 	writeJSON(w, http.StatusCreated, uploadResponse{
-		Files: []uploadedFile{uploaded}, OwnerToken: share.OwnerToken, ExpiresAt: expiresAt,
+		Files: []uploadedFile{uploaded}, OwnerToken: share.OwnerToken, CreatedAt: share.CreatedAt, ExpiresAt: expiresAt,
 		ShareExpiresAt: share.ExpiresAt, RemainingSeconds: remaining, ShareID: share.ID,
 		ShareURL: share.URL, ShortURL: share.ShortURL, QRURL: share.QRURL, ZipURL: share.ZipURL, SHA256: digest,
 	})
@@ -956,6 +956,7 @@ type publicShareResponse struct {
 	ID         string            `json:"id"`
 	ShareID    string            `json:"shareId"`
 	OwnerToken string            `json:"ownerToken,omitempty"`
+	CreatedAt  time.Time         `json:"createdAt"`
 	Name       string            `json:"name"`
 	Type       string            `json:"type"`
 	Text       string            `json:"text,omitempty"`
@@ -1571,7 +1572,7 @@ func (s *server) shareResponse(r *http.Request, share qr_share.Share) publicShar
 		itemCount = 1
 	}
 	response := publicShareResponse{
-		ID: share.ID, ShareID: share.ID, Name: share.Name, Type: typeName, URL: shareURL, ShareURL: shareURL, ShortURL: shareURL, QRURL: s.shareQRURL(r, share.ID),
+		ID: share.ID, ShareID: share.ID, CreatedAt: share.CreatedAt, Name: share.Name, Type: typeName, URL: shareURL, ShareURL: shareURL, ShortURL: shareURL, QRURL: s.shareQRURL(r, share.ID),
 		ZipURL:    s.absoluteURL(r, "/s/"+share.ID+"/zip"),
 		ExpiresAt: share.ExpiresAt, Closed: share.Closed, Expired: !available, ItemCount: itemCount, Files: make([]publicShareFile, 0, len(share.Files)),
 	}
@@ -2649,7 +2650,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		}
 		completed = true
 		writeJSON(w, http.StatusCreated, uploadResponse{
-			Files: uploaded, ExpiresAt: expiresAt, ShareExpiresAt: share.ExpiresAt, RemainingSeconds: remaining,
+			Files: uploaded, CreatedAt: share.CreatedAt, ExpiresAt: expiresAt, ShareExpiresAt: share.ExpiresAt, RemainingSeconds: remaining,
 			ShareID: share.ID, OwnerToken: share.OwnerToken, ShareURL: share.URL, ShortURL: share.ShortURL, QRURL: share.QRURL, ZipURL: share.ZipURL,
 		})
 		return
@@ -2664,7 +2665,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	completed = true
 	writeJSON(w, http.StatusCreated, uploadResponse{
-		Files: uploaded, ExpiresAt: expiresAt, ShareExpiresAt: share.ExpiresAt, RemainingSeconds: remaining,
+		Files: uploaded, CreatedAt: share.CreatedAt, ExpiresAt: expiresAt, ShareExpiresAt: share.ExpiresAt, RemainingSeconds: remaining,
 		ShareID: share.ID, OwnerToken: share.OwnerToken, ShareURL: share.URL, ShortURL: share.ShortURL, QRURL: share.QRURL, ZipURL: share.ZipURL,
 	})
 }
@@ -2859,7 +2860,7 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		response.ShareID, response.ShareURL, response.ShortURL, response.QRURL, response.ZipURL, response.ShareExpiresAt = share.ID, share.URL, share.ShortURL, share.QRURL, share.ZipURL, share.ExpiresAt
-		response.OwnerToken = share.OwnerToken
+		response.OwnerToken, response.CreatedAt = share.OwnerToken, share.CreatedAt
 		s.recordRecentFolderUpload(destination, results, share.ID)
 		for i := range results {
 			if results[i].Status == "uploaded" {
@@ -3209,6 +3210,7 @@ type folderUploadFile struct {
 type folderUploadResponse struct {
 	Files            []folderUploadFile `json:"files"`
 	OwnerToken       string             `json:"ownerToken,omitempty"`
+	CreatedAt        time.Time          `json:"createdAt"`
 	ExpiresAt        *time.Time         `json:"expiresAt,omitempty"`
 	ShareExpiresAt   *time.Time         `json:"shareExpiresAt,omitempty"`
 	RemainingSeconds *int64             `json:"remainingSeconds,omitempty"`
@@ -3236,6 +3238,7 @@ type uploadResponse struct {
 	Files            []uploadedFile `json:"files"`
 	SHA256           string         `json:"sha256,omitempty"`
 	OwnerToken       string         `json:"ownerToken,omitempty"`
+	CreatedAt        time.Time      `json:"createdAt"`
 	ExpiresAt        *time.Time     `json:"expiresAt,omitempty"`
 	ShareExpiresAt   *time.Time     `json:"shareExpiresAt,omitempty"`
 	RemainingSeconds *int64         `json:"remainingSeconds,omitempty"`

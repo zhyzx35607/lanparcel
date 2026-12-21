@@ -325,6 +325,7 @@
       name: share.name || fallbackName,
       url: url ? new URL(url, location.origin).href : '',
       qrURL: qrURL ? new URL(qrURL, location.origin).href : '',
+      createdAt: share.createdAt || share.created_at || share.CreatedAt || '',
       expiresAt: share.shareExpiresAt || share.share_expires_at || share.expiresAt || share.expires_at || '',
       closed: Boolean(share.closed || share.Closed),
       ownerToken: share.ownerToken || share.owner_token || '',
@@ -336,6 +337,10 @@
     if (share.closed) return '已提前结束，访问者无法再下载。';
     if (share.expiresAt && new Date(share.expiresAt).getTime() <= Date.now()) return '分享链接已失效。';
     return '分享链接可正常访问。';
+  }
+
+  function shareIsAvailable(share) {
+    return !share.closed && (!share.expiresAt || new Date(share.expiresAt).getTime() > Date.now());
   }
 
   function renderShareResults() {
@@ -360,6 +365,12 @@
       expiry.className = 'share-expiration';
       expiry.textContent = share.expiresAt ? expirationText(share.expiresAt) : '不限期';
       details.append(title, mobileHint, expiry);
+      if (share.createdAt) {
+        const created = document.createElement('small');
+        created.className = 'share-expiration share-created';
+        created.textContent = `创建于 ${formatDate(share.createdAt)}`;
+        details.append(created);
+      }
 
       const linkRow = document.createElement('div');
       linkRow.className = 'share-link-row';
@@ -378,22 +389,23 @@
 
       const qrActions = document.createElement('div');
       qrActions.className = 'share-qr-actions';
+      const qrURL = shareIsAvailable(share) ? share.qrURL : '';
       const qrLink = document.createElement('a');
       qrLink.className = 'share-qr-link';
-      qrLink.href = share.qrURL || '#';
+      qrLink.href = qrURL || '#';
       qrLink.download = 'lanparcel-二维码.png';
-      qrLink.hidden = !share.qrURL;
+      qrLink.hidden = !qrURL;
       const qr = document.createElement('img');
       qr.className = 'share-qr-image';
-      qr.src = share.qrURL;
+      if (qrURL) qr.src = qrURL;
       qr.alt = '文件下载页面二维码';
       qrLink.append(qr);
       const qrDownload = document.createElement('a');
       qrDownload.className = 'text-button share-qr-download';
-      qrDownload.href = share.qrURL || '#';
+      qrDownload.href = qrURL || '#';
       qrDownload.download = 'lanparcel-二维码.png';
       qrDownload.textContent = '下载二维码图片';
-      qrDownload.hidden = !share.qrURL;
+      qrDownload.hidden = !qrURL;
       const open = document.createElement('a');
       open.className = 'text-button share-open-link';
       open.href = share.url;
@@ -472,9 +484,15 @@
       const share = shareResults.get(card.dataset.shareKey);
       if (!share) continue;
       card.querySelector('.share-management-status').textContent = shareManagementStatus(share);
-      const expired = share.expiresAt && new Date(share.expiresAt).getTime() <= Date.now();
+      const available = shareIsAvailable(share);
+      const expired = share.expiresAt && !available;
       card.querySelector('.share-manage-extend').disabled = !share.ownerToken || share.closed || !share.expiresAt || expired;
       card.querySelector('.share-manage-close').disabled = !share.ownerToken || share.closed;
+      for (const qrLink of card.querySelectorAll('.share-qr-link, .share-qr-download')) {
+        qrLink.hidden = !available || !share.qrURL;
+        qrLink.href = available ? share.qrURL : '#';
+      }
+      if (!available) card.querySelector('.share-qr-image').removeAttribute('src');
     }
   }
 

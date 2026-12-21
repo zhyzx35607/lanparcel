@@ -27,6 +27,8 @@ jobs:
         run: go vet ./...
       - name: 功能测试
         run: go test ./...
+      - name: 分享链接有效期冒烟测试
+        run: python3 scripts/smoke_expiring_share_link.py
       - name: 命令行端到端传输测试
         run: go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 
