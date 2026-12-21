@@ -46,12 +46,22 @@
     return String(value || '').replace(/\s+/g, '').toLowerCase();
   }
 
+  function fileFilterTerms(value) {
+    return String(value || '')
+      .trim()
+      .split(/\s+/)
+      .map(normalizeFileFilter)
+      .filter(Boolean);
+  }
+
   function visibleFileIndices() {
-    const query = normalizeFileFilter(shareFileFilter);
-    if (!query) return shareFiles.map((_, index) => index);
+    const queryTerms = fileFilterTerms(shareFileFilter);
+    if (!queryTerms.length) return shareFiles.map((_, index) => index);
     return shareFiles.reduce((indices, file, index) => {
       const searchableValues = [fileName(file), file.path, file.relativePath, file.relative_path];
-      if (searchableValues.some((value) => normalizeFileFilter(value).includes(query))) indices.push(index);
+      if (queryTerms.every((term) => searchableValues.some((value) => normalizeFileFilter(value).includes(term)))) {
+        indices.push(index);
+      }
       return indices;
     }, []);
   }

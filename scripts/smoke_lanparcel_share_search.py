@@ -515,7 +515,10 @@ def run_browser_checks(
 
             filter_input.fill("照片")
             found = visible_names()
-            check(found == ["旅行 照片-北京.md"], f"Chinese filename search returned {found}")
+            check(
+                found == ["旅行 照片-北京.md", "风景照片.jpeg"],
+                f"Chinese filename search returned {found}",
+            )
             filter_cases.append({"query": "照片", "matches": found})
 
             filter_input.fill(" 旅 行 照 片 ")
@@ -561,7 +564,10 @@ def run_browser_checks(
             filter_cases.append({"query": "", "matches": visible_paths()})
 
             filter_input.fill("project")
-            page.locator("#select-share-filtered").click()
+            check(
+                page.locator("#select-share-filtered").is_disabled(),
+                "select-current-results stayed enabled when every match was already selected",
+            )
             selected_project = visible_names()
             check(selected_project == ["Project Notes.TXT"], "select-current-results selected the wrong project file")
             filter_input.fill("NOTES")
