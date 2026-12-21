@@ -1203,7 +1203,8 @@ func (s *server) publicSharePreview(w http.ResponseWriter, r *http.Request, id s
 		if errors.Is(err, errShareExpired) {
 			shareExpired(w)
 		} else {
-			http.NotFound(w, r)
+			w.Header().Set("X-Preview-Error", "unavailable")
+			w.WriteHeader(http.StatusNoContent)
 		}
 		return
 	}

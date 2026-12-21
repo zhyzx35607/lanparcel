@@ -452,6 +452,14 @@ python3 scripts/smoke_lanparcel_current_download_ci.py
 
 该脚本会在临时目录创建中文及二进制样例，构建并启动真实 Go 程序，通过 HTTP 创建分享，再用 Chromium 打开分享页并下载原文件及 ZIP；脚本逐字节核对原文件与 ZIP 中全部文件，并检查浏览器错误和 HTTP 5xx。它需要 Go、Python Playwright 及可用 Chromium；如需指定已有 Chromium，可设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`。
 
+验证分享页文本预览和原文件下载，可运行：
+
+```sh
+python3 scripts/smoke_text_preview.py
+```
+
+该脚本需要 Go、Python Playwright 及可用 Chromium；它检查 UTF-8 文本原样显示、HTML 按纯文本处理、预览截断、预览响应头及完整下载字节。默认将脱敏运行记录和截图写入 `docs/verification/text-preview/`；可用 `--evidence-dir <目录>` 将证据写入其他位置。如需指定已有 Chromium，可设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`。
+
 验证分享页校验清单的浏览器与 HTTP 流程，需要 Go、Python Playwright、Chromium 和 `sha256sum`。运行：
 
 ```sh
