@@ -850,35 +850,48 @@
 
   async function copyLink() {
     const input = $('#public-share-url');
-    const button = $('#copy-public-share');
+    const status = $('#public-share-copy-status');
+    let result = 'failed';
     try {
-      if (!navigator.clipboard?.writeText || !window.isSecureContext) throw new Error('当前浏览器不支持直接复制');
-      await navigator.clipboard.writeText(input.value);
-      button.textContent = '已复制';
-    } catch (_) {
-      const selection = document.createElement('textarea');
-      selection.value = input.value;
-      selection.setAttribute('readonly', '');
-      selection.className = 'clipboard-fallback';
-      document.body.append(selection);
-      selection.focus();
-      selection.select();
-      let copied = false;
-      try { copied = document.execCommand('copy'); } catch (_) { copied = false; }
-      selection.remove();
-      if (copied) {
-        button.textContent = '已复制';
-      } else {
-        input.focus();
-        input.select();
-        button.textContent = '链接已选中';
-        pageError.textContent = '链接已选中，请使用设备的复制操作。';
-        pageError.hidden = false;
-        pageError.classList.remove('notice-error');
-        pageError.classList.add('notice-info');
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(input.value);
+        result = 'copied';
+      }
+    } catch (_) {}
+
+    if (result !== 'copied') {
+      let fallback;
+      try {
+        fallback = document.createElement('textarea');
+        fallback.value = input.value;
+        fallback.setAttribute('readonly', '');
+        fallback.className = 'clipboard-fallback';
+        document.body.append(fallback);
+        fallback.focus();
+        fallback.select();
+        if (document.execCommand('copy')) result = 'copied';
+      } catch (_) {
+      } finally {
+        fallback?.remove();
       }
     }
-    window.setTimeout(() => { button.textContent = '复制链接'; }, 1800);
+
+    if (result !== 'copied') {
+      try {
+        input.focus();
+        input.select();
+        result = 'selected';
+      } catch (_) {}
+    }
+
+    const messages = {
+      copied: '已复制到剪贴板。',
+      selected: '链接已选中，请使用设备的复制操作。',
+      failed: '复制失败，请手动复制上方链接。',
+    };
+    status.textContent = messages[result];
+    status.hidden = false;
+    status.classList.toggle('is-error', result === 'failed');
   }
 
   async function loadShare() {

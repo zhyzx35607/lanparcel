@@ -95,6 +95,58 @@
     return raw ? new URL(raw, location.origin).href : '';
   }
 
+  async function copyShareAddress(value, field) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+        return 'copied';
+      }
+    } catch (_) {}
+
+    let fallback;
+    try {
+      fallback = document.createElement('textarea');
+      fallback.value = value;
+      fallback.readOnly = true;
+      fallback.className = 'share-copy-fallback';
+      document.body.append(fallback);
+      fallback.focus();
+      fallback.select();
+      if (document.execCommand('copy')) return 'copied';
+    } catch (_) {
+    } finally {
+      fallback?.remove();
+    }
+
+    try {
+      field.focus();
+      field.select();
+      return 'selected';
+    } catch (_) {
+      return 'failed';
+    }
+  }
+
+  function setShareCopyStatus(status, button, message) {
+    const originalLabel = button.dataset.originalLabel || button.textContent;
+    button.dataset.originalLabel = originalLabel;
+    const messages = {
+      copied: '已复制到剪贴板。',
+      selected: '链接已选中，请使用设备的复制操作。',
+      failed: '复制失败，请手动复制上方链接。',
+    };
+    const labels = { copied: '已复制', selected: '链接已选中', failed: '复制失败' };
+    message.textContent = messages[status];
+    message.classList.toggle('is-error', status === 'failed');
+    button.textContent = labels[status];
+    window.clearTimeout(Number(button.dataset.copyStatusTimer));
+    button.dataset.copyStatusTimer = window.setTimeout(() => {
+      button.textContent = originalLabel;
+      message.textContent = '';
+      message.classList.remove('is-error');
+    }, 2400);
+  }
+
   function readShareExpiry(prefix) {
     return { shareExpiresIn: $(`#${prefix}-share-expiry`).value };
   }
@@ -102,21 +154,31 @@
   function appendShareDetails(container, value, expiresAt = '') {
     const url = shareURL(value);
     const qr = shareQRCodeURL(value);
-    if (!url || !qr) return false;
+    if (!url) return false;
 
     const panel = document.createElement('div');
     panel.className = 'share-result-card';
-    const preview = document.createElement('img');
-    preview.className = 'share-qr-preview';
-    preview.src = qr;
-    preview.alt = '文件下载页面二维码';
-    preview.loading = 'lazy';
+    let preview;
+    if (qr) {
+      preview = document.createElement('img');
+      preview.className = 'share-qr-preview';
+      preview.alt = '文件下载页面二维码';
+      preview.loading = 'lazy';
+    }
 
     const details = document.createElement('div');
     details.className = 'share-result-details';
     const hint = document.createElement('span');
     hint.className = 'share-mobile-hint';
     hint.textContent = '手机扫码即可打开文件下载页面';
+    const linkRow = document.createElement('div');
+    linkRow.className = 'share-link-row';
+    const field = document.createElement('input');
+    field.className = 'share-link-input';
+    field.type = 'url';
+    field.readOnly = true;
+    field.value = url;
+    field.setAttribute('aria-label', '文件接收地址');
     const link = document.createElement('a');
     link.className = 'share-short-link';
     link.href = url;
@@ -129,30 +191,54 @@
     copy.type = 'button';
     copy.className = 'text-button share-copy';
     copy.textContent = '复制接收地址';
+    const copyStatus = document.createElement('small');
+    copyStatus.className = 'share-copy-status';
+    copyStatus.setAttribute('role', 'status');
+    copyStatus.setAttribute('aria-live', 'polite');
     copy.addEventListener('click', async () => {
-      try {
-        if (!navigator.clipboard?.writeText) throw new Error('当前浏览器不支持直接复制');
-        await navigator.clipboard.writeText(url);
-        copy.textContent = '已复制';
-      } catch (_) {
-        const field = document.createElement('textarea');
-        field.value = url;
-        field.readOnly = true;
-        field.className = 'share-copy-fallback';
-        panel.append(field);
-        field.focus();
-        field.select();
-        copy.textContent = '链接已选中，请复制';
-      }
-      window.setTimeout(() => { copy.textContent = '复制接收地址'; }, 1800);
+      const status = await copyShareAddress(url, field);
+      setShareCopyStatus(status, copy, copyStatus);
     });
-    const download = document.createElement('a');
-    download.className = 'text-button share-qr-download';
-    download.href = qr;
-    download.download = 'lanparcel-分享二维码.png';
-    download.textContent = '下载二维码';
-    actions.append(copy, download);
-    details.append(hint, link, actions);
+    const open = document.createElement('a');
+    open.className = 'text-button share-open-link';
+    open.href = url;
+    open.target = '_blank';
+    open.rel = 'noreferrer';
+    open.textContent = '打开文件下载页面';
+    actions.append(copy, open);
+    if (qr) {
+      const download = document.createElement('a');
+      download.className = 'text-button share-qr-download';
+      download.href = qr;
+      download.download = 'lanparcel-分享二维码.png';
+      download.textContent = '下载二维码';
+      actions.append(download);
+    }
+    linkRow.append(field);
+    details.append(hint, linkRow, link, actions, copyStatus);
+    let qrStatus;
+    if (qr) {
+      const download = actions.querySelector('.share-qr-download');
+      preview.addEventListener('error', () => {
+        preview.hidden = true;
+        download.hidden = true;
+        qrStatus.textContent = '二维码加载失败，请使用上方接收地址复制或打开文件下载页面。';
+        qrStatus.hidden = false;
+      });
+      qrStatus = document.createElement('small');
+      qrStatus.className = 'share-qr-status';
+      qrStatus.setAttribute('role', 'status');
+      qrStatus.setAttribute('aria-live', 'polite');
+      qrStatus.hidden = true;
+      preview.src = qr;
+    } else {
+      qrStatus = document.createElement('small');
+      qrStatus.className = 'share-qr-status';
+      qrStatus.setAttribute('role', 'status');
+      qrStatus.setAttribute('aria-live', 'polite');
+      qrStatus.textContent = '二维码暂不可用，请使用上方接收地址复制或打开文件下载页面。';
+    }
+    details.append(qrStatus);
     if (expiresAt || value.expiresAt || value.expires_at) {
       const expiry = document.createElement('small');
       expiry.className = 'share-result-expiration';
@@ -165,7 +251,8 @@
       unlimited.textContent = '有效期：不限期';
       details.append(unlimited);
     }
-    panel.append(preview, details);
+    if (preview) panel.append(preview);
+    panel.append(details);
     container.append(panel);
     return true;
   }
@@ -377,11 +464,26 @@
       copy.className = 'button button-primary share-copy';
       copy.dataset.url = share.url;
       copy.textContent = '复制接收地址';
+      const copyStatus = document.createElement('small');
+      copyStatus.className = 'share-copy-status';
+      copyStatus.setAttribute('role', 'status');
+      copyStatus.setAttribute('aria-live', 'polite');
       linkRow.append(input, copy);
 
       const qrActions = document.createElement('div');
       qrActions.className = 'share-qr-actions';
       const qrURL = shareIsAvailable(share) ? share.qrURL : '';
+      const qrStatus = document.createElement('small');
+      qrStatus.className = 'share-qr-status';
+      qrStatus.setAttribute('role', 'status');
+      qrStatus.setAttribute('aria-live', 'polite');
+      const qrUnavailable = !share.qrURL;
+      card.dataset.qrUnavailable = String(qrUnavailable);
+      if (qrUnavailable) {
+        qrStatus.textContent = '二维码暂不可用，请使用上方接收地址复制或打开文件下载页面。';
+      } else {
+        qrStatus.hidden = true;
+      }
       const qrLink = document.createElement('a');
       qrLink.className = 'share-qr-link';
       qrLink.href = qrURL || '#';
@@ -389,8 +491,17 @@
       qrLink.hidden = !qrURL;
       const qr = document.createElement('img');
       qr.className = 'share-qr-image';
-      if (qrURL) qr.src = qrURL;
       qr.alt = '文件下载页面二维码';
+      qr.addEventListener('error', () => {
+        card.dataset.qrUnavailable = 'true';
+        qrLink.hidden = true;
+        qrDownload.hidden = true;
+        qrLink.removeAttribute('href');
+        qrDownload.removeAttribute('href');
+        qrStatus.textContent = '二维码加载失败，请使用上方接收地址复制或打开文件下载页面。';
+        qrStatus.hidden = false;
+      });
+      if (qrURL) qr.src = qrURL;
       qrLink.append(qr);
       const qrDownload = document.createElement('a');
       qrDownload.className = 'text-button share-qr-download';
@@ -404,7 +515,7 @@
       open.target = '_blank';
       open.rel = 'noreferrer';
       open.textContent = '打开文件下载页面';
-      qrActions.append(qrLink, qrDownload, open);
+      qrActions.append(qrLink, qrDownload, open, qrStatus);
 
       const managementStatus = document.createElement('small');
       managementStatus.className = 'share-management-status';
@@ -422,7 +533,7 @@
       close.disabled = !share.ownerToken || share.closed;
       qrActions.append(extend, close);
 
-      card.append(details, linkRow, qrActions);
+      card.append(details, linkRow, copyStatus, qrActions);
       card.append(managementStatus);
       list.append(card);
     }
@@ -454,18 +565,8 @@
   async function copyShareLink(button) {
     const card = button.closest('.share-result-card');
     const input = card.querySelector('.share-link-input');
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error('当前浏览器不支持直接复制');
-      await navigator.clipboard.writeText(input.value);
-      button.textContent = '已复制';
-    } catch (_) {
-      input.focus();
-      input.select();
-      button.textContent = '链接已选中';
-      const hint = card.querySelector('.share-expiration');
-      hint.textContent = '链接已选中，请使用设备的复制操作。';
-    }
-    window.setTimeout(() => { button.textContent = '复制接收地址'; }, 1800);
+    const status = await copyShareAddress(input.value, input);
+    setShareCopyStatus(status, button, card.querySelector('.share-copy-status'));
   }
 
   function refreshExpirationLabels() {
@@ -480,9 +581,11 @@
       const expired = share.expiresAt && !available;
       card.querySelector('.share-manage-extend').disabled = !share.ownerToken || share.closed || !share.expiresAt || expired;
       card.querySelector('.share-manage-close').disabled = !share.ownerToken || share.closed;
+      const qrUnavailable = card.dataset.qrUnavailable === 'true';
       for (const qrLink of card.querySelectorAll('.share-qr-link, .share-qr-download')) {
-        qrLink.hidden = !available || !share.qrURL;
-        qrLink.href = available ? share.qrURL : '#';
+        qrLink.hidden = !available || !share.qrURL || qrUnavailable;
+        if (available && share.qrURL && !qrUnavailable) qrLink.href = share.qrURL;
+        else qrLink.removeAttribute('href');
       }
       if (!available) card.querySelector('.share-qr-image').removeAttribute('src');
     }

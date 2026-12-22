@@ -33,7 +33,17 @@ try {
   });
   const page = await context.newPage();
   const pageErrors = [];
+  const consoleErrors = [];
+  const http5xxResponses = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') consoleErrors.push(message.text());
+  });
+  page.on('response', (response) => {
+    if (response.status() >= 500) {
+      http5xxResponses.push(`${response.status()} ${response.url()}`);
+    }
+  });
 
   const response = await page.goto(shareURL, { waitUntil: 'networkidle' });
   assert.equal(response?.status(), 200, 'Public share page did not load successfully');
@@ -58,10 +68,11 @@ try {
 
   await page.locator('#copy-public-share').click();
   await page.waitForFunction(
-    () => document.querySelector('#copy-public-share')?.textContent === '已复制',
+    () => document.querySelector('#public-share-copy-status')?.textContent === '已复制到剪贴板。',
     null,
     { timeout: 5_000 },
   );
+  assert.equal(await page.locator('#share-page-error').isHidden(), true, 'Copy status changed the page error area');
   const clipboardAddress = await page.evaluate(() => navigator.clipboard.readText());
   assert.equal(clipboardAddress, shareURL, 'Clipboard differs from current share URL');
 
@@ -76,8 +87,11 @@ try {
   await download.saveAs(downloadPath);
   assert.deepEqual(await fs.readFile(downloadPath), expectedContent);
   assert.deepEqual(pageErrors, [], `Browser page errors: ${pageErrors.join('; ')}`);
+  assert.deepEqual(consoleErrors, [], `Browser console errors: ${consoleErrors.join('; ')}`);
+  assert.deepEqual(http5xxResponses, [], `HTTP 5xx responses: ${http5xxResponses.join('; ')}`);
 
   const fallbackPage = await context.newPage();
+  fallbackPage.on('pageerror', (error) => pageErrors.push(error.message));
   await fallbackPage.route('**/qr.png', (route) => route.abort());
   const fallbackResponse = await fallbackPage.goto(shareURL, { waitUntil: 'networkidle' });
   assert.equal(fallbackResponse?.status(), 200, 'Share page failed when its QR image was unavailable');
@@ -91,12 +105,13 @@ try {
   assert.equal(await fallbackAddress.inputValue(), shareURL, 'Text fallback differs from current share URL');
   await fallbackPage.locator('#copy-public-share').click();
   await fallbackPage.waitForFunction(
-    () => document.querySelector('#copy-public-share')?.textContent === '已复制',
+    () => document.querySelector('#public-share-copy-status')?.textContent === '已复制到剪贴板。',
     null,
     { timeout: 5_000 },
   );
   const fallbackClipboardAddress = await fallbackPage.evaluate(() => navigator.clipboard.readText());
   assert.equal(fallbackClipboardAddress, shareURL, 'Fallback clipboard differs from current share URL');
+  assert.deepEqual(pageErrors, [], `Browser page errors: ${pageErrors.join('; ')}`);
 
   console.log(JSON.stringify({
     sharePage: 'opened',
@@ -106,6 +121,9 @@ try {
     qrFailureFallback: 'address remains visible and copyable',
     fileList: 'one uploaded file shown',
     download: 'matches uploaded file',
+    consoleErrors: consoleErrors.length,
+    pageErrors: pageErrors.length,
+    http5xxResponses: http5xxResponses.length,
   }));
 } catch (error) {
   const safeMessage = String(error?.stack ?? error)
