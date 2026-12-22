@@ -225,6 +225,10 @@ func TestPublicMediaAndTextPreviews(t *testing.T) {
 		{name: "说明.txt", content: []byte("文本内容保持原样。\n")},
 		{name: "说明.md", content: []byte("<script>alert(1)</script>\n# 标题\n")},
 		{name: "数据.json", content: []byte(`{"message":"纯文本预览"}`)},
+		{name: "表格.csv", content: []byte("姓名,备注\r\n小明,\"<script>alert(1)</script>\"\r\n")},
+		{name: "表格.CSV", content: []byte("名称,数量\n资料,2\n")},
+		{name: "服务.log", content: []byte("2026-12-22 服务启动\nINFO <b>纯文本</b>\n")},
+		{name: "服务.LOG", content: []byte("INFO 大写扩展名日志\n")},
 	}
 	for _, sample := range textFiles {
 		t.Run(sample.name, func(t *testing.T) {
@@ -240,12 +244,17 @@ func TestPublicMediaAndTextPreviews(t *testing.T) {
 			if len(detail.Files) != 1 || detail.Files[0].PreviewURL == "" {
 				t.Fatalf("%s 缺少预览地址：%+v", sample.name, detail.Files)
 			}
-			preview := call(handler, http.MethodGet, routePath(t, detail.Files[0].PreviewURL), nil, "", false)
+			previewPath := routePath(t, detail.Files[0].PreviewURL)
+			preview := call(handler, http.MethodGet, previewPath, nil, "", false)
 			if preview.Code != http.StatusOK || preview.Header().Get("Content-Type") != "text/plain; charset=utf-8" || preview.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(preview.Header().Get("Content-Disposition"), "inline") || !bytes.Equal(preview.Body.Bytes(), sample.content) {
 				t.Fatalf("%s 文本预览响应不匹配：HTTP %d，头=%v，内容=%q", sample.name, preview.Code, preview.Header(), preview.Body.Bytes())
 			}
 			if preview.Header().Get("X-Preview-Truncated") != "" {
 				t.Fatalf("未截断的文本预览不应标记截断：头=%v", preview.Header())
+			}
+			head := call(handler, http.MethodHead, previewPath, nil, "", false)
+			if head.Code != http.StatusOK || head.Header().Get("Content-Type") != preview.Header().Get("Content-Type") || head.Header().Get("Content-Length") != strconv.Itoa(len(sample.content)) || head.Header().Get("Content-Disposition") != preview.Header().Get("Content-Disposition") || head.Header().Get("X-Content-Type-Options") != "nosniff" || head.Body.Len() != 0 {
+				t.Fatalf("%s HEAD 文本预览响应不匹配：HTTP %d，头=%v，内容=%q", sample.name, head.Code, head.Header(), head.Body.Bytes())
 			}
 
 			download := call(handler, http.MethodGet, routePath(t, detail.Files[0].DownloadURL), nil, "", false)
@@ -255,7 +264,7 @@ func TestPublicMediaAndTextPreviews(t *testing.T) {
 		})
 	}
 
-	for _, name := range []string{"page.html", "table.csv"} {
+	for _, name := range []string{"page.html", "archive.zip"} {
 		t.Run(name, func(t *testing.T) {
 			unsupportedShare := uploadForShare(t, handler, name, []byte("not previewable"), "24h")
 			metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(unsupportedShare.ShareID), nil, "", false)
@@ -272,6 +281,19 @@ func TestPublicMediaAndTextPreviews(t *testing.T) {
 }
 
 func TestPublicShareWebPPreviewAvailability(t *testing.T) {
+	testPublicSharePreviewAvailability(t, "photo.webp")
+}
+
+func TestPublicShareTextPreviewAvailability(t *testing.T) {
+	for _, name := range []string{"note.txt", "table.csv", "service.LOG"} {
+		t.Run(name, func(t *testing.T) {
+			testPublicSharePreviewAvailability(t, name)
+		})
+	}
+}
+
+func testPublicSharePreviewAvailability(t *testing.T, name string) {
+	t.Helper()
 	expiredAt := time.Now().Add(-time.Minute)
 	tests := []struct {
 		name           string
@@ -310,8 +332,7 @@ func TestPublicShareWebPPreviewAvailability(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			const name = "photo.webp"
-			if err := os.WriteFile(filepath.Join(root, name), []byte("webp source bytes"), 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(root, name), []byte("source preview bytes"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			app := handler.(*server)
@@ -326,11 +347,11 @@ func TestPublicShareWebPPreviewAvailability(t *testing.T) {
 			}
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
 				response := call(handler, method, "/api/public-share/"+url.PathEscape(share.ID)+"/preview/0", nil, "", false)
-				if response.Code != test.wantStatusCode || bytes.Contains(response.Body.Bytes(), []byte("webp source bytes")) {
-					t.Fatalf("%s 不可用图片预览响应错误：HTTP %d，头=%v，内容=%q", method, response.Code, response.Header(), response.Body.Bytes())
+				if response.Code != test.wantStatusCode || bytes.Contains(response.Body.Bytes(), []byte("source preview bytes")) {
+					t.Fatalf("%s 不可用文件预览响应错误：HTTP %d，头=%v，内容=%q", method, response.Code, response.Header(), response.Body.Bytes())
 				}
 				if test.wantStatusCode == http.StatusNoContent && (response.Header().Get("X-Preview-Error") != "unavailable" || response.Body.Len() != 0) {
-					t.Fatalf("%s 缺失图片应报告 unavailable：头=%v，内容=%q", method, response.Header(), response.Body.Bytes())
+					t.Fatalf("%s 缺失文件应报告 unavailable：头=%v，内容=%q", method, response.Header(), response.Body.Bytes())
 				}
 			}
 		})
@@ -338,25 +359,34 @@ func TestPublicShareWebPPreviewAvailability(t *testing.T) {
 }
 
 func TestPublicShareTextPreviewTruncatesAtUTF8Boundary(t *testing.T) {
-	handler, err := New(t.TempDir(), "owner-secret", webui.FS())
-	if err != nil {
-		t.Fatal(err)
-	}
-	contents := append(bytes.Repeat([]byte("a"), shareTextPreviewLimit-1), []byte("中remaining")...)
-	share := uploadForShare(t, handler, "large.txt", contents, "24h")
-	metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID), nil, "", false)
-	var detail publicShareMetadata
-	if metadata.Code != http.StatusOK || json.Unmarshal(metadata.Body.Bytes(), &detail) != nil || len(detail.Files) != 1 || detail.Files[0].PreviewURL == "" {
-		t.Fatalf("大文本分享详情不可用：HTTP %d，%s", metadata.Code, metadata.Body.String())
-	}
-	preview := call(handler, http.MethodGet, routePath(t, detail.Files[0].PreviewURL), nil, "", false)
-	wantPreview := bytes.Repeat([]byte("a"), shareTextPreviewLimit-1)
-	if preview.Code != http.StatusOK || preview.Header().Get("Content-Type") != "text/plain; charset=utf-8" || preview.Header().Get("X-Preview-Truncated") != "true" || len(preview.Body.Bytes()) > shareTextPreviewLimit || !utf8.Valid(preview.Body.Bytes()) || !bytes.Equal(preview.Body.Bytes(), wantPreview) {
-		t.Fatalf("大文本预览应在 UTF-8 边界截断：HTTP %d，头=%v，内容长度=%d", preview.Code, preview.Header(), preview.Body.Len())
-	}
-	download := call(handler, http.MethodGet, routePath(t, detail.Files[0].DownloadURL), nil, "", false)
-	if download.Code != http.StatusOK || !bytes.Equal(download.Body.Bytes(), contents) {
-		t.Fatalf("截断预览不应改变下载内容：HTTP %d，内容长度=%d/%d", download.Code, download.Body.Len(), len(contents))
+	for _, extension := range []string{".txt", ".md", ".json", ".csv", ".log"} {
+		t.Run(extension, func(t *testing.T) {
+			handler, err := New(t.TempDir(), "owner-secret", webui.FS())
+			if err != nil {
+				t.Fatal(err)
+			}
+			contents := append(bytes.Repeat([]byte("a"), shareTextPreviewLimit-1), []byte("中remaining")...)
+			share := uploadForShare(t, handler, "large"+extension, contents, "24h")
+			metadata := call(handler, http.MethodGet, "/api/public-share/"+url.PathEscape(share.ShareID), nil, "", false)
+			var detail publicShareMetadata
+			if metadata.Code != http.StatusOK || json.Unmarshal(metadata.Body.Bytes(), &detail) != nil || len(detail.Files) != 1 || detail.Files[0].PreviewURL == "" {
+				t.Fatalf("大文本分享详情不可用：HTTP %d，%s", metadata.Code, metadata.Body.String())
+			}
+			previewPath := routePath(t, detail.Files[0].PreviewURL)
+			preview := call(handler, http.MethodGet, previewPath, nil, "", false)
+			wantPreview := bytes.Repeat([]byte("a"), shareTextPreviewLimit-1)
+			if preview.Code != http.StatusOK || preview.Header().Get("Content-Type") != "text/plain; charset=utf-8" || preview.Header().Get("X-Preview-Truncated") != "true" || preview.Header().Get("Content-Length") != strconv.Itoa(len(wantPreview)) || len(preview.Body.Bytes()) > shareTextPreviewLimit || !utf8.Valid(preview.Body.Bytes()) || !bytes.Equal(preview.Body.Bytes(), wantPreview) {
+				t.Fatalf("大文本预览应在 UTF-8 边界截断：HTTP %d，头=%v，内容长度=%d", preview.Code, preview.Header(), preview.Body.Len())
+			}
+			head := call(handler, http.MethodHead, previewPath, nil, "", false)
+			if head.Code != http.StatusOK || head.Header().Get("Content-Length") != strconv.Itoa(len(wantPreview)) || head.Header().Get("X-Preview-Truncated") != "true" || head.Body.Len() != 0 {
+				t.Fatalf("大文本 HEAD 预览应返回截断元数据而不含正文：HTTP %d，头=%v，内容长度=%d", head.Code, head.Header(), head.Body.Len())
+			}
+			download := call(handler, http.MethodGet, routePath(t, detail.Files[0].DownloadURL), nil, "", false)
+			if download.Code != http.StatusOK || !bytes.Equal(download.Body.Bytes(), contents) {
+				t.Fatalf("截断预览不应改变下载内容：HTTP %d，内容长度=%d/%d", download.Code, download.Body.Len(), len(contents))
+			}
+		})
 	}
 }
 

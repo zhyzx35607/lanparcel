@@ -1240,7 +1240,7 @@ func (s *server) publicSharePreview(w http.ResponseWriter, r *http.Request, id s
 
 func sharePreviewContentType(name string) (string, bool) {
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".txt", ".md", ".json":
+	case ".txt", ".md", ".json", ".csv", ".log":
 		return "text/plain; charset=utf-8", true
 	case ".jpg", ".jpeg":
 		return "image/jpeg", true
@@ -1257,7 +1257,7 @@ func sharePreviewContentType(name string) (string, bool) {
 
 func isShareTextPreview(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".txt", ".md", ".json":
+	case ".txt", ".md", ".json", ".csv", ".log":
 		return true
 	default:
 		return false

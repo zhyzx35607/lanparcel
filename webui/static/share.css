@@ -45,7 +45,7 @@
 .public-share-files-heading h2{margin:0;font-size:14px}
 .button-secondary{display:inline-flex;align-items:center;justify-content:center;border:1px solid #dfe9e2;border-radius:8px;padding:8px 11px;background:#f7faf8;color:#286b49;text-decoration:none;font-size:11px;font-weight:600;white-space:nowrap}
 .button-secondary:hover{border-color:#b9d5c6;background:#edf7f0}
-.public-share-qr-wrap a[aria-disabled="true"]{pointer-events:none;opacity:.55}
+.public-share-qr-wrap a[aria-disabled="true"],.public-share-file-actions a[aria-disabled="true"],.share-image-gallery a[aria-disabled="true"]{pointer-events:none;opacity:.55}
 .share-file-filter{display:grid;gap:6px;margin-top:12px;padding:11px 12px;border:1px solid #e4ebe6;border-radius:9px;background:#fbfcfb}
 .share-file-filter-row{display:flex;align-items:flex-end;gap:8px;min-width:0}
 .share-file-filter-input{display:grid;flex:1;gap:5px;min-width:0;color:#748279;font-size:10px}
