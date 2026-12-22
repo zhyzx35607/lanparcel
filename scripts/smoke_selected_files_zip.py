@@ -183,8 +183,10 @@ def create_share_link(server_url: str, share_paths: tuple[str, ...]) -> str:
     return share_url
 
 
-def verify_archive(archive_path: Path) -> dict[str, object]:
-    expected_names = set(SELECTED_PATHS)
+def verify_archive(
+    archive_path: Path, expected_paths: tuple[str, ...] = SELECTED_PATHS
+) -> dict[str, object]:
+    expected_names = set(expected_paths)
     with zipfile.ZipFile(archive_path) as archive:
         actual_names = archive.namelist()
         check(
@@ -196,7 +198,7 @@ def verify_archive(archive_path: Path) -> dict[str, object]:
             f"ZIP entries differ from the selected files: {actual_names}",
         )
         contents: dict[str, dict[str, object]] = {}
-        for relative_path in SELECTED_PATHS:
+        for relative_path in expected_paths:
             actual = archive.read(relative_path)
             expected = FIXTURES[relative_path]
             check(actual == expected, f"ZIP content differs byte-for-byte: {relative_path}")
@@ -282,6 +284,8 @@ def run_browser_checks(
                 check(bool(empty_text), "empty queue prompt did not contain explanatory text")
                 download_button = page.locator("#download-share-queue")
                 check(download_button.is_disabled(), "download button should disable for an empty queue")
+                queue_summary = page.locator("#share-queue-summary")
+                check(queue_summary.inner_text() == "0 个文件 · 0 B", "empty queue count and size differ")
 
                 single_fixture_path = SELECTED_PATHS[0]
                 direct_download_link = page.get_by_role(
@@ -331,14 +335,44 @@ def run_browser_checks(
                 page.wait_for_function(
                     "document.querySelector('#share-queue-status')?.textContent === '已开始下载'"
                 )
+                single_summary = f"1 个文件 · {len(FIXTURES[single_fixture_path])} B"
+                check(
+                    queue_summary.inner_text() == single_summary,
+                    f"single-file queue count or size differs: {queue_summary.inner_text()}",
+                )
 
-                first_checkbox.uncheck()
+                select_all = page.locator("#share-select-all")
+                select_all.check()
+                all_files_size = sum(len(content) for content in FIXTURES.values())
+                all_files_summary = f"{len(FIXTURES)} 个文件 · {all_files_size} B"
+                check(
+                    queue_summary.inner_text() == all_files_summary,
+                    f"select-all queue count or size differs: {queue_summary.inner_text()}",
+                )
+                check(
+                    page.locator("#public-share-files input[data-share-file-index]:checked").count()
+                    == len(FIXTURES),
+                    "select-all did not check every shared file",
+                )
+                select_all_screenshot = artifacts_directory / "select-all-queue.png"
+                page.screenshot(path=str(select_all_screenshot), full_page=True)
+
+                page.locator("#clear-share-queue").click()
                 empty_prompt.wait_for(state="visible")
                 check(download_button.is_disabled(), "download button should disable after clearing the queue")
+                check(not select_all.is_checked(), "cleared queue should uncheck select-all")
+                check(queue_summary.inner_text() == "0 个文件 · 0 B", "cleared queue count or size differs")
+                cleared_summary = queue_summary.inner_text()
                 selected_indices = [list(FIXTURES).index(path) for path in SELECTED_PATHS]
                 for index in selected_indices:
                     page.locator(f'[data-share-file-index="{index}"]').check()
                 check(not download_button.is_disabled(), "download button should enable for multiple files")
+                selected_size = sum(len(FIXTURES[path]) for path in SELECTED_PATHS)
+                selected_summary = f"{len(SELECTED_PATHS)} 个文件 · {selected_size} B"
+                check(
+                    queue_summary.inner_text() == selected_summary,
+                    f"selected queue count or size differs: {queue_summary.inner_text()}",
+                )
                 archive_name = "公开分享-选中文件.zip"
                 archive_name_input = page.locator("#share-archive-name")
                 check(archive_name_input.is_visible(), "archive-name input should show for multiple files")
@@ -358,6 +392,22 @@ def run_browser_checks(
                 archive_result = verify_archive(archive_path)
                 page.screenshot(
                     path=str(artifacts_directory / "selected-queue.png"), full_page=True
+                )
+
+                all_download_link = page.locator("#download-all")
+                check(all_download_link.is_visible(), "original all-files ZIP link should remain visible")
+                with page.expect_download() as all_download_event:
+                    all_download_link.click()
+                all_download = all_download_event.value
+                check(
+                    all_download.suggested_filename.lower().endswith(".zip"),
+                    f"original all-files ZIP filename is invalid: {all_download.suggested_filename}",
+                )
+                all_archive_path = artifacts_directory / "original-all-files.zip"
+                all_download.save_as(all_archive_path)
+                all_archive_result = verify_archive(all_archive_path, tuple(FIXTURES))
+                page.screenshot(
+                    path=str(artifacts_directory / "all-files-zip.png"), full_page=True
                 )
 
                 source_hashes_after = snapshot_sources(share_directory)
@@ -429,6 +479,9 @@ def run_browser_checks(
                 return {
                     "fixtureFiles": list(FIXTURES),
                     "emptyQueue": {"prompt": empty_text, "downloadDisabled": True},
+                    "selectedQueueSummary": selected_summary,
+                    "selectAllQueueSummary": all_files_summary,
+                    "clearedQueueSummary": cleared_summary,
                     "originalSingleFileDownload": {
                         "filename": direct_download.suggested_filename,
                         "bytes": len(direct_bytes),
@@ -446,6 +499,8 @@ def run_browser_checks(
                     "sourceSha256": source_hashes_after,
                     "archiveFilename": archive_download.suggested_filename,
                     "archive": archive_result,
+                    "originalAllFilesArchiveFilename": all_download.suggested_filename,
+                    "originalAllFilesArchive": all_archive_result,
                     "missingSelectedFile": {
                         "httpStatus": missing_file_response.status,
                         "queueError": missing_file_message,
@@ -457,6 +512,8 @@ def run_browser_checks(
                     "screenshots": [
                         str(artifacts_directory / "empty-queue.png"),
                         str(artifacts_directory / "selected-queue.png"),
+                        str(select_all_screenshot),
+                        str(artifacts_directory / "all-files-zip.png"),
                         str(artifacts_directory / "selected-missing-file-error.png"),
                     ],
                 }
