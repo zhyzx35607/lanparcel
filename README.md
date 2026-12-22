@@ -70,6 +70,37 @@ go build -o lanparcel.exe .
 （随后显示局域网二维码）
 ```
 
+### 复制即跑的启动与 ZIP 下载
+
+在 Unix 或 macOS 终端逐行运行以下命令。最后一条命令会持续运行服务，请保留该终端窗口：
+
+```sh
+git clone https://github.com/zhyzx35607/lanparcel.git
+cd lanparcel
+mkdir -p share
+printf '第一个示例文件\n' > share/示例一.txt
+printf '第二个示例文件\n' > share/示例二.txt
+go run . serve --dir ./share
+```
+
+1. 在浏览器打开终端输出的局域网地址，并保留地址中的 `?token=...`。
+2. 在工作台文件列表中勾选 `示例一.txt` 和 `示例二.txt`。
+3. 点击“打包下载”。浏览器会下载 ZIP，压缩包中的路径会保留分享目录的相对结构。
+4. 如果使用分享页，把生成的分享地址发给接收方。接收方勾选文件加入下载队列，再点击“打包下载所选文件”即可下载 ZIP。
+
+公开分享页的文件多选和 ZIP 下载可以用以下命令快速冒烟。需要 Go 1.22.2 或更高版本、Python 3.10 或更高版本、Playwright Python 包，以及已经安装的 Chromium。脚本会复用 Playwright 浏览器缓存；若 Chromium 安装在非默认目录，请先按本机实际路径设置 `PLAYWRIGHT_BROWSERS_PATH`，不要重复下载浏览器：
+
+```sh
+python3 -m pip install 'playwright==1.65.2'
+python3 scripts/smoke_selected_files_zip.py
+```
+
+也可以通过正式服务入口运行精简 ZIP 冒烟：它会在临时目录创建文件、启动真实服务，并校验认证页面、ZIP 响应、归档路径与文件内容：
+
+```sh
+go run ./scripts/smoke_lanparcel_ci_recovery/main.go
+```
+
 ### 首次体验：创建分享、复制地址并扫码访问
 
 执行上面的命令后，按以下步骤完整体验“创建分享 → 复制地址 → 扫码或打开访问”：
@@ -467,6 +498,12 @@ go vet ./...
 go build ./...
 ```
 
+要在当前提交上一次检查格式、静态检查、Go 测试、CLI 端到端测试，以及 Linux、Windows amd64 和 macOS ARM64 构建与 CLI 恢复流程，可运行：
+
+```sh
+bash scripts/smoke_current_head_ci_repair.sh
+```
+
 如果修改了网页或二维码流程，再安装锁定的 Node.js 依赖并运行浏览器验证。已有预装 Chromium 时，可通过环境变量指定浏览器路径，避免重复下载：
 
 ```sh
@@ -498,7 +535,7 @@ bash scripts/smoke_ci_transfer_recovery.sh
 
 该脚本需要 Go、Bash，以及 `sha256sum` 或 `shasum`（macOS 自带）。它会在临时目录构建并启动真实服务进程，通过 CLI 上传含中文文件名的文件并比对 SHA-256，重启服务后再完成一次传输；结束时会清理临时文件。
 
-真实浏览器验证需要 Node.js、npm、Chromium 和 `unzip`（仅下载队列验证需要）。先安装锁定的 Node 依赖；没有 Chromium 时可运行 `npx playwright install chromium`。若运行环境已通过 `PLAYWRIGHT_BROWSERS_PATH` 提供 Chromium，可直接复用，无需重复下载浏览器：
+真实浏览器验证需要 Node.js、npm、Chromium 和 `unzip`（仅下载队列验证需要）。先安装锁定的 Node 依赖；本验证环境已通过 `PLAYWRIGHT_BROWSERS_PATH` 提供 Chromium，可直接复用，无需重复下载浏览器：
 
 ```sh
 npm ci
@@ -523,11 +560,10 @@ node scripts/verify-download-queue.mjs
 
 该实跑冒烟会构建并启动真实 Go 服务，通过 Chromium 上传并选择多个测试文件，检查队列内容、数量和大小，实际下载 ZIP 并核对其中的文件名与内容，最后确认原文件仍可单独下载。
 
-单独验证公开分享页的文件多选与 ZIP 下载，可运行：
+单独验证公开分享页的文件多选与 ZIP 下载，可运行（复用已有 Chromium）：
 
 ```sh
-python3 -m pip install playwright
-python3 -m playwright install chromium
+python3 -m pip install 'playwright==1.65.2'
 python3 scripts/smoke_selected_files_zip.py
 ```
 
@@ -565,7 +601,7 @@ go run ./scripts/smoke_lanparcel_file_preview/main.go
 
 该程序会在系统临时目录创建脱敏的中文文本、含 HTML 字样的普通文本、Markdown、CSV、日志、PNG、JPEG 和不支持预览的 HTML 样例，构建并启动真实服务，通过正式分享入口核对预览响应、UTF-8 截断提示、原始下载和选中文件 ZIP 内容；运行结束会清理临时文件。
 
-验证手机浏览图片和下载原图需要 Go、Python Playwright 和 Chromium。可用 `python3 -m pip install playwright` 安装 Playwright，再用 `python3 -m playwright install chromium` 安装 Chromium。
+验证手机浏览图片和下载原图需要 Go、Python Playwright 和已有的 Chromium。可用 `python3 -m pip install 'playwright==1.65.2'` 安装 Python 绑定；若 Chromium 安装在非默认目录，再将 `PLAYWRIGHT_BROWSERS_PATH` 设置为本机实际缓存路径。
 
 ```sh
 go build ./... && python3 scripts/smoke_lanparcel_image_gallery.py
@@ -633,11 +669,10 @@ bash scripts/smoke_transfer_qr.sh
 
 前一个脚本检查带工作台 token 的首页接收地址和二维码，后一个脚本检查上传后生成的不带工作台 token 的公开分享短链接、二维码解码、复制链接和下载流程。两个二维码都只面向能够访问 Lanparcel 服务的局域网设备。
 
-如需验证文件分享二维码的真实 HTTP 与浏览器流程，需要 Go、Node.js、npm 和 Playwright Chromium。运行：
+如需验证文件分享二维码的真实 HTTP 与浏览器流程，需要 Go、Node.js、npm 和已有的 Playwright Chromium。运行：
 
 ```sh
 npm ci
-npx playwright install chromium
 python3 scripts/smoke_share_qr.py
 ```
 

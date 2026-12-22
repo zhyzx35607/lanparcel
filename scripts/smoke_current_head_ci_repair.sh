@@ -20,7 +20,8 @@ go vet ./...
 go test ./...
 go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 go build -o "$temporary_directory/lanparcel" .
+GOOS=windows GOARCH=amd64 go build -o "$temporary_directory/lanparcel-windows-amd64.exe" .
 GOOS=darwin GOARCH=arm64 go build -o "$temporary_directory/lanparcel-darwin-arm64" .
 bash "$script_dir/smoke_ci_transfer_recovery.sh"
 
-printf 'CI、darwin/arm64 交叉构建及真实 CLI 冒烟验证通过。\n'
+printf 'Go 检查、Linux/Windows amd64/macOS ARM64 构建及真实 CLI 冒烟验证通过。\n'
