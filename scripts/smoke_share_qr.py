@@ -364,6 +364,7 @@ def verify_browser_share(
         and report.get("displayedAddress") == "matches current share URL"
         and report.get("clipboardAddress") == "matches current share URL"
         and report.get("qrScreenshot") == "captured"
+        and report.get("qrFailureFallback") == "address remains visible and copyable"
         and report.get("fileList") == "one uploaded file shown"
         and report.get("download") == "matches uploaded file",
         "browser verification did not confirm all expected results",
@@ -520,6 +521,7 @@ def run_smoke_check(temp_directory: Path) -> None:
                     "renderedQRCode": "decoded and matches current share URL",
                     "displayedAddress": browser_report["displayedAddress"],
                     "clipboardAddress": browser_report["clipboardAddress"],
+                    "qrFailureFallback": browser_report["qrFailureFallback"],
                     "fileList": browser_report["fileList"],
                     "browserDownload": browser_report["download"],
                     "httpDownload": "matches uploaded file",

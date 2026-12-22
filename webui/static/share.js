@@ -341,7 +341,7 @@
 
   function handleQRCodeError() {
     if (shareNoLongerAvailable) return;
-    setQRCodeUnavailable('二维码加载失败，请检查分享状态后刷新页面。');
+    setQRCodeUnavailable('二维码加载失败，请使用上方分享地址，或点击“复制链接”打开分享页面。');
   }
 
   function mediaKind(file) {
