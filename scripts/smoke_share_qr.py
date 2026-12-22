@@ -83,12 +83,12 @@ def _read_server_output(
 
 
 def start_server(
-    binary_path: Path, share_directory: Path
+    binary_path: Path, share_directory: Path, launch_directory: Path
 ) -> tuple[subprocess.Popen[str], str, list[str]]:
     try:
         process = subprocess.Popen(
             [str(binary_path), "serve", "--dir", str(share_directory), "--port", "0"],
-            cwd=REPOSITORY_ROOT,
+            cwd=launch_directory,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -364,6 +364,7 @@ def verify_browser_share(
         and report.get("displayedAddress") == "matches current share URL"
         and report.get("clipboardAddress") == "matches current share URL"
         and report.get("qrScreenshot") == "captured"
+        and report.get("qrFailureFallback") == "address remains visible and copyable"
         and report.get("fileList") == "one uploaded file shown"
         and report.get("download") == "matches uploaded file",
         "browser verification did not confirm all expected results",
@@ -437,12 +438,16 @@ def verify_public_share(
 
 def run_smoke_check(temp_directory: Path) -> None:
     share_directory = temp_directory / "share"
+    launch_directory = temp_directory / "runtime"
     share_directory.mkdir()
+    launch_directory.mkdir()
     binary_path = temp_directory / "lanparcel"
     build_server(binary_path)
     process: subprocess.Popen[str] | None = None
     try:
-        process, access_url, _ = start_server(binary_path, share_directory)
+        process, access_url, _ = start_server(
+            binary_path, share_directory, launch_directory
+        )
         access = urlsplit(access_url)
         base_url = f"{access.scheme}://{access.netloc}"
         token = parse_qs(access.query).get("token", [""])[0]
@@ -483,7 +488,10 @@ def run_smoke_check(temp_directory: Path) -> None:
         check(qr_body.startswith(PNG_SIGNATURE), "QR response was not a PNG image")
         qr_path = temp_directory / "share-qr.png"
         qr_path.write_bytes(qr_body)
-        decoded_url = decode_qr(qr_path)
+        try:
+            decoded_url = decode_qr(qr_path)
+        except SmokeCheckError as error:
+            raise SmokeCheckError(f"server-generated QR could not be decoded: {error}") from error
         check(decoded_url == short_url, "QR code does not encode the public short URL")
         verify_public_page(decoded_url, base_url)
 
@@ -497,7 +505,10 @@ def run_smoke_check(temp_directory: Path) -> None:
             browser_qr_path,
             browser_download_path,
         )
-        browser_decoded_url = decode_qr(browser_qr_path)
+        try:
+            browser_decoded_url = decode_qr(browser_qr_path)
+        except SmokeCheckError as error:
+            raise SmokeCheckError(f"rendered share-page QR could not be decoded: {error}") from error
         check(
             browser_decoded_url == short_url,
             "rendered browser QR does not encode the current public short URL",
@@ -510,6 +521,7 @@ def run_smoke_check(temp_directory: Path) -> None:
                     "renderedQRCode": "decoded and matches current share URL",
                     "displayedAddress": browser_report["displayedAddress"],
                     "clipboardAddress": browser_report["clipboardAddress"],
+                    "qrFailureFallback": browser_report["qrFailureFallback"],
                     "fileList": browser_report["fileList"],
                     "browserDownload": browser_report["download"],
                     "httpDownload": "matches uploaded file",

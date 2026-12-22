@@ -1,4 +1,4 @@
-.share-results[hidden],.share-result-card[hidden],.button-secondary[hidden],.public-share-card[hidden],.share-qr-link[hidden],.share-qr-download[hidden],.share-file-filter[hidden]{display:none!important}
+.share-results[hidden],.share-result-card[hidden],.button-secondary[hidden],.public-share-card[hidden],.share-qr-link[hidden],.share-qr-download[hidden],.share-file-filter[hidden],.public-share-qr-wrap>a[hidden]{display:none!important}
 .share-results{margin-top:20px}
 .share-result-list{display:grid;gap:10px;margin-top:10px}
 .share-result-card{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 20px;align-items:center;padding:14px;background:#fff;border:1px solid var(--line);border-radius:12px}

@@ -77,11 +77,33 @@ try {
   assert.deepEqual(await fs.readFile(downloadPath), expectedContent);
   assert.deepEqual(pageErrors, [], `Browser page errors: ${pageErrors.join('; ')}`);
 
+  const fallbackPage = await context.newPage();
+  await fallbackPage.route('**/qr.png', (route) => route.abort());
+  const fallbackResponse = await fallbackPage.goto(shareURL, { waitUntil: 'networkidle' });
+  assert.equal(fallbackResponse?.status(), 200, 'Share page failed when its QR image was unavailable');
+  await fallbackPage.locator('#public-share').waitFor({ state: 'visible', timeout: 15_000 });
+  const qrFailureStatus = fallbackPage.locator('#public-share-qr-status');
+  await qrFailureStatus.waitFor({ state: 'visible', timeout: 5_000 });
+  assert.match(await qrFailureStatus.textContent(), /请使用上方分享地址.*点击“复制链接”/);
+  assert.equal(await fallbackPage.locator('#public-share-qr-link').isHidden(), true);
+  assert.equal(await fallbackPage.locator('#download-qr').isHidden(), true);
+  const fallbackAddress = fallbackPage.locator('#public-share-url');
+  assert.equal(await fallbackAddress.inputValue(), shareURL, 'Text fallback differs from current share URL');
+  await fallbackPage.locator('#copy-public-share').click();
+  await fallbackPage.waitForFunction(
+    () => document.querySelector('#copy-public-share')?.textContent === '已复制',
+    null,
+    { timeout: 5_000 },
+  );
+  const fallbackClipboardAddress = await fallbackPage.evaluate(() => navigator.clipboard.readText());
+  assert.equal(fallbackClipboardAddress, shareURL, 'Fallback clipboard differs from current share URL');
+
   console.log(JSON.stringify({
     sharePage: 'opened',
     displayedAddress: 'matches current share URL',
     clipboardAddress: 'matches current share URL',
     qrScreenshot: 'captured',
+    qrFailureFallback: 'address remains visible and copyable',
     fileList: 'one uploaded file shown',
     download: 'matches uploaded file',
   }));
