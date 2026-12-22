@@ -491,6 +491,7 @@ def run_browser_checks(
                 "download button did not show the pre-search selection count",
             )
             check("已选 1 个" in filter_summary.inner_text(), "search summary omitted the pre-search selection")
+            check("其中 0 个被筛选隐藏" in filter_summary.inner_text(), "search summary showed a hidden selection before filtering")
 
             filter_input.fill("重复")
             found = visible_names()
@@ -503,6 +504,7 @@ def run_browser_checks(
                 found_paths == ["重复.txt", "重复目录/重复.txt"],
                 f"same-name search showed unexpected paths: {found_paths}",
             )
+            check("已选 1 个（其中 1 个被筛选隐藏）" in filter_summary.inner_text(), "search summary omitted the selected file hidden by filtering")
             filter_cases.append({"query": "重复", "matches": found_paths})
 
             filter_input.fill("重复目录")
@@ -551,6 +553,7 @@ def run_browser_checks(
                 f"non-matching search showed an unexpected result count: {no_match_summary}",
             )
             check("已选 1 个" in no_match_summary, "search removed the pre-existing selection")
+            check("其中 1 个被筛选隐藏" in no_match_summary, "non-matching search did not report the hidden selection")
             check(page.locator("#select-share-filtered").is_disabled(), "select-filtered enabled without matches")
             filter_cases.append({"query": "not-a-shared-file", "matches": []})
 
@@ -561,6 +564,7 @@ def run_browser_checks(
             check(set(visible_paths()) == set(fixtures), "clearing the filter restored an unexpected file set")
             check(clear_filter.is_disabled(), "clear-search control stayed enabled after clearing")
             check("已选 1 个" in filter_summary.inner_text(), "clearing search changed the selection count")
+            check("其中 0 个被筛选隐藏" in filter_summary.inner_text(), "clearing search did not restore the visible selection count")
             filter_cases.append({"query": "", "matches": visible_paths()})
 
             filter_input.fill("project")
@@ -595,12 +599,14 @@ def run_browser_checks(
             queued_names = sorted(queue_rows.locator("strong").all_inner_texts())
             check(queued_names == sorted(SELECTED_PATHS), f"download queue had unexpected files: {queued_names}")
             check("已选 2 个" in filter_summary.inner_text(), "filter summary omitted the selected count")
+            check("其中 1 个被筛选隐藏" in filter_summary.inner_text(), "filtered selection summary omitted the hidden selected file")
             check(
                 download_queue_button.inner_text().strip() == "打包下载所选文件（2）",
                 "download button did not show the selected ZIP count",
             )
 
             filter_input.fill("project")
+            check("已选 2 个（其中 1 个被筛选隐藏）" in filter_summary.inner_text(), "changing the filter did not report total and hidden selections")
             downloads_directory = evidence_directory / "downloads"
             downloads_directory.mkdir(exist_ok=True)
             with page.expect_download(timeout=REQUEST_TIMEOUT_SECONDS * 1000) as single_download_event:
@@ -627,6 +633,7 @@ def run_browser_checks(
                 sorted(queue_rows.locator("strong").all_inner_texts()) == sorted(SELECTED_PATHS),
                 "clearing search changed the files selected for the ZIP",
             )
+            check("已选 2 个（其中 0 个被筛选隐藏）" in filter_summary.inner_text(), "clearing search did not report the restored selected files")
             check(
                 download_queue_button.inner_text().strip() == "打包下载所选文件（2）",
                 "download button changed the selected count after clearing search",
@@ -881,8 +888,20 @@ def write_evidence(path: Path, result: dict[str, object], redactor: Redactor) ->
     path.write_text(json.dumps(safe_result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+class SimplifiedChineseArgumentParser(argparse.ArgumentParser):
+    def format_help(self) -> str:
+        help_text = super().format_help()
+        return (
+            help_text.replace("usage:", "用法：", 1)
+            .replace("options:", "选项：", 1)
+            .replace("show this help message and exit", "显示此帮助信息并退出")
+        )
+
+
 def parse_arguments() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="构建并验证分享页搜索、多选、下载和访问撤销")
+    parser = SimplifiedChineseArgumentParser(
+        description="构建并验证分享页搜索、多选、下载和访问撤销"
+    )
     parser.add_argument(
         "--evidence-dir",
         type=Path,

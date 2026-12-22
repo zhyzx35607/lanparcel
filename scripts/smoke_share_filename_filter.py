@@ -281,7 +281,7 @@ def run_browser_checks(share_url: str, evidence_directory: Path) -> dict[str, ob
                 f"Chinese filename filter returned unexpected files: {row_names(file_rows)}",
             )
             check(
-                filter_summary.inner_text() == "匹配 1 / 4 个文件 · 已选 0 个",
+                filter_summary.inner_text() == "匹配 1 / 4 个文件 · 已选 0 个（其中 0 个被筛选隐藏）",
                 f"Chinese filter summary is incorrect: {filter_summary.inner_text()}",
             )
 
@@ -351,7 +351,8 @@ def run_browser_checks(share_url: str, evidence_directory: Path) -> dict[str, ob
                 "download queue contains unexpected filtered files",
             )
             check(
-                filter_summary.inner_text() == "匹配 1 / 4 个文件 · 已选 2 个",
+                filter_summary.inner_text()
+                == "匹配 1 / 4 个文件 · 已选 2 个（其中 2 个被筛选隐藏）",
                 "filter summary did not update its selected count",
             )
             check(
@@ -378,7 +379,8 @@ def run_browser_checks(share_url: str, evidence_directory: Path) -> dict[str, ob
                 "clearing the filter should preserve the download queue",
             )
             check(
-                filter_summary.inner_text() == "共 4 个文件 · 已选 2 个",
+                filter_summary.inner_text()
+                == "共 4 个文件 · 已选 2 个（其中 0 个被筛选隐藏）",
                 "cleared-filter summary should show all files and the preserved selection",
             )
 

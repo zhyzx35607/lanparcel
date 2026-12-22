@@ -77,6 +77,7 @@
     const visible = visibleFileIndices();
     const selectedCount = [...queuedIndices].filter((index) => shareFiles[index]).length;
     const selectedVisibleCount = visible.filter((index) => queuedIndices.has(index)).length;
+    const hiddenSelectedCount = selectedCount - selectedVisibleCount;
     const hasFilter = Boolean(query);
 
     controls.hidden = !hasFiles;
@@ -88,7 +89,7 @@
     } else {
       const count = hasFilter ? `匹配 ${visible.length} / ${shareFiles.length} 个文件` : `共 ${shareFiles.length} 个文件`;
       const noMatch = hasFilter && !visible.length ? ' · 没有匹配的文件' : '';
-      summary.textContent = `${count} · 已选 ${selectedCount} 个${noMatch}`;
+      summary.textContent = `${count} · 已选 ${selectedCount} 个（其中 ${hiddenSelectedCount} 个被筛选隐藏）${noMatch}`;
     }
   }
 

@@ -8,3 +8,4 @@
 .tmp-recent-transfers-*/
 /lanparcel
 /node_modules/
+/node-compile-cache/
