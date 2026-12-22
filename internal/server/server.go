@@ -1015,6 +1015,83 @@ func (s *server) publicShareAlias(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.shareResponse(r, share))
 }
 
+func (s *server) requirePublicSharePassword(w http.ResponseWriter, r *http.Request, id string) bool {
+	if !s.shares.HasPassword(id) {
+		return true
+	}
+	cookie, err := r.Cookie(publicSharePasswordCookieName(id))
+	if err == nil && s.validPublicSharePasswordCookie(id, cookie.Value) {
+		return true
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusUnauthorized, map[string]any{
+		"error":            "此分享需要访问密码",
+		"passwordRequired": true,
+	})
+	return false
+}
+
+func (s *server) verifyPublicSharePassword(w http.ResponseWriter, r *http.Request, id string) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, ok := s.shares.Get(id); !ok {
+		http.NotFound(w, r)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	decoder := json.NewDecoder(r.Body)
+	var input struct {
+		Password string `json:"password"`
+	}
+	if err := decoder.Decode(&input); err != nil {
+		http.Error(w, "访问密码请求格式无效", http.StatusBadRequest)
+		return
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		http.Error(w, "访问密码请求格式无效", http.StatusBadRequest)
+		return
+	}
+	if input.Password == "" || len(input.Password) > 1024 {
+		http.Error(w, "访问密码无效", http.StatusUnauthorized)
+		return
+	}
+	if s.shares.HasPassword(id) && !s.shares.VerifyPassword(id, input.Password) {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"error":            "访问密码错误",
+			"passwordRequired": true,
+		})
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     publicSharePasswordCookieName(id),
+		Value:    s.publicSharePasswordCookieValue(id),
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   r.TLS != nil,
+		SameSite: http.SameSiteLaxMode,
+	})
+	writeJSON(w, http.StatusOK, map[string]bool{"verified": true})
+}
+
+func publicSharePasswordCookieName(id string) string {
+	return publicShareCookie + "_" + id
+}
+
+func (s *server) publicSharePasswordCookieValue(id string) string {
+	mac := hmac.New(sha256.New, []byte(s.token))
+	_, _ = mac.Write([]byte("lanparcel-public-share-password\x00" + id))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func (s *server) validPublicSharePasswordCookie(id, value string) bool {
+	expected, err := base64.RawURLEncoding.DecodeString(s.publicSharePasswordCookieValue(id))
+	if err != nil {
+		return false
+	}
+	actual, err := base64.RawURLEncoding.DecodeString(value)
+	return err == nil && hmac.Equal(actual, expected)
+}
+
 func (s *server) publicShortLink(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		methodNotAllowed(w)
