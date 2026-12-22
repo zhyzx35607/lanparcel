@@ -508,6 +508,14 @@ python3 scripts/smoke_lanparcel_current_download_ci.py
 
 该脚本会在临时目录创建中文及二进制样例，构建并启动真实 Go 程序，通过 HTTP 创建分享，再用 Chromium 打开分享页并下载原文件及 ZIP；脚本逐字节核对原文件与 ZIP 中全部文件，并检查浏览器错误和 HTTP 5xx。它需要 Go、Python Playwright 及可用 Chromium；如需指定已有 Chromium，可设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`。
 
+验证服务端多文件分享接口及 ZIP 内容，可运行：
+
+```sh
+go run ./scripts/smoke_lanparcel_multi_file_share.go
+```
+
+该脚本会构建并启动真实 Go 服务，通过 HTTP 创建包含中文文本和二进制文件的分享，检查响应中的全部相对路径，并逐字节核对多文件 ZIP 下载内容。
+
 验证分享页文本预览和原文件下载，可运行：
 
 ```sh

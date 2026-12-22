@@ -48,7 +48,7 @@ const startServer = async () => {
     const url = await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('service startup timed out')), 15_000);
       const checkOutput = () => {
-        const match = output.match(/访问地址：(http:\/\/127\.0\.0\.1:\d+\?token=[^\s]+)/);
+        const match = output.match(/访问地址：(http:\/\/127\.0\.0\.1:\d+\/?\?token=[^\s]+)/);
         if (!match) return;
         clearTimeout(timeout);
         resolve(match[1]);
@@ -145,14 +145,14 @@ try {
   await page.route('**/api/upload**', async (route) => {
     const request = route.request();
     const requestBody = request.postDataBuffer() || Buffer.alloc(0);
-    const filename = [successName, retryName, collisionName].find((name) => requestBody.includes(Buffer.from(`filename="${name}"`)));
-    if (!filename) {
+    const filenames = [successName, retryName, collisionName].filter((name) => requestBody.includes(Buffer.from(`filename="${name}"`)));
+    if (!filenames.length) {
       unexpectedUploadCount += 1;
       await route.continue();
       return;
     }
-    requestCounts.set(filename, requestCounts.get(filename) + 1);
-    if (filename === retryName && injectedFailureCount === 0) {
+    for (const filename of filenames) requestCounts.set(filename, requestCounts.get(filename) + 1);
+    if (requestBody.includes(Buffer.from(`filename="${retryName}"`)) && injectedFailureCount === 0) {
       injectedFailureCount += 1;
       expectedFailureRequests.add(request);
       await route.fulfill({
@@ -169,9 +169,8 @@ try {
   const uploadItem = (filename, state) => page.locator(`.upload-item.${state}`).filter({
     has: page.locator('.upload-name', { hasText: filename }),
   });
-  await uploadItem(successName, 'success').waitFor({ state: 'visible', timeout: 30_000 });
-  await uploadItem(retryName, 'failed').waitFor({ state: 'visible', timeout: 30_000 });
-  await uploadItem(collisionName, 'success').waitFor({ state: 'visible', timeout: 30_000 });
+  const failedSelection = uploadItem(retryName, 'failed');
+  await failedSelection.waitFor({ state: 'visible', timeout: 30_000 });
   assert.equal(injectedFailureCount, 1, 'the retry fixture did not receive exactly one injected failure');
   assert.equal(expectedFailureResponses, 1, 'the single injected 503 was not observed exactly once');
   assert.equal(unexpectedUploadCount, 0, 'an upload request had an unexpected fixture name');
@@ -267,6 +266,14 @@ try {
     });
   }
 
+  await assert.rejects(fs.stat(path.join(shareDirectory, successName)), { code: 'ENOENT' }, 'failed selection unexpectedly created a successful file');
+  await assert.rejects(fs.stat(path.join(shareDirectory, retryName)), { code: 'ENOENT' }, 'failed selection unexpectedly created a retry file');
+
+  await failedSelection.locator('.retry-button').click();
+  await uploadItem(retryName, 'success').waitFor({ timeout: 30_000 });
+  assert.deepEqual(Object.fromEntries(requestCounts), { [successName]: 2, [retryName]: 2, [collisionName]: 2 }, 'retry did not re-upload the complete multi-file selection');
+  assert.deepEqual(await fs.readFile(path.join(shareDirectory, retryName)), retryContents, 'retried upload content differed from its fixture');
+
   const successfulLink = page.getByRole('link', { name: `下载 ${successName}` });
   await successfulLink.waitFor({ state: 'visible', timeout: 30_000 });
   const [download] = await Promise.all([
@@ -277,7 +284,6 @@ try {
   const successfulDownloadContents = await fs.readFile(await download.path());
   assert.deepEqual(successfulDownloadContents, successContents, 'successful upload download content differed from its fixture');
   assert.deepEqual(await fs.readFile(path.join(shareDirectory, successName)), successContents, 'successful upload was not retained in the share directory');
-  await assert.rejects(fs.stat(path.join(shareDirectory, retryName)), { code: 'ENOENT' }, 'failed upload unexpectedly created a file');
 
   const originalCollisionPath = path.join(shareDirectory, collisionName);
   const uploadedCollisionPath = path.join(shareDirectory, collisionRenamed);
@@ -303,10 +309,6 @@ try {
   const originalDownloadContents = await originalDownload.body();
   assert.deepEqual(originalDownloadContents, collisionOriginalContents, 'pre-existing same-name file download was overwritten');
 
-  await uploadItem(retryName, 'failed').locator('.retry-button').click();
-  await uploadItem(retryName, 'success').waitFor({ timeout: 30_000 });
-  assert.deepEqual(Object.fromEntries(requestCounts), { [successName]: 1, [retryName]: 2, [collisionName]: 1 }, 'retry re-uploaded an already-successful file or did not retry only the failed file');
-  assert.deepEqual(await fs.readFile(path.join(shareDirectory, retryName)), retryContents, 'retried upload content differed from its fixture');
   assert.deepEqual(pageErrors, [], `browser page errors: ${pageErrors.join('; ')}`);
   assert.equal(expectedConsoleErrors.length, 1, 'the injected 503 did not produce exactly one expected browser network error');
   assert.deepEqual(consoleErrors, [], `browser console errors: ${consoleErrors.map(redact).join('; ')}`);
@@ -321,7 +323,7 @@ try {
     injectedFailures: injectedFailureCount,
     uploadRequests: Object.fromEntries(requestCounts),
     resultsVisiblePerItem: true,
-    retryOnlyFailedItem: true,
+    retryWholeSelection: true,
     successfulFileDownloadByteEqual: true,
     downloadedBytesSha256: {
       successfulFile: sha256(successfulDownloadContents),
