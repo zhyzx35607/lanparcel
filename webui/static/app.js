@@ -1162,11 +1162,18 @@
     const list = $('#upload-list');
     list.replaceChildren();
     for (const job of uploadJobs.values()) {
+      const files = Array.isArray(job.files) && job.files.length
+        ? job.files
+        : (job.file ? [job.file] : []);
+      const fileNames = files.map((file) => file.name).filter(Boolean);
+      const displayName = fileNames.join('、') || '文件';
       const item = document.createElement('div');
       item.className = `upload-item ${job.state}`;
       const name = document.createElement('span');
       name.className = 'upload-name';
-      name.textContent = job.file.name;
+      name.textContent = displayName;
+      name.title = displayName;
+      name.setAttribute('aria-label', displayName);
       const status = document.createElement('span');
       status.className = 'upload-status';
       status.textContent = job.state === 'uploading' ? `上传中 ${job.progress}%` : job.state === 'success' ? (job.shareError ? `已完成 · 分享链接生成失败：${job.shareError}` : job.shareStatus === 'creating' ? '已完成 · 正在生成分享链接…' : '已完成') : `上传失败：${job.error}`;
@@ -1202,6 +1209,11 @@
     job.state = 'uploading';
     job.progress = 0;
     job.error = '';
+    job.shareError = '';
+    job.share = null;
+    job.shareStatus = '';
+    job.expiresAt = '';
+    job.shareExpiresAt = '';
     updateUploadView();
     const xhr = new XMLHttpRequest();
     job.xhr = xhr;
@@ -1220,12 +1232,16 @@
         let response = {};
         try {
           response = JSON.parse(xhr.responseText);
-          job.expiresAt = response.expiresAt || response.expires_at || response.files?.[0]?.expiresAt || response.files?.[0]?.expires_at || '';
-          job.shareExpiresAt = response.shareExpiresAt || response.share_expires_at || response.files?.[0]?.shareExpiresAt || response.files?.[0]?.share_expires_at || '';
-          job.share = response.shareURL || response.shortURL || response.qrURL
-            ? { ...response, expiresAt: job.shareExpiresAt }
-            : { ...response.files?.[0], expiresAt: job.shareExpiresAt };
-        } catch (_) {}
+        } catch (_) {
+          job.state = 'failed';
+          job.error = '服务器返回了无法读取的结果';
+          updateUploadView();
+          return;
+        }
+        const uploaded = Array.isArray(response.files) ? response.files : [];
+        const firstUploaded = uploaded[0] || {};
+        job.expiresAt = response.expiresAt || response.expires_at || firstUploaded.expiresAt || firstUploaded.expires_at || '';
+        job.shareExpiresAt = response.shareExpiresAt || response.share_expires_at || firstUploaded.shareExpiresAt || firstUploaded.share_expires_at || '';
         job.state = 'success';
         job.progress = 100;
         job.shareStatus = 'creating';
@@ -1250,25 +1266,46 @@
     xhr.addEventListener('error', () => { job.state = 'failed'; job.error = '网络连接中断'; updateUploadView(); });
     xhr.addEventListener('abort', () => { job.state = 'failed'; job.error = '传输已取消'; updateUploadView(); });
     const form = new FormData();
-    form.append('files', job.file, job.file.name);
+    const files = Array.isArray(job.files) && job.files.length
+      ? job.files
+      : (job.file ? [job.file] : []);
+    for (const file of files) form.append('files', file, file.name);
     xhr.send(form);
   }
 
   async function publishUploadShare(job, response) {
-    const uploaded = response.files?.[0] || {};
-    const direct = normalizeShare({ ...response, ...uploaded, expiresAt: job.shareExpiresAt }, uploaded.name || job.file.name);
+    const uploaded = Array.isArray(response.files) ? response.files : [];
+    const files = Array.isArray(job.files) && job.files.length
+      ? job.files
+      : (job.file ? [job.file] : []);
+    const names = uploaded.map((file) => file.name).filter(Boolean);
+    if (!names.length) names.push(...files.map((file) => file.name).filter(Boolean));
+    const fallbackName = names.length === 1 ? names[0] : `${names.length || files.length} 个文件`;
+    const firstUploaded = uploaded[0] || {};
+    const directData = {
+      ...response,
+      ...(response.shareURL || response.shortURL || response.qrURL || response.url ? {} : firstUploaded),
+      expiresAt: job.shareExpiresAt,
+    };
+    const direct = normalizeShare(directData, fallbackName);
     if (direct.url) {
-      addShareResult(`upload-${job.id}`, { ...response, ...uploaded, expiresAt: job.shareExpiresAt }, uploaded.name || job.file.name);
+      const share = addShareResult(`upload-${job.id}`, directData, fallbackName);
       await loadRecentTransfers();
-      return direct;
+      return share;
     }
-    const name = uploaded.name || job.file.name;
-    const path = cleanPath([job.path, name].filter(Boolean).join('/'));
-    return createShare([path], name, `upload-${job.id}`, job.shareExpiry);
+    const paths = uploaded
+      .map((file) => file.path || cleanPath([job.path, file.name].filter(Boolean).join('/')))
+      .map(cleanPath)
+      .filter(Boolean);
+    if (!paths.length) {
+      paths.push(...files.map((file) => cleanPath([job.path, file.name].filter(Boolean).join('/'))).filter(Boolean));
+    }
+    return createShare(paths, fallbackName, `upload-${job.id}`, job.shareExpiry);
   }
 
   function enqueueFiles(fileList) {
     if (!fileList.length) return;
+    const files = Array.from(fileList);
     let shareExpiry;
     try {
       shareExpiry = readShareExpiry('upload');
@@ -1278,12 +1315,20 @@
       return;
     }
     $('#share-error').hidden = true;
-    for (const file of fileList) {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const job = { id, file, path: currentPath, expiresIn: $('#file-expiry').value, shareExpiry, state: 'queued', progress: 0, error: '' };
-      uploadJobs.set(id, job);
-      uploadFile(job);
-    }
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const job = {
+      id,
+      files,
+      file: files[0],
+      path: currentPath,
+      expiresIn: $('#file-expiry').value,
+      shareExpiry,
+      state: 'queued',
+      progress: 0,
+      error: '',
+    };
+    uploadJobs.set(id, job);
+    uploadFile(job);
     updateUploadView();
     $('#file-input').value = '';
   }

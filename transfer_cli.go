@@ -402,6 +402,9 @@ func downloadTransfer(source, output, stateDir string) error {
 	}
 	if output == "" {
 		output = path.Base(parsed.Path)
+		if strings.HasSuffix(strings.TrimRight(parsed.Path, "/"), "/zip") {
+			output = "lanparcel.zip"
+		}
 		if output == "" || output == "." || output == "/" {
 			output = "lanparcel-download"
 		}
@@ -429,9 +432,15 @@ func continueDownload(state *transferState, stateDir string) error {
 	if state.URL == "" || state.Output == "" {
 		return fmt.Errorf("下载状态缺少源 URL 或输出路径")
 	}
+	if state.Size < 0 {
+		return continueStreamDownload(state, stateDir)
+	}
 	if state.Offset == 0 {
 		if err := loadDownloadMetadata(state); err != nil {
 			return err
+		}
+		if state.Size < 0 {
+			return continueStreamDownload(state, stateDir)
 		}
 		if err := os.MkdirAll(filepath.Dir(state.Output), 0o755); err != nil {
 			return fmt.Errorf("创建输出目录失败：%w", err)
@@ -493,12 +502,17 @@ func loadDownloadMetadata(state *transferState) error {
 		return fmt.Errorf("读取下载信息失败：%w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented {
+		state.Size = -1
+		return nil
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return transferHTTPError("读取下载信息", resp)
 	}
 	size, err := strconv.ParseInt(resp.Header.Get("Content-Length"), 10, 64)
 	if err != nil || size < 0 {
-		return fmt.Errorf("服务端未返回有效文件大小")
+		state.Size = -1
+		return nil
 	}
 	state.Size = size
 	state.ETag = strings.TrimSpace(resp.Header.Get("ETag"))
@@ -516,6 +530,98 @@ func loadDownloadMetadata(state *transferState) error {
 		}
 	}
 	state.Updated = time.Now().UTC().Format(time.RFC3339)
+	return nil
+}
+
+func continueStreamDownload(state *transferState, stateDir string) error {
+	req, err := newTransferRequest(http.MethodGet, state.URL, state.Token, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := transferHTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("下载失败：%w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return transferHTTPError("下载文件", resp)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(state.Output), 0o755); err != nil {
+		return fmt.Errorf("创建输出目录失败：%w", err)
+	}
+	file, err := os.OpenFile(state.Output, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("创建输出文件失败：%w", err)
+	}
+	defer file.Close()
+
+	state.Offset = 0
+	state.Size = resp.ContentLength
+	state.ETag = strings.TrimSpace(resp.Header.Get("ETag"))
+	if checksum := etagSHA256(state.ETag); checksum != "" {
+		state.SHA256 = checksum
+	}
+	if state.SHA256 == "" {
+		for _, key := range []string{"X-Content-SHA256", "Content-SHA256", "Digest"} {
+			if candidate := resp.Header.Get(key); candidate != "" {
+				state.SHA256 = etagSHA256(candidate)
+				if state.SHA256 != "" {
+					break
+				}
+			}
+		}
+	}
+	if err := writeTransferState(stateDir, state); err != nil {
+		return err
+	}
+
+	buf := make([]byte, 1024*1024)
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			written, writeErr := file.Write(buf[:n])
+			if writeErr != nil || written != n {
+				return fmt.Errorf("写入下载文件失败")
+			}
+			state.Offset += int64(n)
+			state.Updated = time.Now().UTC().Format(time.RFC3339)
+			if err := writeTransferState(stateDir, state); err != nil {
+				return err
+			}
+			if state.Size < 0 {
+				fmt.Printf("下载 %s：%d 字节\n", state.ID, state.Offset)
+			} else {
+				fmt.Printf("下载 %s：%d/%d 字节\n", state.ID, state.Offset, state.Size)
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return fmt.Errorf("读取下载内容失败：%w", readErr)
+		}
+	}
+	if err := file.Sync(); err != nil {
+		return fmt.Errorf("保存下载文件失败：%w", err)
+	}
+	if state.Size >= 0 && state.Offset != state.Size {
+		return fmt.Errorf("下载长度不匹配：已收到 %d/%d 字节", state.Offset, state.Size)
+	}
+	state.Size = state.Offset
+	actualHash, err := hashFile(state.Output)
+	if err != nil {
+		return fmt.Errorf("校验下载文件失败：%w", err)
+	}
+	if state.SHA256 != "" && !strings.EqualFold(actualHash, state.SHA256) {
+		return fmt.Errorf("SHA-256 校验失败：期望 %s，实际 %s", state.SHA256, actualHash)
+	}
+	state.Complete = true
+	state.Updated = time.Now().UTC().Format(time.RFC3339)
+	if err := writeTransferState(stateDir, state); err != nil {
+		return err
+	}
+	fmt.Printf("下载完成：%s（SHA-256 %s）\n", state.Output, actualHash)
 	return nil
 }
 
