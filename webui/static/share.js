@@ -353,7 +353,8 @@
   }
 
   function previewURL(file) {
-    return absoluteURL(file.previewURL || file.previewUrl || file.preview_url);
+    const value = file.previewURL || file.previewUrl || file.preview_url;
+    return value ? absoluteURL(value) : '';
   }
 
   function currentImageGalleryEntries() {
@@ -461,7 +462,7 @@
   function supportsTextPreview(file) {
     const name = String(file.name || '');
     const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
-    return ['txt', 'md', 'json'].includes(extension) && Boolean(previewURL(file));
+    return ['txt', 'md', 'json', 'csv', 'log'].includes(extension) && Boolean(previewURL(file));
   }
 
   function closeFileTextPreview(restoreFocus = false) {
@@ -497,6 +498,9 @@
       if (response.status === 410) {
         showExpiredState();
         return;
+      }
+      if ((response.headers.get('X-Preview-Error') || '').toLowerCase() === 'unavailable') {
+        throw new Error('文件暂时不可用，请下载入口重试。');
       }
       if (!response.ok) throw new Error(await errorMessage(response));
       const text = await response.text();
@@ -698,7 +702,9 @@
       info.append(name, size);
       const download = document.createElement('a');
       download.className = 'button button-secondary';
-      download.href = fileURL(file);
+      const downloadURL = fileURL(file);
+      if (downloadURL) download.href = downloadURL;
+      else disableLink(download);
       download.textContent = '下载';
       download.setAttribute('aria-label', `下载 ${name.textContent}`);
       const actions = document.createElement('div');
