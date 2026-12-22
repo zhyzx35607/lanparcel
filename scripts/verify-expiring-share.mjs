@@ -10,8 +10,8 @@ import { chromium } from 'playwright';
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'lanparcel-expiring-share-'));
-process.env.TMPDIR = path.join(temporaryDirectory, 'tmp');
+const temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'x'));
+process.env.TMPDIR = temporaryDirectory;
 const shareDirectory = path.join(temporaryDirectory, 'share');
 const fixturePath = path.join(temporaryDirectory, '临时交付.txt');
 const revokedFixturePath = path.join(temporaryDirectory, '撤销验证.txt');
