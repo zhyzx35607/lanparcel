@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -197,17 +196,14 @@ func fileExists(path string) bool {
 }
 
 func startServer(binaryPath, shareDir string) (string, string, func(), error) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, binaryPath, "serve", "--dir", shareDir, "--port", "0")
+	cmd := exec.Command(binaryPath, "serve", "--dir", shareDir, "--port", "0")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		cancel()
 		return "", "", nil, fmt.Errorf("捕获服务输出：%w", err)
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		cancel()
 		return "", "", nil, fmt.Errorf("启动 LanParcel：%w", err)
 	}
 
@@ -236,8 +232,20 @@ func startServer(binaryPath, shareDir string) (string, string, func(), error) {
 	var stopOnce sync.Once
 	stop := func() {
 		stopOnce.Do(func() {
-			cancel()
-			<-done
+			select {
+			case <-done:
+				return
+			default:
+			}
+			_ = cmd.Process.Signal(os.Interrupt)
+			shutdownTimer := time.NewTimer(5 * time.Second)
+			defer shutdownTimer.Stop()
+			select {
+			case <-done:
+			case <-shutdownTimer.C:
+				_ = cmd.Process.Kill()
+				<-done
+			}
 		})
 	}
 
@@ -377,8 +385,8 @@ func verifyShareIsProtected(client *http.Client, baseURL, shareID string) error 
 		if err != nil {
 			return fmt.Errorf("读取未验证%s：%w", target.name, err)
 		}
-		if isSuccessful(response.status) {
-			return fmt.Errorf("未验证%s未被拒绝：HTTP %d", target.name, response.status)
+		if response.status != http.StatusUnauthorized {
+			return fmt.Errorf("未验证%s应返回 HTTP %d，实际 HTTP %d：%s", target.name, http.StatusUnauthorized, response.status, strings.TrimSpace(string(response.body)))
 		}
 		if err := assertResponseDoesNotLeak(response.body); err != nil {
 			return fmt.Errorf("未验证%s：%w", target.name, err)
@@ -448,7 +456,7 @@ func verifyMetadata(metadata shareMetadata, shareID string) error {
 		id = metadata.ID
 	}
 	if id != shareID || metadata.ItemCount != len(fixtures) || len(metadata.Files) != len(fixtures) {
-		return fmt.Errorf("公开元数据与分享 fixture 不匹配：id=%q count=%d files=%d", id, metadata.ItemCount, len(metadata.Files))
+		return fmt.Errorf("分享元数据与 fixture 不匹配：id=%q count=%d files=%d", id, metadata.ItemCount, len(metadata.Files))
 	}
 	for _, item := range fixtures {
 		matched := false

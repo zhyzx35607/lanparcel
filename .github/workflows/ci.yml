@@ -29,6 +29,8 @@ jobs:
         run: go test ./...
       - name: 分享链接有效期冒烟测试
         run: python3 scripts/smoke_expiring_share_link.py
+      - name: 分享访问密码冒烟测试
+        run: go run ./scripts/smoke_lanparcel_share_password
       - name: 命令行端到端传输测试
         run: go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 
