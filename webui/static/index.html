@@ -204,20 +204,9 @@
         <label class="text-body-field" for="text-body">要发送的内容
           <textarea id="text-body" name="text" rows="4" maxlength="20000" placeholder="输入文字、代码片段或链接…" required></textarea>
         </label>
-        <label class="text-share-expiry" for="text-share-expiry">文字分享链接有效期
-          <select id="text-share-expiry" name="shareExpiresIn">
-            <option value="10m">10 分钟</option>
-            <option value="1h" selected>1 小时</option>
-            <option value="today">今天结束前</option>
-            <option value="never">不限期</option>
-          </select>
-        </label>
         <div class="text-note-form-footer">
           <span>仅发送你在此输入的内容，不会读取系统剪贴板。</span>
-          <div class="text-note-form-actions">
-            <button id="send-text-note" class="button button-primary" type="submit">发送便签</button>
-            <button id="create-text-share" class="button button-secondary" type="button">创建文字分享</button>
-          </div>
+          <button id="send-text-note" class="button button-primary" type="submit">发送便签</button>
         </div>
       </form>
       <div id="text-note-status" class="text-note-status" role="status" aria-live="polite" hidden></div>
