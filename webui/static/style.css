@@ -123,3 +123,6 @@
 .receive-address-qr{display:block;width:112px;height:112px;padding:5px;object-fit:contain;border:1px solid var(--line);border-radius:10px;background:#fff}
 @media(max-width:650px){.receive-address{grid-template-columns:minmax(0,1fr) 78px;gap:12px;margin-bottom:17px;padding:15px 14px}.receive-address-url{height:36px;padding:0 7px;font-size:10px}.receive-address-link-row .button{padding:8px 9px;font-size:10px}.receive-address-qr{width:78px;height:78px;padding:3px}}
 @media(max-width:370px){.receive-address{grid-template-columns:minmax(0,1fr) 64px;gap:9px;padding:13px 11px}.receive-address-qr{width:64px;height:64px}.receive-address-link-row{gap:5px}.receive-address-link-row .button{padding:7px;font-size:9px}}
+
+.share-password-setting{display:grid;gap:5px;min-width:180px;color:#647269;font-size:10px;font-weight:600}.share-password-setting input{width:100%;min-width:0;height:35px;padding:0 9px;border:1px solid var(--line);border-radius:8px;background:#fff;color:#293b30;font-size:11px}.share-password-setting input:focus{outline:2px solid #16835c55;border-color:var(--green)}
+@media(max-width:650px){.share-password-setting{flex:1 1 100%}}

@@ -26,6 +26,23 @@
 
     <div id="share-page-error" class="notice notice-error" role="alert" hidden></div>
 
+    <section id="share-password-gate" class="share-password-gate" aria-labelledby="share-password-heading" hidden>
+      <div class="share-password-mark" aria-hidden="true">⌑</div>
+      <div class="share-password-copy">
+        <p class="eyebrow">受保护的分享</p>
+        <h2 id="share-password-heading">输入密码以继续</h2>
+        <p>此分享受到密码保护。请输入分享创建者提供的密码以查看内容。</p>
+      </div>
+      <form id="share-password-form" class="share-password-form">
+        <label for="share-password-input">分享密码</label>
+        <div class="share-password-input-row">
+          <input id="share-password-input" name="password" type="password" autocomplete="current-password" required aria-describedby="share-password-feedback">
+          <button id="share-password-submit" class="button button-primary" type="submit">验证密码</button>
+        </div>
+        <p id="share-password-feedback" class="share-password-feedback" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+
     <section id="public-share" class="public-share-card" hidden>
       <div class="public-share-main">
         <div class="public-share-info">

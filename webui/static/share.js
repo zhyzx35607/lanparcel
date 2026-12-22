@@ -8,6 +8,7 @@
   let activeFileTextPreview = null;
   let fileTextPreviewRequest = 0;
   let shareNoLongerAvailable = false;
+  let passwordVerificationAttempted = false;
   let imageGalleryEntries = [];
   let imageGalleryPosition = -1;
   let imageGalleryOpener = null;
@@ -664,6 +665,62 @@
     } catch (_) { return body; }
   }
 
+  function setPasswordFeedback(message, isError = false) {
+    const feedback = $('#share-password-feedback');
+    const input = $('#share-password-input');
+    feedback.textContent = message;
+    feedback.classList.toggle('is-error', isError);
+    if (isError) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+  }
+
+  function showPasswordGate(message = '') {
+    $('#share-password-gate').hidden = false;
+    $('#share-title').textContent = '此分享需要密码';
+    $('#share-summary').textContent = '输入分享创建者提供的密码后查看内容。';
+    setPasswordFeedback(message, Boolean(message));
+  }
+
+  async function submitSharePassword(event) {
+    event.preventDefault();
+    const input = $('#share-password-input');
+    const button = $('#share-password-submit');
+    if (button.disabled) return;
+    button.disabled = true;
+    button.textContent = '正在验证…';
+    setPasswordFeedback('');
+    try {
+      const response = await fetch(`/api/public-share/${encodeURIComponent(shareID)}/verify-password`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: input.value }),
+      });
+      if (!response.ok) {
+        const message = response.status === 401
+          ? '密码不正确，请重试。'
+          : await errorMessage(response);
+        setPasswordFeedback(message, true);
+        input.focus();
+        return;
+      }
+      input.value = '';
+      passwordVerificationAttempted = true;
+      $('#share-password-gate').hidden = true;
+      await loadShare();
+    } catch (error) {
+      if ($('#share-password-gate').hidden) {
+        pageError.textContent = error.message || '密码验证成功，但分享内容暂时无法读取。';
+        pageError.hidden = false;
+      } else {
+        setPasswordFeedback(error.message || '验证失败，请检查网络后重试。', true);
+      }
+    } finally {
+      button.disabled = false;
+      button.textContent = '验证密码';
+    }
+  }
+
   function renderFiles(files, emptyMessage = '此分享中没有可下载的文件。') {
     closeImageGallery(false);
     shareFiles = files;
@@ -897,11 +954,21 @@
   async function loadShare() {
     if (!shareID) throw new Error('分享链接无效');
     const response = await fetch(`/api/public-share/${encodeURIComponent(shareID)}`, { credentials: 'same-origin' });
+    if (response.status === 401) {
+      const payload = await response.clone().json().catch(() => null);
+      if (payload?.passwordRequired) {
+        showPasswordGate(passwordVerificationAttempted ? '密码验证未生效，请重新输入密码。' : '');
+        passwordVerificationAttempted = false;
+        return;
+      }
+    }
     if (response.status === 410) {
       showExpiredState();
       return;
     }
     if (!response.ok) throw new Error(await errorMessage(response));
+    passwordVerificationAttempted = false;
+    $('#share-password-gate').hidden = true;
     const share = await response.json();
     const shortURL = absoluteURL(share.url || share.shareURL || share.share_url, `/s/${encodeURIComponent(shareID)}`);
     const qrURL = absoluteURL(share.qrURL || share.qr_url, `/s/${encodeURIComponent(shareID)}/qr.png`);
@@ -972,6 +1039,8 @@
   }
 
   $('#copy-public-share').addEventListener('click', copyLink);
+  $('#share-password-form').addEventListener('submit', submitSharePassword);
+  $('#share-password-input').addEventListener('input', () => setPasswordFeedback(''));
   $('#public-share-qr').addEventListener('error', handleQRCodeError);
   $('#print-card-qr').addEventListener('error', handleQRCodeError);
   const copySharedTextButton = $('#copy-shared-text');

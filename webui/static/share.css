@@ -16,6 +16,22 @@
 .share-page-intro{padding:38px 2px 19px}
 .share-page-intro h1{margin:0;font-size:25px;letter-spacing:-.5px;overflow-wrap:anywhere}
 .share-page-summary{margin:8px 0 0;color:var(--muted);font-size:12px}
+.share-password-gate{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:start;margin-bottom:16px;padding:21px;background:var(--surface);border:1px solid rgba(32,64,46,.07);border-radius:14px;box-shadow:var(--shadow)}
+.share-password-gate[hidden]{display:none!important}
+.share-password-mark{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:#e7f3eb;color:#39815d;font-size:23px;font-weight:700}
+.share-password-copy{min-width:0}
+.share-password-copy .eyebrow{margin:0 0 5px}
+.share-password-copy h2{margin:0;color:#293b30;font-size:16px}
+.share-password-copy>p:last-child{margin:6px 0 0;color:var(--muted);font-size:11px;line-height:1.6}
+.share-password-form{grid-column:2;display:grid;gap:6px;margin-top:1px}
+.share-password-form>label{color:#526158;font-size:10px;font-weight:600}
+.share-password-input-row{display:flex;gap:8px;min-width:0}
+.share-password-input-row input{min-width:0;flex:1;height:39px;padding:0 11px;border:1px solid var(--line);border-radius:8px;background:#fff;color:#293b30;font-size:12px}
+.share-password-input-row input:focus{border-color:#a7c9b3;outline:2px solid rgba(57,129,93,.14);outline-offset:1px}
+.share-password-input-row input[aria-invalid="true"]{border-color:#c96a64}
+.share-password-input-row button{min-width:112px}
+.share-password-feedback{min-height:1em;margin:0;color:#748279;font-size:10px}
+.share-password-feedback.is-error{color:#a3433d}
 .public-share-card{padding:20px;background:var(--surface);border:1px solid rgba(32,64,46,.07);border-radius:14px;box-shadow:var(--shadow)}
 .public-share-main{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:center;padding-bottom:18px;border-bottom:1px solid var(--line)}
 .print-card-panel{display:grid;gap:12px;margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}
@@ -147,6 +163,12 @@
   .share-shell{padding-inline:16px}
   .share-page-intro{padding:30px 2px 17px}
   .share-page-intro h1{font-size:21px}
+  .share-password-gate{grid-template-columns:34px minmax(0,1fr);gap:11px;padding:15px}
+  .share-password-mark{width:34px;height:34px;border-radius:10px;font-size:19px}
+  .share-password-copy h2{font-size:14px}
+  .share-password-form{grid-column:1/-1;margin-top:1px}
+  .share-password-input-row{flex-direction:column}
+  .share-password-input-row button{width:100%}
   .public-share-card{padding:14px}
   .public-share-main{grid-template-columns:minmax(0,1fr) 104px;gap:11px}
   .public-share-qr-wrap>a:first-child{width:100px;height:100px;padding:5px}

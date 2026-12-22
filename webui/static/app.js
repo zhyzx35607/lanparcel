@@ -151,6 +151,10 @@
     return { shareExpiresIn: $(`#${prefix}-share-expiry`).value };
   }
 
+  function readSharePassword() {
+    return $('#share-password').value;
+  }
+
   function appendShareDetails(container, value, expiresAt = '') {
     const url = shareURL(value);
     const qr = shareQRCodeURL(value);
@@ -368,11 +372,13 @@
     await loadRecentTransfers();
   }
 
-  async function createRecentTransferShare(item) {
+  async function createRecentTransferShare(item, password) {
+    const body = readShareExpiry('manual');
+    if (password) body.password = password;
     const response = await requestJSON(apiURL(`/api/recent-transfers/${encodeURIComponent(item.id)}/share`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(readShareExpiry('manual')),
+      body: JSON.stringify(body),
     });
     const share = addShareResult(`recent-${item.id}-${Date.now()}`, response, item.name);
     if (!share.url) throw new Error('服务器未返回分享短链接');
@@ -548,12 +554,13 @@
     return share;
   }
 
-  async function createShare(paths, fallbackName, key = `manual-${Date.now()}-${Math.random().toString(36).slice(2)}`, shareExpiry) {
-    shareExpiry ??= readShareExpiry('manual');
+  async function createShare(paths, fallbackName, { key = `manual-${Date.now()}-${Math.random().toString(36).slice(2)}`, shareExpiry = readShareExpiry('manual'), password } = {}) {
+    const body = { paths, ...shareExpiry };
+    if (password) body.password = password;
     const response = await requestJSON(apiURL('/api/share-links'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths, ...shareExpiry }),
+      body: JSON.stringify(body),
     });
     const share = addShareResult(key, response, fallbackName);
     if (!share.url) throw new Error('服务器未返回分享短链接');
@@ -1361,6 +1368,7 @@
     xhr.addEventListener('error', () => { job.state = 'failed'; job.error = '网络连接中断'; updateUploadView(); });
     xhr.addEventListener('abort', () => { job.state = 'failed'; job.error = '传输已取消'; updateUploadView(); });
     const form = new FormData();
+    if (job.password) form.append('password', job.password);
     const files = Array.isArray(job.files) && job.files.length
       ? job.files
       : (job.file ? [job.file] : []);
@@ -1395,7 +1403,7 @@
     if (!paths.length) {
       paths.push(...files.map((file) => cleanPath([job.path, file.name].filter(Boolean).join('/'))).filter(Boolean));
     }
-    return createShare(paths, fallbackName, `upload-${job.id}`, job.shareExpiry);
+    return createShare(paths, fallbackName, { key: `upload-${job.id}`, shareExpiry: job.shareExpiry, password: job.password });
   }
 
   function enqueueFiles(fileList) {
@@ -1409,6 +1417,7 @@
       $('#share-error').hidden = false;
       return;
     }
+    const password = readSharePassword();
     $('#share-error').hidden = true;
     const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const job = {
@@ -1418,6 +1427,7 @@
       path: currentPath,
       expiresIn: $('#file-expiry').value,
       shareExpiry,
+      password,
       state: 'queued',
       progress: 0,
       error: '',
@@ -1577,6 +1587,7 @@
       $('#folder-error').hidden = false;
       return;
     }
+    const password = readSharePassword();
     $('#folder-error').hidden = true;
 
     folderUploading = true;
@@ -1586,6 +1597,7 @@
     updateFolderSelection();
 
     const form = new FormData();
+    if (password) form.append('password', password);
     for (const file of folderFiles) {
       form.append('paths', folderFilePath(file));
       form.append('files', file, file.name);
@@ -1654,7 +1666,7 @@
             const pieces = relative.split('/');
             if (result.name) pieces[pieces.length - 1] = result.name;
             return cleanPath([folderDestination, pieces.filter(Boolean).join('/')].filter(Boolean).join('/'));
-          }), folderFiles[0]?.webkitRelativePath?.split('/')[0] || '文件夹分享', undefined, shareExpiry);
+          }), folderFiles[0]?.webkitRelativePath?.split('/')[0] || '文件夹分享', { shareExpiry, password });
         publish.then(() => {
           $('#folder-error').hidden = true;
           $('#share-error').hidden = true;
@@ -1814,7 +1826,7 @@
       shareButton.textContent = '正在生成…';
       $('#share-error').hidden = true;
       try {
-        await createRecentTransferShare(item);
+        await createRecentTransferShare(item, readSharePassword());
         $('#share-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
       } catch (failure) {
         $('#share-error').textContent = `再次分享失败：${failure.message}`;
@@ -1851,7 +1863,10 @@
     button.textContent = '正在生成…';
     $('#share-error').hidden = true;
     try {
-      await createShare(paths, paths.length === 1 ? paths[0].split('/').pop() : `${paths.length} 个文件`);
+      await createShare(paths, paths.length === 1 ? paths[0].split('/').pop() : `${paths.length} 个文件`, {
+        shareExpiry: readShareExpiry('manual'),
+        password: readSharePassword(),
+      });
       $('#share-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (error) {
       $('#share-error').textContent = `创建分享链接失败：${error.message}`;
@@ -1869,7 +1884,10 @@
     button.textContent = '生成中…';
     $('#share-error').hidden = true;
     try {
-      await createShare([button.dataset.path], button.dataset.name);
+      await createShare([button.dataset.path], button.dataset.name, {
+        shareExpiry: readShareExpiry('manual'),
+        password: readSharePassword(),
+      });
       $('#share-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (error) {
       $('#share-error').textContent = `创建分享链接失败：${error.message}`;

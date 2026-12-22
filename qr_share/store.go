@@ -3,9 +3,12 @@
 package qr_share
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
@@ -29,17 +32,27 @@ type File struct {
 
 // Share is the persistent manifest behind a short link.
 type Share struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Type       string     `json:"type,omitempty"`
-	Text       string     `json:"text,omitempty"`
-	Files      []File     `json:"files"`
-	Content    string     `json:"content,omitempty"`
-	OwnerToken string     `json:"ownerToken,omitempty"`
-	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
-	Closed     bool       `json:"closed,omitempty"`
-	CreatedAt  time.Time  `json:"createdAt"`
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Type         string     `json:"type,omitempty"`
+	Text         string     `json:"text,omitempty"`
+	Files        []File     `json:"files"`
+	Content      string     `json:"content,omitempty"`
+	OwnerToken   string     `json:"ownerToken,omitempty"`
+	ExpiresAt    *time.Time `json:"expiresAt,omitempty"`
+	Closed       bool       `json:"closed,omitempty"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	passwordSalt []byte
+	passwordHash []byte
 }
+
+type persistedShare struct {
+	Share
+	PasswordSalt []byte `json:"passwordSalt,omitempty"`
+	PasswordHash []byte `json:"passwordHash,omitempty"`
+}
+
+const passwordHashIterations = 120_000
 
 // Store reads and writes share manifests in the application's private data
 // directory.
@@ -84,11 +97,18 @@ func Open(root string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(data, &s.entries); err != nil {
+	var persisted map[string]persistedShare
+	if err := json.Unmarshal(data, &persisted); err != nil {
 		return nil, err
 	}
-	if s.entries == nil {
-		s.entries = make(map[string]Share)
+	if persisted == nil {
+		return s, nil
+	}
+	for id, record := range persisted {
+		share := record.Share
+		share.passwordSalt = record.PasswordSalt
+		share.passwordHash = record.PasswordHash
+		s.entries[id] = share
 	}
 	return s, nil
 }
@@ -98,7 +118,15 @@ func (s *Store) Create(name string, files []File, expiresAt *time.Time) (Share, 
 	if len(files) == 0 {
 		return Share{}, errors.New("分享内容不能为空")
 	}
-	return s.create(Share{Name: name, Type: "files", Files: append([]File(nil), files...)}, expiresAt)
+	return s.create(Share{Name: name, Type: "files", Files: append([]File(nil), files...)}, expiresAt, "")
+}
+
+// CreateWithPassword persists a file share with optional password protection.
+func (s *Store) CreateWithPassword(name string, files []File, expiresAt *time.Time, password string) (Share, error) {
+	if len(files) == 0 {
+		return Share{}, errors.New("分享内容不能为空")
+	}
+	return s.create(Share{Name: name, Type: "files", Files: append([]File(nil), files...)}, expiresAt, password)
 }
 
 // CreateText persists text as a public share and returns its ID and one-time owner token.
@@ -109,10 +137,24 @@ func (s *Store) CreateText(name, kind, content string, expiresAt *time.Time) (Sh
 	if kind != "text" && kind != "link" && kind != "code" {
 		return Share{}, errors.New("文字分享类型无效")
 	}
-	return s.create(Share{Name: name, Type: kind, Content: content}, expiresAt)
+	return s.create(Share{Name: name, Type: kind, Content: content}, expiresAt, "")
 }
 
-func (s *Store) create(share Share, expiresAt *time.Time) (Share, error) {
+// CreateTextWithPassword persists text as a password-protected public share.
+func (s *Store) CreateTextWithPassword(name, kind, content string, expiresAt *time.Time, password string) (Share, error) {
+	if !utf8.ValidString(content) || strings.TrimSpace(content) == "" {
+		return Share{}, errors.New("文字分享内容不能为空且必须是有效文本")
+	}
+	if kind != "text" && kind != "link" && kind != "code" {
+		return Share{}, errors.New("文字分享类型无效")
+	}
+	return s.create(Share{Name: name, Type: kind, Content: content}, expiresAt, password)
+}
+
+func (s *Store) create(share Share, expiresAt *time.Time, password string) (Share, error) {
+	if err := setPassword(&share, password); err != nil {
+		return Share{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var id string
@@ -145,7 +187,7 @@ func (s *Store) create(share Share, expiresAt *time.Time) (Share, error) {
 	if err := s.write(entries); err != nil {
 		return Share{}, err
 	}
-	return share, nil
+	return withoutPasswordMaterial(share), nil
 }
 
 // RecentText returns the newest available text shares without owner tokens.
@@ -157,6 +199,7 @@ func (s *Store) RecentText(now time.Time, limit int) []Share {
 			continue
 		}
 		share.OwnerToken = ""
+		share = withoutPasswordMaterial(share)
 		shares = append(shares, share)
 	}
 	s.mu.RUnlock()
@@ -177,6 +220,7 @@ func (s *Store) Get(id string) (Share, bool) {
 	}
 	share.OwnerToken = ""
 	share.Files = append([]File(nil), share.Files...)
+	share = withoutPasswordMaterial(share)
 	if share.ExpiresAt != nil {
 		expires := *share.ExpiresAt
 		share.ExpiresAt = &expires
@@ -190,6 +234,56 @@ func (s *Store) VerifyOwner(id, token string) bool {
 	share, ok := s.entries[id]
 	s.mu.RUnlock()
 	return ok && token != "" && subtle.ConstantTimeCompare([]byte(share.OwnerToken), []byte(token)) == 1
+}
+
+// HasPassword reports whether id has password verification material.
+func (s *Store) HasPassword(id string) bool {
+	s.mu.RLock()
+	share, ok := s.entries[id]
+	s.mu.RUnlock()
+	return ok && len(share.passwordSalt) == 16 && len(share.passwordHash) == sha256.Size
+}
+
+// VerifyPassword reports whether password matches the protection on id.
+func (s *Store) VerifyPassword(id, password string) bool {
+	s.mu.RLock()
+	share, ok := s.entries[id]
+	s.mu.RUnlock()
+	if !ok || len(share.passwordSalt) != 16 || len(share.passwordHash) != sha256.Size {
+		return false
+	}
+	derived := passwordHash([]byte(password), share.passwordSalt)
+	return subtle.ConstantTimeCompare(share.passwordHash, derived) == 1
+}
+
+// SetPassword replaces or removes a share's password protection. An empty
+// password removes protection.
+func (s *Store) SetPassword(id, password string) (Share, error) {
+	var salt, hash []byte
+	if password != "" {
+		var err error
+		salt, hash, err = newPasswordMaterial(password)
+		if err != nil {
+			return Share{}, err
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	share, ok := s.entries[id]
+	if !ok {
+		return Share{}, errors.New("分享不存在")
+	}
+	share.passwordSalt = salt
+	share.passwordHash = hash
+	entries := cloneEntries(s.entries)
+	entries[id] = share
+	if err := s.write(entries); err != nil {
+		return Share{}, err
+	}
+	share.Files = append([]File(nil), share.Files...)
+	share.ExpiresAt = copyTime(share.ExpiresAt)
+	return withoutPasswordMaterial(share), nil
 }
 
 // Extend moves a share's expiration forward, bounded by the earliest file
@@ -230,7 +324,7 @@ func (s *Store) Extend(id string, duration time.Duration, latest *time.Time, now
 	share.Files = append([]File(nil), share.Files...)
 	share.OwnerToken = ""
 	share.ExpiresAt = copyTime(share.ExpiresAt)
-	return share, nil
+	return withoutPasswordMaterial(share), nil
 }
 
 // Close immediately disables a share while retaining its manifest for an
@@ -253,7 +347,7 @@ func (s *Store) Close(id string) (Share, error) {
 	share.Files = append([]File(nil), share.Files...)
 	share.OwnerToken = ""
 	share.ExpiresAt = copyTime(share.ExpiresAt)
-	return share, nil
+	return withoutPasswordMaterial(share), nil
 }
 
 // PNG encodes content as a scannable QR code.
@@ -277,6 +371,52 @@ func newOwnerToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(data), nil
 }
 
+func setPassword(share *Share, password string) error {
+	if password == "" {
+		return nil
+	}
+	salt, hash, err := newPasswordMaterial(password)
+	if err != nil {
+		return err
+	}
+	share.passwordSalt = salt
+	share.passwordHash = hash
+	return nil
+}
+
+func newPasswordMaterial(password string) ([]byte, []byte, error) {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, nil, err
+	}
+	return salt, passwordHash([]byte(password), salt), nil
+}
+
+func passwordHash(password, salt []byte) []byte {
+	mac := hmac.New(sha256.New, password)
+	var block [4]byte
+	binary.BigEndian.PutUint32(block[:], 1)
+	_, _ = mac.Write(salt)
+	_, _ = mac.Write(block[:])
+	previous := mac.Sum(nil)
+	derived := append([]byte(nil), previous...)
+	for iteration := 1; iteration < passwordHashIterations; iteration++ {
+		mac.Reset()
+		_, _ = mac.Write(previous)
+		previous = mac.Sum(nil)
+		for index := range derived {
+			derived[index] ^= previous[index]
+		}
+	}
+	return derived
+}
+
+func withoutPasswordMaterial(share Share) Share {
+	share.passwordSalt = nil
+	share.passwordHash = nil
+	return share
+}
+
 func cloneEntries(entries map[string]Share) map[string]Share {
 	cloned := make(map[string]Share, len(entries))
 	for key, value := range entries {
@@ -294,7 +434,11 @@ func copyTime(value *time.Time) *time.Time {
 }
 
 func (s *Store) write(entries map[string]Share) error {
-	data, err := json.MarshalIndent(entries, "", "  ")
+	persisted := make(map[string]persistedShare, len(entries))
+	for id, share := range entries {
+		persisted[id] = persistedShare{Share: share, PasswordSalt: share.passwordSalt, PasswordHash: share.passwordHash}
+	}
+	data, err := json.MarshalIndent(persisted, "", "  ")
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package server
 
 import (
 	"archive/zip"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -35,6 +36,7 @@ import (
 )
 
 const tokenCookie = "lanparcel_token"
+const publicShareCookie = "lanparcel_public_share"
 
 type server struct {
 	root         string
@@ -1002,6 +1004,9 @@ func (s *server) publicShareAlias(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if !s.requirePublicSharePassword(w, r, rest) {
+		return
+	}
 	if r.Method == http.MethodHead {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
@@ -1073,7 +1078,18 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		if !s.requirePublicSharePassword(w, r, parts[0]) {
+			return
+		}
 		writeJSON(w, http.StatusOK, s.shareResponse(r, share))
+		return
+	}
+	if len(parts) == 2 && parts[1] == "verify-password" && validRequestID(parts[0]) {
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w)
+			return
+		}
+		s.verifyPublicSharePassword(w, r, parts[0])
 		return
 	}
 	if len(parts) == 3 && parts[1] == "download" && validRequestID(parts[0]) {
@@ -1151,6 +1167,9 @@ func (s *server) publicShareQR(w http.ResponseWriter, r *http.Request, id string
 }
 
 func (s *server) publicShareDownload(w http.ResponseWriter, r *http.Request, id string, index int) {
+	if !s.requirePublicSharePassword(w, r, id) {
+		return
+	}
 	share, ok := s.shares.Get(id)
 	if !ok {
 		http.NotFound(w, r)
@@ -1182,6 +1201,9 @@ func (s *server) publicShareDownload(w http.ResponseWriter, r *http.Request, id 
 }
 
 func (s *server) publicSharePreview(w http.ResponseWriter, r *http.Request, id string, index int) {
+	if !s.requirePublicSharePassword(w, r, id) {
+		return
+	}
 	share, ok := s.shares.Get(id)
 	if !ok {
 		http.NotFound(w, r)
@@ -1276,6 +1298,9 @@ func trimIncompleteUTF8Suffix(contents []byte) []byte {
 func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		methodNotAllowed(w)
+		return
+	}
+	if !s.requirePublicSharePassword(w, r, id) {
 		return
 	}
 	share, ok := s.shares.Get(id)
@@ -1407,6 +1432,9 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 }
 
 func (s *server) publicShareChecksums(w http.ResponseWriter, r *http.Request, id string) {
+	if !s.requirePublicSharePassword(w, r, id) {
+		return
+	}
 	share, ok := s.shares.Get(id)
 	if !ok {
 		http.NotFound(w, r)
