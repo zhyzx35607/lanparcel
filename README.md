@@ -24,9 +24,9 @@ Lanparcel 是一个开源的局域网传输工具。电脑启动服务后，手�
 - 首页提供“最近传输”列表，记录成功分享过的文件和文件夹，显示名称、大小、上次分享时间及源文件状态，源文件仍在时可一键再次分享。
 - 每次启动生成新的访问口令，用于访问受保护的工作台和管理 API；接收方通过分享短链接或二维码打开分享页面。
 
-## 快速开始：构建并共享目录
+## 安装与一键运行
 
-本机需要 Go 1.22.2 或更高版本。下面的命令会获取源码、创建三个不含个人信息的中文样例，再构建程序并启动分享目录：
+本机需要 Go 1.22.2 或更高版本。下面的命令会获取源码、创建三个不含个人信息的中文样例，再构建程序并启动分享目录。`./share` 不存在时会自动创建：
 
 ```sh
 git clone https://github.com/zhyzx35607/lanparcel.git
@@ -39,7 +39,19 @@ go build -o lanparcel .
 ./lanparcel serve --dir ./share
 ```
 
-如果你已经在源码目录中，可跳过 `git clone` 和 `cd lanparcel` 两行；只需启动服务时，执行最后两行即可，`./share` 不存在时会自动创建。Windows PowerShell 使用以下命令启动：
+如果已经在源码目录中，也可以直接一条命令启动服务，无需先生成可执行文件：
+
+```sh
+go run . serve --dir ./share
+```
+
+不想克隆源码时，可以让 Go 直接下载并运行最新版本：
+
+```sh
+go run github.com/zhyzx35607/lanparcel@latest serve --dir ./share
+```
+
+Windows PowerShell 使用以下命令启动：
 
 ```powershell
 go build -o lanparcel.exe .
@@ -65,13 +77,7 @@ go build -o lanparcel.exe .
 4. 上传文件后，在文件列表中点击“创建分享链接”。在分享管理卡片中点击“复制接收地址”，即可得到不带工作台口令的下载地址；也可以点击“下载二维码图片”，让接收方扫描二维码。分享页会同时显示可复制的文本地址；二维码加载失败时，仍可复制地址，或选中地址后使用设备的普通复制操作。
 5. 接收方应打开分享地址或扫描分享二维码，在分享页选择文件并下载。不要把终端二维码、工作台地址或访问口令发给接收方；它们用于可信设备进入工作台，不是公开下载地址。
 
-也可以不构建可执行文件，直接从源码启动：
-
-```sh
-go run . serve --dir ./share
-```
-
-或者安装到 Go 的 `bin` 目录后，在任意位置启动：
+安装到 Go 的 `bin` 目录后，可以在任意位置启动：
 
 ```sh
 go install github.com/zhyzx35607/lanparcel@latest
@@ -182,6 +188,14 @@ curl -sS -X DELETE "$LANPARCEL_URL/api/share-links/$LANPARCEL_SHARE_ID" \
 | 临时文字分享 | 默认 24 小时，也可选 1 小时、今天结束、自定义时间或不限期 | 控制文字分享页面的访问时间 |
 
 分享链接到期后，页面保留失效状态并显示“分享已到期”。创建者提前结束分享时显示“分享已结束”。这两种状态都不能继续下载、预览或获取二维码，相关请求会返回 HTTP 410。文件保留期限先到期时，即使分享链接仍有效，对应文件也不能下载。
+
+网页中的文件和文件夹分享有效期下拉框提供 `10m`、`1h`、`today` 和 `never`。临时文字分享下拉框提供 `1h`、`today`、`24h`、`custom` 和 `never`。API 的 `shareExpiresIn` 支持 `10m`、`1h`、`today`、`24h`、`custom` 和 `never`；使用 `custom` 时还必须在 `shareExpiresAt` 中发送未来的 RFC3339 时间，不能让 `never` 同时带有 `shareExpiresAt`。例如：
+
+```json
+{"paths":["资料.txt"],"shareExpiresIn":"custom","shareExpiresAt":"2026-12-31T12:00:00Z"}
+```
+
+`shareExpiresIn` 和 `shareExpiresAt` 控制分享链接页面的有效期，`expiresIn` 控制文件在分享目录中的保留期限，两组设置相互独立。
 
 上传时选择的文件保留期限会同时应用于普通文件和文件夹上传。上传结果和文件列表会显示文件到期时间，分享页面会显示分享链接到期时间和剩余有效时间。
 
