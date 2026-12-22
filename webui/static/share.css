@@ -35,6 +35,8 @@
 .print-card-status{min-height:1em;margin:0;color:#39815d;font-size:10px}
 .public-share-info{display:grid;gap:10px;min-width:0}
 .public-share-info .share-mobile-hint{font-size:12px}
+.public-share-copy-status{min-height:1em;margin:0;color:#39815d;font-size:10px}
+.public-share-copy-status.is-error{color:#a3433d}
 .share-page-expiration,.share-page-countdown{margin:0}
 .public-share-qr-wrap{display:grid;justify-items:center;gap:5px}
 .public-share-qr-wrap>a:first-child{display:block;width:142px;height:142px;padding:8px;border:1px solid var(--line);border-radius:10px;background:#fff}
