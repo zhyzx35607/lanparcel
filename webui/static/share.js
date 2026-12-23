@@ -13,6 +13,8 @@
   let imageGalleryOpener = null;
   let imageGalleryRequest = 0;
   const queuedIndices = new Set();
+  const resumableDownloads = new Map();
+  let resumableRestoreGeneration = 0;
 
   function absoluteURL(value, fallback = '') {
     try { return new URL(value || fallback, location.origin).href; }
@@ -40,6 +42,191 @@
   function fileURL(file) {
     const value = file.downloadURL || file.downloadUrl || file.download_url;
     return value ? absoluteURL(value) : '';
+  }
+
+  function resumableTransferID(index) {
+    return `public-share:${shareID}:${index}`;
+  }
+
+  function resumableFileSize(file) {
+    const size = Number(file.size);
+    return Number.isSafeInteger(size) && size >= 0 ? size : null;
+  }
+
+  function resumableState(index, file) {
+    let state = resumableDownloads.get(index);
+    if (!state) {
+      state = { status: 'idle', offset: 0, size: resumableFileSize(file) || 0, message: '', controller: null };
+      resumableDownloads.set(index, state);
+    }
+    return state;
+  }
+
+  function updateResumableControls(index) {
+    const row = document.querySelector(`[data-share-file-row="${index}"]`);
+    const file = shareFiles[index];
+    if (!row || !file) return;
+    const previous = row.querySelector('.share-file-resumable');
+    if (previous) previous.replaceWith(createResumableControls(index, file));
+  }
+
+  function createResumableControls(index, file) {
+    const state = resumableState(index, file);
+    const controls = document.createElement('div');
+    controls.className = 'share-file-resumable';
+
+    const status = document.createElement('p');
+    status.className = 'share-file-resumable-status';
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+    status.classList.toggle('is-error', state.status === 'error');
+    status.textContent = state.message || '支持暂停后继续，进度保存在本机。';
+    controls.append(status);
+
+    if (state.status !== 'idle') {
+      const size = resumableFileSize(file) || 0;
+      const offset = Math.min(size, Math.max(0, Number(state.offset) || 0));
+      const progress = document.createElement('progress');
+      progress.className = 'share-file-resumable-progress';
+      progress.max = 100;
+      progress.value = size === 0 ? 100 : Math.floor((offset / size) * 100);
+      progress.setAttribute('aria-label', `下载进度 ${fileName(file)}`);
+      controls.append(progress);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'share-file-resumable-actions';
+    if (state.status === 'downloading') {
+      const pause = document.createElement('button');
+      pause.className = 'button button-secondary';
+      pause.type = 'button';
+      pause.dataset.downloadAction = 'pause';
+      const isPausing = Boolean(state.controller?.signal.aborted);
+      pause.textContent = isPausing ? '正在暂停…' : '暂停';
+      pause.disabled = isPausing;
+      pause.addEventListener('click', () => pauseResumableDownload(index));
+      actions.append(pause);
+    } else if (state.status === 'clearing') {
+      const clearing = document.createElement('button');
+      clearing.className = 'button button-secondary';
+      clearing.type = 'button';
+      clearing.textContent = '正在清除…';
+      clearing.disabled = true;
+      actions.append(clearing);
+    } else {
+      const start = document.createElement('button');
+      start.className = 'button button-secondary';
+      start.type = 'button';
+      start.dataset.downloadAction = 'start';
+      start.textContent = state.status === 'complete'
+        ? '再次保存'
+        : state.offset > 0 ? '继续下载' : '分片下载';
+      start.addEventListener('click', () => startResumableDownload(index, file));
+      actions.append(start);
+    }
+
+    if (state.status !== 'idle' && state.status !== 'downloading') {
+      const clear = document.createElement('button');
+      clear.className = 'text-button';
+      clear.type = 'button';
+      clear.dataset.downloadAction = 'clear';
+      clear.textContent = '清除进度';
+      clear.addEventListener('click', () => clearResumableDownload(index, file));
+      actions.append(clear);
+    }
+    controls.append(actions);
+    return controls;
+  }
+
+  async function startResumableDownload(index, file) {
+    const state = resumableState(index, file);
+    if (state.status === 'downloading' || state.status === 'clearing') return;
+    const url = fileURL(file);
+    const size = resumableFileSize(file);
+    const helper = window.LanparcelResumableDownload;
+    if (!url || size === null || !helper?.run) {
+      state.status = 'error';
+      state.message = '分片下载暂不可用，请使用“下载”链接。';
+      updateResumableControls(index);
+      return;
+    }
+
+    const controller = new AbortController();
+    state.status = 'downloading';
+    state.controller = controller;
+    state.size = size;
+    state.message = '正在检查本地下载进度…';
+    updateResumableControls(index);
+    try {
+      const blob = await helper.run({
+        id: resumableTransferID(index),
+        url,
+        name: fileName(file),
+        size,
+        signal: controller.signal,
+        onProgress(offset, total) {
+          state.offset = offset;
+          state.size = total;
+          state.message = `${formatSize(offset)} / ${formatSize(total)}`;
+          updateResumableControls(index);
+        },
+      });
+      state.status = 'complete';
+      state.controller = null;
+      state.offset = size;
+      state.message = `下载完成 · ${formatSize(size)}`;
+      saveBlob(blob, fileName(file));
+    } catch (error) {
+      state.offset = 0;
+      try {
+        const progress = await helper.getProgress({ id: resumableTransferID(index), url, name: fileName(file), size });
+        state.offset = progress?.offset || 0;
+      } catch (_) {}
+      state.controller = null;
+      if (error.name === 'AbortError' && controller.signal.aborted) {
+        state.status = 'paused';
+        state.message = `已暂停 · ${formatSize(state.offset)} / ${formatSize(state.size)}`;
+      } else {
+        state.status = 'error';
+        if (error.name === 'QuotaExceededError') {
+          state.message = '本机存储空间不足，请释放空间后重试。';
+        } else if (error instanceof TypeError) {
+          state.message = state.offset > 0
+            ? `网络连接中断 · 已保存 ${formatSize(state.offset)} / ${formatSize(state.size)}，恢复网络后可继续下载。`
+            : '网络连接中断，请恢复网络后重试。';
+        } else {
+          state.message = error.message || '分片下载失败，可继续重试。';
+        }
+      }
+      updateResumableControls(index);
+      if (error.status === 410) showExpiredState();
+      return;
+    }
+    updateResumableControls(index);
+  }
+
+  function pauseResumableDownload(index) {
+    const state = resumableDownloads.get(index);
+    if (state?.status !== 'downloading' || !state.controller) return;
+    state.controller.abort();
+    updateResumableControls(index);
+  }
+
+  async function clearResumableDownload(index, file) {
+    const state = resumableState(index, file);
+    const helper = window.LanparcelResumableDownload;
+    if (state.status === 'downloading' || state.status === 'clearing' || !helper?.clear) return;
+    state.status = 'clearing';
+    state.message = '正在清除本地进度…';
+    updateResumableControls(index);
+    try {
+      await helper.clear(resumableTransferID(index));
+      resumableDownloads.delete(index);
+    } catch (error) {
+      state.status = 'error';
+      state.message = error.message || '清除本地进度失败。';
+    }
+    updateResumableControls(index);
   }
 
   function normalizeFileFilter(value) {
@@ -622,6 +809,7 @@
 
   function showExpiredState(expiry, closed = false) {
     shareNoLongerAvailable = true;
+    for (const state of resumableDownloads.values()) state.controller?.abort();
     closeImageGallery(false);
     window.clearInterval(expiryTimer);
     expiryTimer = 0;
@@ -669,7 +857,45 @@
     shareFiles = files;
     shareFileFilter = '';
     queuedIndices.clear();
+    $('#share-resumable-hint').hidden = files.length === 0;
     renderVisibleFiles(emptyMessage);
+    void restoreResumableProgress(files, ++resumableRestoreGeneration);
+  }
+
+  async function restoreResumableProgress(files, generation) {
+    const helper = window.LanparcelResumableDownload;
+    if (!helper?.getProgress) return;
+    await Promise.all(files.map(async (file, index) => {
+      const url = fileURL(file);
+      const size = resumableFileSize(file);
+      if (!url || size === null) return;
+      try {
+        const progress = await helper.getProgress({
+          id: resumableTransferID(index),
+          url,
+          name: fileName(file),
+          size,
+        });
+        if (generation !== resumableRestoreGeneration || shareFiles[index] !== file || !progress) return;
+        if (progress.offset === 0 && !progress.complete) return;
+        const state = resumableState(index, file);
+        if (state.status !== 'idle') return;
+        state.offset = progress.offset;
+        state.size = size;
+        state.status = progress.complete ? 'complete' : 'paused';
+        state.message = progress.complete
+          ? `本机已缓存 · ${formatSize(size)}`
+          : `本机已有进度 · ${formatSize(progress.offset)} / ${formatSize(size)}`;
+        updateResumableControls(index);
+      } catch (error) {
+        if (generation !== resumableRestoreGeneration || shareFiles[index] !== file) return;
+        const state = resumableState(index, file);
+        if (state.status !== 'idle') return;
+        state.status = 'error';
+        state.message = error.message || '无法读取本地下载进度。';
+        updateResumableControls(index);
+      }
+    }));
   }
 
   function renderVisibleFiles(emptyMessage = '此分享中没有可下载的文件。') {
@@ -682,6 +908,7 @@
       const file = shareFiles[index];
       const row = document.createElement('article');
       row.className = 'public-share-file';
+      row.dataset.shareFileRow = String(index);
       const heading = document.createElement('div');
       heading.className = 'public-share-file-heading';
       const select = document.createElement('label');
@@ -766,6 +993,10 @@
       actions.append(download);
       heading.append(select, info, actions);
       row.append(heading);
+      const resumeSize = resumableFileSize(file);
+      if (fileURL(file) && resumeSize !== null && window.LanparcelResumableDownload?.run) {
+        row.append(createResumableControls(index, file));
+      }
       if (textPreviewPanel) row.append(textPreviewPanel);
 
       if (kind === 'audio' && mediaURL) {

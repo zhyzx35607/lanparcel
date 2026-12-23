@@ -175,7 +175,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.publicShareAlias(w, r)
 		return
 	}
-	if r.URL.Path == "/share.js" || r.URL.Path == "/share.css" {
+	if r.URL.Path == "/share.js" || r.URL.Path == "/share.css" || r.URL.Path == "/share-download.js" {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			methodNotAllowed(w)
 			return
@@ -232,7 +232,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.authorize(w, r) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			if r.URL.Path == "/app.js" || r.URL.Path == "/request.js" || r.URL.Path == "/style.css" || r.URL.Path == "/share.js" || r.URL.Path == "/share.css" {
+			if r.URL.Path == "/app.js" || r.URL.Path == "/request.js" || r.URL.Path == "/style.css" || r.URL.Path == "/share.js" || r.URL.Path == "/share.css" || r.URL.Path == "/share-download.js" {
 				s.serveStatic(w, r, r.URL.Path)
 				return
 			}
@@ -1174,7 +1174,17 @@ func (s *server) publicShareDownload(w http.ResponseWriter, r *http.Request, id 
 		return
 	}
 	defer file.Close()
-	info, _ := file.Stat()
+	info, err := file.Stat()
+	if err != nil {
+		http.Error(w, "读取文件信息失败", http.StatusInternalServerError)
+		return
+	}
+	etag, err := s.fileETag(file, info)
+	if err != nil {
+		http.Error(w, "读取文件摘要失败", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("ETag", etag)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name()}))
 	response := expiringResponseWriter{ResponseWriter: w, available: func() bool { return s.shareAvailableNow(id) }}
@@ -3343,16 +3353,11 @@ func (s *server) download(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "仅支持下载普通文件", http.StatusBadRequest)
 		return
 	}
-	hash := sha256.New()
-	if _, err := io.Copy(hash, f); err != nil {
+	etag, err := s.fileETag(f, info)
+	if err != nil {
 		http.Error(w, "读取文件摘要失败", http.StatusInternalServerError)
 		return
 	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		http.Error(w, "读取文件失败", http.StatusInternalServerError)
-		return
-	}
-	etag := `"` + hex.EncodeToString(hash.Sum(nil)) + `"`
 	w.Header().Set("ETag", etag)
 	if match := r.Header.Get("If-None-Match"); match != "" {
 		for _, candidate := range strings.Split(match, ",") {
@@ -3365,6 +3370,32 @@ func (s *server) download(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name()}))
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+}
+
+func (s *server) fileETag(file *os.File, info os.FileInfo) (string, error) {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	current, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !sameFileVersion(info, current) {
+		return "", errors.New("file changed while hashing")
+	}
+	etag := `"` + hex.EncodeToString(hash.Sum(nil)) + `"`
+	return etag, nil
+}
+
+func sameFileVersion(first, second os.FileInfo) bool {
+	return os.SameFile(first, second) && first.Size() == second.Size() && first.ModTime().Equal(second.ModTime())
 }
 
 func remainingSeconds(expiresAt, now time.Time) int64 {
