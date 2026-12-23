@@ -26,6 +26,21 @@
 
     <div id="share-page-error" class="notice notice-error" role="alert" hidden></div>
 
+    <section id="share-unlock-panel" class="share-unlock-panel" aria-labelledby="share-unlock-heading" hidden>
+      <div>
+        <h2 id="share-unlock-heading">此分享需要密码</h2>
+        <p>输入分享密码以查看内容并下载文件。</p>
+      </div>
+      <form id="share-unlock-form" class="share-unlock-form">
+        <label for="share-unlock-password">分享密码</label>
+        <div class="share-unlock-controls">
+          <input id="share-unlock-password" name="password" type="password" autocomplete="current-password" required>
+          <button id="share-unlock-submit" class="button button-primary" type="submit">解锁分享</button>
+        </div>
+        <p id="share-unlock-error" class="share-unlock-error" role="alert" hidden></p>
+      </form>
+    </section>
+
     <section id="public-share" class="public-share-card" hidden>
       <div class="public-share-main">
         <div class="public-share-info">

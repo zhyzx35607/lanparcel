@@ -3,6 +3,7 @@ package server
 
 import (
 	"archive/zip"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -36,20 +37,23 @@ import (
 
 const tokenCookie = "lanparcel_token"
 
+const shareUnlockCookiePrefix = "lanparcel_share_unlock_"
+
 type server struct {
-	root         string
-	token        string
-	receiveURL   string
-	files        http.Handler
-	texts        *text_transfer.Store
-	expiration   *file_expiration.Store
-	shares       *qr_share.Store
-	recent       *recent_transfers.Store
-	textTransfer http.Handler
-	requestMu    sync.Mutex
-	requests     map[string]*uploadRequestState
-	uploadMu     sync.RWMutex
-	uploads      map[string]*resumableUpload
+	root           string
+	token          string
+	receiveURL     string
+	files          http.Handler
+	texts          *text_transfer.Store
+	expiration     *file_expiration.Store
+	shares         *qr_share.Store
+	shareUnlockKey []byte
+	recent         *recent_transfers.Store
+	textTransfer   http.Handler
+	requestMu      sync.Mutex
+	requests       map[string]*uploadRequestState
+	uploadMu       sync.RWMutex
+	uploads        map[string]*resumableUpload
 }
 
 // Config supplies runtime information that is only available after the
@@ -152,7 +156,11 @@ func NewWithConfig(dir, token string, assets fs.FS, config Config) (http.Handler
 	if err != nil {
 		return nil, fmt.Errorf("初始化最近传输: %w", err)
 	}
-	s := &server{root: root, token: token, receiveURL: config.ReceiveURL, requests: make(map[string]*uploadRequestState), uploads: make(map[string]*resumableUpload), texts: texts, expiration: expiration, shares: shares, recent: recent, textTransfer: textTransfer}
+	shareUnlockKey := make([]byte, 32)
+	if _, err := rand.Read(shareUnlockKey); err != nil {
+		return nil, fmt.Errorf("初始化分享解锁凭据: %w", err)
+	}
+	s := &server{root: root, token: token, receiveURL: config.ReceiveURL, requests: make(map[string]*uploadRequestState), uploads: make(map[string]*resumableUpload), texts: texts, expiration: expiration, shares: shares, shareUnlockKey: shareUnlockKey, recent: recent, textTransfer: textTransfer}
 	if err := s.loadResumableUploads(); err != nil {
 		return nil, fmt.Errorf("初始化断点上传: %w", err)
 	}
@@ -954,24 +962,26 @@ type publicShareFile struct {
 }
 
 type publicShareResponse struct {
-	ID         string            `json:"id"`
-	ShareID    string            `json:"shareId"`
-	OwnerToken string            `json:"ownerToken,omitempty"`
-	CreatedAt  time.Time         `json:"createdAt"`
-	Name       string            `json:"name"`
-	Type       string            `json:"type"`
-	Text       string            `json:"text,omitempty"`
-	Content    string            `json:"content,omitempty"`
-	URL        string            `json:"url"`
-	ShareURL   string            `json:"shareURL"`
-	ShortURL   string            `json:"shortURL"`
-	QRURL      string            `json:"qrURL"`
-	ZipURL     string            `json:"zipURL"`
-	ExpiresAt  *time.Time        `json:"expiresAt,omitempty"`
-	Closed     bool              `json:"closed,omitempty"`
-	Expired    bool              `json:"expired"`
-	ItemCount  int               `json:"itemCount"`
-	Files      []publicShareFile `json:"files"`
+	ID               string            `json:"id"`
+	ShareID          string            `json:"shareId"`
+	OwnerToken       string            `json:"ownerToken,omitempty"`
+	CreatedAt        time.Time         `json:"createdAt"`
+	Name             string            `json:"name"`
+	Type             string            `json:"type"`
+	Text             string            `json:"text,omitempty"`
+	Content          string            `json:"content,omitempty"`
+	URL              string            `json:"url"`
+	ShareURL         string            `json:"shareURL"`
+	ShortURL         string            `json:"shortURL"`
+	QRURL            string            `json:"qrURL"`
+	ZipURL           string            `json:"zipURL"`
+	ExpiresAt        *time.Time        `json:"expiresAt,omitempty"`
+	Closed           bool              `json:"closed,omitempty"`
+	Expired          bool              `json:"expired"`
+	Locked           bool              `json:"locked,omitempty"`
+	PasswordRequired bool              `json:"passwordRequired,omitempty"`
+	ItemCount        int               `json:"itemCount"`
+	Files            []publicShareFile `json:"files"`
 }
 
 func (s *server) publicShareAlias(w http.ResponseWriter, r *http.Request) {
@@ -1007,7 +1017,7 @@ func (s *server) publicShareAlias(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.shareResponse(r, share))
+	writeJSON(w, http.StatusOK, s.publicShareResponse(r, share))
 }
 
 func (s *server) publicShortLink(w http.ResponseWriter, r *http.Request) {
@@ -1073,7 +1083,15 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		writeJSON(w, http.StatusOK, s.shareResponse(r, share))
+		writeJSON(w, http.StatusOK, s.publicShareResponse(r, share))
+		return
+	}
+	if len(parts) == 2 && parts[1] == "unlock" && validRequestID(parts[0]) {
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w)
+			return
+		}
+		s.publicShareUnlock(w, r, parts[0])
 		return
 	}
 	if len(parts) == 3 && parts[1] == "download" && validRequestID(parts[0]) {
@@ -1121,6 +1139,87 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 	http.NotFound(w, r)
 }
 
+func (s *server) publicShareUnlock(w http.ResponseWriter, r *http.Request, id string) {
+	share, ok := s.shares.Get(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.shareAvailable(share, time.Now()) {
+		shareExpired(w)
+		return
+	}
+	if share.PasswordHash == "" {
+		writeJSON(w, http.StatusOK, s.publicShareResponse(r, share))
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	var input struct {
+		Password string `json:"password"`
+	}
+	if err := decoder.Decode(&input); err != nil {
+		http.Error(w, "分享密码请求格式无效", http.StatusBadRequest)
+		return
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		http.Error(w, "分享密码请求格式无效", http.StatusBadRequest)
+		return
+	}
+	if !s.shares.VerifyPassword(id, input.Password) {
+		http.Error(w, "分享密码错误", http.StatusUnauthorized)
+		return
+	}
+
+	http.SetCookie(w, s.newShareUnlockCookie(r, share))
+	writeJSON(w, http.StatusOK, s.shareResponse(r, share))
+}
+
+func (s *server) requireShareUnlocked(w http.ResponseWriter, r *http.Request, share qr_share.Share) bool {
+	if s.shareUnlocked(r, share) {
+		return true
+	}
+	http.Error(w, "请先输入密码解锁分享", http.StatusUnauthorized)
+	return false
+}
+
+func (s *server) shareUnlocked(r *http.Request, share qr_share.Share) bool {
+	if share.PasswordHash == "" {
+		return true
+	}
+	cookie, err := r.Cookie(shareUnlockCookiePrefix + share.ID)
+	if err != nil {
+		return false
+	}
+	want := s.shareUnlockCookieValue(share.ID)
+	return hmac.Equal([]byte(cookie.Value), []byte(want))
+}
+
+func (s *server) newShareUnlockCookie(r *http.Request, share qr_share.Share) *http.Cookie {
+	cookie := &http.Cookie{
+		Name:     shareUnlockCookiePrefix + share.ID,
+		Value:    s.shareUnlockCookieValue(share.ID),
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	}
+	if r.TLS != nil || strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]) == "https" {
+		cookie.Secure = true
+	}
+	if share.ExpiresAt != nil {
+		cookie.Expires = *share.ExpiresAt
+	}
+	return cookie
+}
+
+func (s *server) shareUnlockCookieValue(id string) string {
+	mac := hmac.New(sha256.New, s.shareUnlockKey)
+	_, _ = mac.Write([]byte(id))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
 func (s *server) publicShareQR(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		methodNotAllowed(w)
@@ -1154,6 +1253,9 @@ func (s *server) publicShareDownload(w http.ResponseWriter, r *http.Request, id 
 	share, ok := s.shares.Get(id)
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if !s.requireShareUnlocked(w, r, share) {
 		return
 	}
 	if !s.shareAvailable(share, time.Now()) {
@@ -1195,6 +1297,9 @@ func (s *server) publicSharePreview(w http.ResponseWriter, r *http.Request, id s
 	share, ok := s.shares.Get(id)
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if !s.requireShareUnlocked(w, r, share) {
 		return
 	}
 	if !s.shareAvailable(share, time.Now()) {
@@ -1291,6 +1396,9 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 	share, ok := s.shares.Get(id)
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if !s.requireShareUnlocked(w, r, share) {
 		return
 	}
 	indices := make([]int, 0, len(share.Files))
@@ -1420,6 +1528,9 @@ func (s *server) publicShareChecksums(w http.ResponseWriter, r *http.Request, id
 	share, ok := s.shares.Get(id)
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if !s.requireShareUnlocked(w, r, share) {
 		return
 	}
 	var request struct {
@@ -1630,6 +1741,22 @@ func (s *server) shareResponse(r *http.Request, share qr_share.Share) publicShar
 	return response
 }
 
+func (s *server) publicShareResponse(r *http.Request, share qr_share.Share) publicShareResponse {
+	response := s.shareResponse(r, share)
+	if share.PasswordHash == "" || response.Expired || s.shareUnlocked(r, share) {
+		return response
+	}
+	response.Name = ""
+	response.Type = ""
+	response.Text = ""
+	response.Content = ""
+	response.Locked = true
+	response.PasswordRequired = true
+	response.ItemCount = 0
+	response.Files = make([]publicShareFile, 0)
+	return response
+}
+
 func (s *server) shareURL(r *http.Request, id string) string {
 	return s.absoluteURL(r, "/s/"+id)
 }
@@ -1658,6 +1785,7 @@ func (s *server) absoluteURL(r *http.Request, route string) string {
 type shareLinksInput struct {
 	Paths          []string `json:"paths"`
 	Text           string   `json:"text"`
+	Password       string   `json:"password"`
 	ShareExpiresIn string   `json:"shareExpiresIn"`
 	ShareExpiresAt string   `json:"shareExpiresAt"`
 }
@@ -1666,6 +1794,7 @@ type textShareInput struct {
 	Text           string `json:"text"`
 	Kind           string `json:"kind"`
 	Name           string `json:"name"`
+	Password       string `json:"password"`
 	ShareExpiresIn string `json:"shareExpiresIn"`
 	ShareExpiresAt string `json:"shareExpiresAt"`
 }
@@ -1731,7 +1860,7 @@ func (s *server) createTextShare(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	share, err := s.shares.CreateText(input.Name, input.Kind, input.Text, expiresAt)
+	share, err := s.shares.CreateText(input.Name, input.Kind, input.Text, expiresAt, input.Password)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -1761,9 +1890,9 @@ func (s *server) createShareLink(w http.ResponseWriter, r *http.Request) {
 	var response publicShareResponse
 	var err error
 	if input.Text != "" {
-		response, err = s.createTextShareResponseWithExpiration(r, input.Text, input.ShareExpiresIn, input.ShareExpiresAt)
+		response, err = s.createTextShareResponseWithExpiration(r, input.Text, input.ShareExpiresIn, input.ShareExpiresAt, input.Password)
 	} else {
-		response, err = s.createShareResponseWithExpiration(r, input.Paths, input.ShareExpiresIn, input.ShareExpiresAt)
+		response, err = s.createShareResponseWithExpiration(r, input.Paths, input.ShareExpiresIn, input.ShareExpiresAt, input.Password)
 	}
 	if err != nil {
 		if errors.Is(err, errShareExpired) {
@@ -1784,7 +1913,7 @@ func (s *server) createShareResponse(r *http.Request, paths []string) (publicSha
 	return s.createShareResponseWithExpiration(r, paths, choice, customAt)
 }
 
-func (s *server) createShareResponseWithExpiration(r *http.Request, paths []string, choice, customAt string) (publicShareResponse, error) {
+func (s *server) createShareResponseWithExpiration(r *http.Request, paths []string, choice, customAt string, passwords ...string) (publicShareResponse, error) {
 	files, name, expiresAt, err := s.resolveSharePaths(paths)
 	if err != nil {
 		return publicShareResponse{}, err
@@ -1796,7 +1925,7 @@ func (s *server) createShareResponseWithExpiration(r *http.Request, paths []stri
 	if specified && requestedExpiry != nil && (expiresAt == nil || requestedExpiry.Before(*expiresAt)) {
 		expiresAt = requestedExpiry
 	}
-	share, err := s.shares.Create(name, files, expiresAt)
+	share, err := s.shares.Create(name, files, expiresAt, passwords...)
 	if err != nil {
 		return publicShareResponse{}, fmt.Errorf("保存分享链接失败: %w", err)
 	}
@@ -1806,7 +1935,7 @@ func (s *server) createShareResponseWithExpiration(r *http.Request, paths []stri
 	return response, nil
 }
 
-func (s *server) createTextShareResponseWithExpiration(r *http.Request, text, choice, customAt string) (publicShareResponse, error) {
+func (s *server) createTextShareResponseWithExpiration(r *http.Request, text, choice, customAt string, passwords ...string) (publicShareResponse, error) {
 	if !utf8.ValidString(text) || strings.TrimSpace(text) == "" || len(text) > text_transfer.MaxTextBytes {
 		return publicShareResponse{}, errors.New("文字分享不能为空且不能超过 256 KiB")
 	}
@@ -1814,7 +1943,7 @@ func (s *server) createTextShareResponseWithExpiration(r *http.Request, text, ch
 	if err != nil {
 		return publicShareResponse{}, err
 	}
-	share, err := s.shares.CreateText("文字分享", "text", text, requestedExpiry)
+	share, err := s.shares.CreateText("文字分享", "text", text, requestedExpiry, passwords...)
 	if err != nil {
 		return publicShareResponse{}, fmt.Errorf("保存分享链接失败: %w", err)
 	}
@@ -2549,6 +2678,8 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 	var uploaded []uploadedFile
 	var uploadedPaths []string
 	var createdFiles []string
+	var sharePassword string
+	var sharePasswordSeen bool
 	shareChoiceSeen, shareCustomAtSeen := false, false
 	completed := false
 	defer func() {
@@ -2610,6 +2741,17 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
+		if part.FormName() == "password" {
+			value, readErr := io.ReadAll(io.LimitReader(part, (1<<20)+1))
+			closeErr := part.Close()
+			if readErr != nil || closeErr != nil || len(value) > 1<<20 || sharePasswordSeen {
+				http.Error(w, "分享密码格式无效", http.StatusBadRequest)
+				return
+			}
+			sharePasswordSeen = true
+			sharePassword = string(value)
+			continue
+		}
 		if part.FormName() != "files" {
 			_ = part.Close()
 			continue
@@ -2666,7 +2808,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "清除文件有效期失败", http.StatusInternalServerError)
 			return
 		}
-		share, err := s.createShareResponseWithExpiration(r, uploadedPaths, shareChoice, shareCustomAt)
+		share, err := s.createShareResponseWithExpiration(r, uploadedPaths, shareChoice, shareCustomAt, sharePassword)
 		if err != nil {
 			_ = s.expiration.Clear(uploadedPaths)
 			http.Error(w, "生成分享链接失败", http.StatusInternalServerError)
@@ -2682,7 +2824,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	share, err := s.createShareResponseWithExpiration(r, uploadedPaths, shareChoice, shareCustomAt)
+	share, err := s.createShareResponseWithExpiration(r, uploadedPaths, shareChoice, shareCustomAt, sharePassword)
 	if err != nil {
 		http.Error(w, "生成分享链接失败", http.StatusInternalServerError)
 		return
@@ -2749,6 +2891,8 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 	}()
 	var relativePath string
 	hasPath := false
+	var sharePassword string
+	var sharePasswordSeen bool
 	shareChoiceSeen, shareCustomAtSeen := false, false
 	for {
 		part, nextErr := mr.NextPart()
@@ -2760,6 +2904,15 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch part.FormName() {
+		case "password":
+			value, readErr := io.ReadAll(io.LimitReader(part, (1<<20)+1))
+			closeErr := part.Close()
+			if readErr != nil || closeErr != nil || len(value) > 1<<20 || sharePasswordSeen {
+				http.Error(w, "分享密码格式无效", http.StatusBadRequest)
+				return
+			}
+			sharePasswordSeen = true
+			sharePassword = string(value)
 		case "shareExpiresIn", "shareExpiresAt":
 			if queryHasShareExpiration {
 				_ = part.Close()
@@ -2880,7 +3033,7 @@ func (s *server) folderUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(sharePaths) > 0 {
-		share, err := s.createShareResponseWithExpiration(r, sharePaths, shareChoice, shareCustomAt)
+		share, err := s.createShareResponseWithExpiration(r, sharePaths, shareChoice, shareCustomAt, sharePassword)
 		if err != nil {
 			_ = s.expiration.Clear(sharePaths)
 			http.Error(w, "生成分享链接失败", http.StatusInternalServerError)
