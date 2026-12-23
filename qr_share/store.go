@@ -3,7 +3,9 @@
 package qr_share
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -11,12 +13,20 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/skip2/go-qrcode"
+)
+
+const (
+	passwordHashAlgorithm  = "pbkdf2-sha256"
+	passwordHashIterations = 120000
+	passwordHashSaltBytes  = 16
+	passwordHashKeyBytes   = 32
 )
 
 // File is one immutable path in a public share. Paths are relative to the
@@ -29,16 +39,17 @@ type File struct {
 
 // Share is the persistent manifest behind a short link.
 type Share struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Type       string     `json:"type,omitempty"`
-	Text       string     `json:"text,omitempty"`
-	Files      []File     `json:"files"`
-	Content    string     `json:"content,omitempty"`
-	OwnerToken string     `json:"ownerToken,omitempty"`
-	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
-	Closed     bool       `json:"closed,omitempty"`
-	CreatedAt  time.Time  `json:"createdAt"`
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Type         string     `json:"type,omitempty"`
+	Text         string     `json:"text,omitempty"`
+	Files        []File     `json:"files"`
+	Content      string     `json:"content,omitempty"`
+	OwnerToken   string     `json:"ownerToken,omitempty"`
+	PasswordHash string     `json:"passwordHash,omitempty"`
+	ExpiresAt    *time.Time `json:"expiresAt,omitempty"`
+	Closed       bool       `json:"closed,omitempty"`
+	CreatedAt    time.Time  `json:"createdAt"`
 }
 
 // Store reads and writes share manifests in the application's private data
@@ -94,25 +105,25 @@ func Open(root string) (*Store, error) {
 }
 
 // Create persists a share and returns its ID and one-time owner token.
-func (s *Store) Create(name string, files []File, expiresAt *time.Time) (Share, error) {
+func (s *Store) Create(name string, files []File, expiresAt *time.Time, passwords ...string) (Share, error) {
 	if len(files) == 0 {
 		return Share{}, errors.New("分享内容不能为空")
 	}
-	return s.create(Share{Name: name, Type: "files", Files: append([]File(nil), files...)}, expiresAt)
+	return s.create(Share{Name: name, Type: "files", Files: append([]File(nil), files...)}, expiresAt, passwords...)
 }
 
 // CreateText persists text as a public share and returns its ID and one-time owner token.
-func (s *Store) CreateText(name, kind, content string, expiresAt *time.Time) (Share, error) {
+func (s *Store) CreateText(name, kind, content string, expiresAt *time.Time, passwords ...string) (Share, error) {
 	if !utf8.ValidString(content) || strings.TrimSpace(content) == "" {
 		return Share{}, errors.New("文字分享内容不能为空且必须是有效文本")
 	}
 	if kind != "text" && kind != "link" && kind != "code" {
 		return Share{}, errors.New("文字分享类型无效")
 	}
-	return s.create(Share{Name: name, Type: kind, Content: content}, expiresAt)
+	return s.create(Share{Name: name, Type: kind, Content: content}, expiresAt, passwords...)
 }
 
-func (s *Store) create(share Share, expiresAt *time.Time) (Share, error) {
+func (s *Store) create(share Share, expiresAt *time.Time, passwords ...string) (Share, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var id string
@@ -132,6 +143,13 @@ func (s *Store) create(share Share, expiresAt *time.Time) (Share, error) {
 	}
 	share.ID = id
 	share.OwnerToken = ownerToken
+	if len(passwords) > 0 && passwords[0] != "" {
+		passwordHash, err := hashPassword(passwords[0])
+		if err != nil {
+			return Share{}, err
+		}
+		share.PasswordHash = passwordHash
+	}
 	share.CreatedAt = time.Now().UTC()
 	if expiresAt != nil {
 		expires := expiresAt.UTC()
@@ -190,6 +208,77 @@ func (s *Store) VerifyOwner(id, token string) bool {
 	share, ok := s.entries[id]
 	s.mu.RUnlock()
 	return ok && token != "" && subtle.ConstantTimeCompare([]byte(share.OwnerToken), []byte(token)) == 1
+}
+
+// VerifyPassword reports whether password unlocks the protected share.
+func (s *Store) VerifyPassword(id, password string) bool {
+	s.mu.RLock()
+	share, ok := s.entries[id]
+	s.mu.RUnlock()
+	return ok && share.PasswordHash != "" && verifyPassword(share.PasswordHash, password)
+}
+
+func hashPassword(password string) (string, error) {
+	salt := make([]byte, passwordHashSaltBytes)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	key := pbkdf2SHA256([]byte(password), salt, passwordHashIterations, passwordHashKeyBytes)
+	return strings.Join([]string{
+		passwordHashAlgorithm,
+		strconv.Itoa(passwordHashIterations),
+		base64.RawURLEncoding.EncodeToString(salt),
+		base64.RawURLEncoding.EncodeToString(key),
+	}, "$"), nil
+}
+
+func verifyPassword(encoded, password string) bool {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 4 || parts[0] != passwordHashAlgorithm {
+		return false
+	}
+	iterations, err := strconv.Atoi(parts[1])
+	if err != nil || iterations < 1 || iterations > 1_000_000 {
+		return false
+	}
+	salt, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || len(salt) == 0 || len(salt) > 1024 {
+		return false
+	}
+	want, err := base64.RawURLEncoding.DecodeString(parts[3])
+	if err != nil || len(want) != passwordHashKeyBytes {
+		return false
+	}
+	got := pbkdf2SHA256([]byte(password), salt, iterations, len(want))
+	return subtle.ConstantTimeCompare(got, want) == 1
+}
+
+func pbkdf2SHA256(password, salt []byte, iterations, keyLength int) []byte {
+	key := make([]byte, keyLength)
+	block := make([]byte, len(salt)+4)
+	copy(block, salt)
+	var blockIndex uint32 = 1
+	for offset := 0; offset < keyLength; offset += sha256.Size {
+		block[len(salt)] = byte(blockIndex >> 24)
+		block[len(salt)+1] = byte(blockIndex >> 16)
+		block[len(salt)+2] = byte(blockIndex >> 8)
+		block[len(salt)+3] = byte(blockIndex)
+		mac := hmac.New(sha256.New, password)
+		_, _ = mac.Write(block)
+		u := mac.Sum(nil)
+		t := append([]byte(nil), u...)
+		for count := 1; count < iterations; count++ {
+			mac = hmac.New(sha256.New, password)
+			_, _ = mac.Write(u)
+			u = mac.Sum(nil)
+			for i := range t {
+				t[i] ^= u[i]
+			}
+		}
+		copy(key[offset:], t)
+		blockIndex++
+	}
+	return key
 }
 
 // Extend moves a share's expiration forward, bounded by the earliest file
