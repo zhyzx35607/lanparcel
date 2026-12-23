@@ -3,6 +3,7 @@ package server
 
 import (
 	"archive/zip"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -36,20 +37,23 @@ import (
 
 const tokenCookie = "lanparcel_token"
 
+const shareUnlockCookiePrefix = "lanparcel_share_unlock_"
+
 type server struct {
-	root         string
-	token        string
-	receiveURL   string
-	files        http.Handler
-	texts        *text_transfer.Store
-	expiration   *file_expiration.Store
-	shares       *qr_share.Store
-	recent       *recent_transfers.Store
-	textTransfer http.Handler
-	requestMu    sync.Mutex
-	requests     map[string]*uploadRequestState
-	uploadMu     sync.RWMutex
-	uploads      map[string]*resumableUpload
+	root           string
+	token          string
+	receiveURL     string
+	files          http.Handler
+	texts          *text_transfer.Store
+	expiration     *file_expiration.Store
+	shares         *qr_share.Store
+	shareUnlockKey []byte
+	recent         *recent_transfers.Store
+	textTransfer   http.Handler
+	requestMu      sync.Mutex
+	requests       map[string]*uploadRequestState
+	uploadMu       sync.RWMutex
+	uploads        map[string]*resumableUpload
 }
 
 // Config supplies runtime information that is only available after the
@@ -152,7 +156,11 @@ func NewWithConfig(dir, token string, assets fs.FS, config Config) (http.Handler
 	if err != nil {
 		return nil, fmt.Errorf("初始化最近传输: %w", err)
 	}
-	s := &server{root: root, token: token, receiveURL: config.ReceiveURL, requests: make(map[string]*uploadRequestState), uploads: make(map[string]*resumableUpload), texts: texts, expiration: expiration, shares: shares, recent: recent, textTransfer: textTransfer}
+	shareUnlockKey := make([]byte, 32)
+	if _, err := rand.Read(shareUnlockKey); err != nil {
+		return nil, fmt.Errorf("初始化分享解锁凭据: %w", err)
+	}
+	s := &server{root: root, token: token, receiveURL: config.ReceiveURL, requests: make(map[string]*uploadRequestState), uploads: make(map[string]*resumableUpload), texts: texts, expiration: expiration, shares: shares, shareUnlockKey: shareUnlockKey, recent: recent, textTransfer: textTransfer}
 	if err := s.loadResumableUploads(); err != nil {
 		return nil, fmt.Errorf("初始化断点上传: %w", err)
 	}
@@ -954,24 +962,26 @@ type publicShareFile struct {
 }
 
 type publicShareResponse struct {
-	ID         string            `json:"id"`
-	ShareID    string            `json:"shareId"`
-	OwnerToken string            `json:"ownerToken,omitempty"`
-	CreatedAt  time.Time         `json:"createdAt"`
-	Name       string            `json:"name"`
-	Type       string            `json:"type"`
-	Text       string            `json:"text,omitempty"`
-	Content    string            `json:"content,omitempty"`
-	URL        string            `json:"url"`
-	ShareURL   string            `json:"shareURL"`
-	ShortURL   string            `json:"shortURL"`
-	QRURL      string            `json:"qrURL"`
-	ZipURL     string            `json:"zipURL"`
-	ExpiresAt  *time.Time        `json:"expiresAt,omitempty"`
-	Closed     bool              `json:"closed,omitempty"`
-	Expired    bool              `json:"expired"`
-	ItemCount  int               `json:"itemCount"`
-	Files      []publicShareFile `json:"files"`
+	ID               string            `json:"id"`
+	ShareID          string            `json:"shareId"`
+	OwnerToken       string            `json:"ownerToken,omitempty"`
+	CreatedAt        time.Time         `json:"createdAt"`
+	Name             string            `json:"name"`
+	Type             string            `json:"type"`
+	Text             string            `json:"text,omitempty"`
+	Content          string            `json:"content,omitempty"`
+	URL              string            `json:"url"`
+	ShareURL         string            `json:"shareURL"`
+	ShortURL         string            `json:"shortURL"`
+	QRURL            string            `json:"qrURL"`
+	ZipURL           string            `json:"zipURL"`
+	ExpiresAt        *time.Time        `json:"expiresAt,omitempty"`
+	Closed           bool              `json:"closed,omitempty"`
+	Expired          bool              `json:"expired"`
+	Locked           bool              `json:"locked,omitempty"`
+	PasswordRequired bool              `json:"passwordRequired,omitempty"`
+	ItemCount        int               `json:"itemCount"`
+	Files            []publicShareFile `json:"files"`
 }
 
 func (s *server) publicShareAlias(w http.ResponseWriter, r *http.Request) {
@@ -1007,7 +1017,7 @@ func (s *server) publicShareAlias(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.shareResponse(r, share))
+	writeJSON(w, http.StatusOK, s.publicShareResponse(r, share))
 }
 
 func (s *server) publicShortLink(w http.ResponseWriter, r *http.Request) {
@@ -1073,7 +1083,15 @@ func (s *server) publicShareAPI(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		writeJSON(w, http.StatusOK, s.shareResponse(r, share))
+		writeJSON(w, http.StatusOK, s.publicShareResponse(r, share))
+		return
+	}
+	if len(parts) == 2 && parts[1] == "unlock" && validRequestID(parts[0]) {
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w)
+			return
+		}
+		s.publicShareUnlock(w, r, parts[0])
 		return
 	}
 	if len(parts) == 3 && parts[1] == "download" && validRequestID(parts[0]) {
@@ -1156,6 +1174,9 @@ func (s *server) publicShareDownload(w http.ResponseWriter, r *http.Request, id 
 		http.NotFound(w, r)
 		return
 	}
+	if !s.requireShareUnlocked(w, r, share) {
+		return
+	}
 	if !s.shareAvailable(share, time.Now()) {
 		shareExpired(w)
 		return
@@ -1195,6 +1216,9 @@ func (s *server) publicSharePreview(w http.ResponseWriter, r *http.Request, id s
 	share, ok := s.shares.Get(id)
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if !s.requireShareUnlocked(w, r, share) {
 		return
 	}
 	if !s.shareAvailable(share, time.Now()) {
@@ -1291,6 +1315,9 @@ func (s *server) publicShareZIP(w http.ResponseWriter, r *http.Request, id strin
 	share, ok := s.shares.Get(id)
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if !s.requireShareUnlocked(w, r, share) {
 		return
 	}
 	indices := make([]int, 0, len(share.Files))
@@ -1420,6 +1447,9 @@ func (s *server) publicShareChecksums(w http.ResponseWriter, r *http.Request, id
 	share, ok := s.shares.Get(id)
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if !s.requireShareUnlocked(w, r, share) {
 		return
 	}
 	var request struct {

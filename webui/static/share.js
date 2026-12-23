@@ -818,6 +818,7 @@
     $('#share-summary').textContent = closed
       ? '创建者已提前结束此分享，当前无法获取内容。'
       : '此分享已到期，当前无法获取内容。';
+    $('#share-unlock-panel').hidden = true;
     pageError.textContent = '请联系分享创建者获取新的分享链接。';
     pageError.hidden = false;
     pageError.classList.remove('notice-info');
@@ -1125,15 +1126,10 @@
     status.classList.toggle('is-error', result === 'failed');
   }
 
-  async function loadShare() {
-    if (!shareID) throw new Error('分享链接无效');
-    const response = await fetch(`/api/public-share/${encodeURIComponent(shareID)}`, { credentials: 'same-origin' });
-    if (response.status === 410) {
-      showExpiredState();
-      return;
-    }
-    if (!response.ok) throw new Error(await errorMessage(response));
-    const share = await response.json();
+  function renderShare(share) {
+    $('#share-unlock-panel').hidden = true;
+    pageError.hidden = true;
+    $('#public-share').hidden = false;
     const shortURL = absoluteURL(share.url || share.shareURL || share.share_url, `/s/${encodeURIComponent(shareID)}`);
     const qrURL = absoluteURL(share.qrURL || share.qr_url, `/s/${encodeURIComponent(shareID)}/qr.png`);
     const zipURL = absoluteURL(share.zipURL || share.zip_url, `/s/${encodeURIComponent(shareID)}/zip`);
@@ -1158,7 +1154,6 @@
       $('#share-expiry').textContent = '此分享不限期';
     }
 
-    $('#public-share').hidden = false;
     const reachedExpiry = expiry && !Number.isNaN(expiry.getTime()) && expiry.getTime() <= Date.now();
     if (share.expired || share.closed) {
       showExpiredState(reachedExpiry ? expiry : null, share.closed && !reachedExpiry);
@@ -1202,6 +1197,63 @@
     expiryTimer = window.setInterval(updateCountdown, 1000);
   }
 
+  async function loadShare() {
+    if (!shareID) throw new Error('分享链接无效');
+    const response = await fetch(`/api/public-share/${encodeURIComponent(shareID)}`, { credentials: 'same-origin' });
+    if (response.status === 410) {
+      showExpiredState();
+      return;
+    }
+    if (!response.ok) throw new Error(await errorMessage(response));
+    const share = await response.json();
+    if (share.locked || share.passwordRequired) {
+      document.title = '需要密码 · Lanparcel';
+      $('#share-title').textContent = '此分享需要密码';
+      $('#share-summary').textContent = '请输入分享密码以查看分享内容。';
+      $('#share-unlock-panel').hidden = false;
+      $('#public-share').hidden = true;
+      return;
+    }
+    renderShare(share);
+  }
+
+  async function unlockShare(event) {
+    event.preventDefault();
+    const password = $('#share-unlock-password');
+    const submit = $('#share-unlock-submit');
+    const status = $('#share-unlock-error');
+    submit.disabled = true;
+    submit.textContent = '正在验证…';
+    status.textContent = '';
+    status.hidden = true;
+    try {
+      const response = await fetch(`/api/public-share/${encodeURIComponent(shareID)}/unlock`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: password.value }),
+      });
+      if (response.status === 410) {
+        showExpiredState();
+        return;
+      }
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const share = await response.json();
+      if (share.locked || share.passwordRequired) throw new Error('分享尚未解锁，请检查密码后重试。');
+      renderShare(share);
+    } catch (error) {
+      status.textContent = error instanceof TypeError
+        ? '网络连接失败，请检查连接后重试。'
+        : error.message || '解锁失败，请检查密码后重试。';
+      status.hidden = false;
+      password.focus();
+    } finally {
+      submit.disabled = false;
+      submit.textContent = '解锁分享';
+    }
+  }
+
+  $('#share-unlock-form').addEventListener('submit', unlockShare);
   $('#copy-public-share').addEventListener('click', copyLink);
   $('#public-share-qr').addEventListener('error', handleQRCodeError);
   $('#print-card-qr').addEventListener('error', handleQRCodeError);

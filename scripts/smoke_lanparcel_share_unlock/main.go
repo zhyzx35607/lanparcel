@@ -169,15 +169,54 @@ func run() error {
 		return err
 	}
 
+	unlockMethodResult, err := fetch(visitor, protectedURL+"/unlock")
+	if err != nil {
+		return fmt.Errorf("request protected-share unlock with GET: %w", err)
+	}
+	if unlockMethodResult.status != http.StatusMethodNotAllowed {
+		return fmt.Errorf("protected-share unlock accepted GET with HTTP %d, want %d", unlockMethodResult.status, http.StatusMethodNotAllowed)
+	}
+
 	lockedDownload, err := fetch(visitor, protectedDownloadURL)
 	if err != nil {
 		return fmt.Errorf("request protected download before unlock: %w", err)
 	}
-	if lockedDownload.status == http.StatusOK || bytes.Equal(lockedDownload.body, protectedContents) {
-		return fmt.Errorf("protected download exposed fixture before unlock with HTTP %d", lockedDownload.status)
+	if err := verifyAccessDenied(lockedDownload, "protected download before unlock", protectedContents); err != nil {
+		return err
 	}
-	if lockedDownload.status != http.StatusUnauthorized && lockedDownload.status != http.StatusForbidden && lockedDownload.status != http.StatusLocked {
-		return fmt.Errorf("protected download before unlock returned HTTP %d, want an access-denied response", lockedDownload.status)
+
+	lockedPreview, err := fetch(visitor, protectedURL+"/preview/0")
+	if err != nil {
+		return fmt.Errorf("request protected preview before unlock: %w", err)
+	}
+	if err := verifyAccessDenied(lockedPreview, "protected preview before unlock", protectedContents); err != nil {
+		return err
+	}
+
+	lockedChecksums, err := requestJSON(visitor, http.MethodPost, protectedURL+"/checksums", map[string]any{
+		"indices": []int{0},
+	}, "")
+	if err != nil {
+		return fmt.Errorf("request protected checksums before unlock: %w", err)
+	}
+	if err := verifyAccessDenied(lockedChecksums, "protected checksums before unlock", protectedContents); err != nil {
+		return err
+	}
+
+	lockedZIP, err := fetch(visitor, protectedURL+"/zip")
+	if err != nil {
+		return fmt.Errorf("request protected ZIP before unlock: %w", err)
+	}
+	if err := verifyAccessDenied(lockedZIP, "protected ZIP before unlock", protectedContents); err != nil {
+		return err
+	}
+
+	lockedShortURLZIP, err := fetch(visitor, baseURL+"/s/"+url.PathEscape(protectedID)+"/zip")
+	if err != nil {
+		return fmt.Errorf("request protected short-link ZIP before unlock: %w", err)
+	}
+	if err := verifyAccessDenied(lockedShortURLZIP, "protected short-link ZIP before unlock", protectedContents); err != nil {
+		return err
 	}
 
 	wrong, err := unlockShare(visitor, protectedURL+"/unlock", wrongPassword)
@@ -189,6 +228,27 @@ func run() error {
 	}
 	if !containsChinese(wrong.body) || !containsPasswordErrorWord(wrong.body) {
 		return fmt.Errorf("wrong protected-share password response lacks Chinese password error feedback: %q", trimBody(wrong.body))
+	}
+	stillLockedResult, err := fetch(visitor, protectedURL)
+	if err != nil {
+		return fmt.Errorf("fetch protected metadata after wrong password: %w", err)
+	}
+	if stillLockedResult.status != http.StatusOK {
+		return fmt.Errorf("protected metadata after wrong password returned HTTP %d, want %d: %s", stillLockedResult.status, http.StatusOK, trimBody(stillLockedResult.body))
+	}
+	stillLocked, err := decodeMetadata(stillLockedResult.body)
+	if err != nil {
+		return fmt.Errorf("decode protected metadata after wrong password: %w", err)
+	}
+	if err := verifyLockedMetadata(stillLocked, stillLockedResult.body, protectedID, protectedName, protectedContents); err != nil {
+		return fmt.Errorf("wrong password unlocked protected share: %w", err)
+	}
+	stillDenied, err := fetch(visitor, protectedDownloadURL)
+	if err != nil {
+		return fmt.Errorf("request protected download after wrong password: %w", err)
+	}
+	if err := verifyAccessDenied(stillDenied, "protected download after wrong password", protectedContents); err != nil {
+		return err
 	}
 
 	unlocked, err := unlockShare(visitor, protectedURL+"/unlock", sharePassword)
@@ -249,11 +309,8 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("request second protected download with first share unlock: %w", err)
 	}
-	if secondDownload.status == http.StatusOK || bytes.Equal(secondDownload.body, protectedContents) {
-		return fmt.Errorf("first-share unlock exposed second protected download with HTTP %d", secondDownload.status)
-	}
-	if secondDownload.status != http.StatusUnauthorized && secondDownload.status != http.StatusForbidden && secondDownload.status != http.StatusLocked {
-		return fmt.Errorf("second protected download returned HTTP %d, want an access-denied response", secondDownload.status)
+	if err := verifyAccessDenied(secondDownload, "second protected download with first share unlock", protectedContents); err != nil {
+		return err
 	}
 
 	public, err := createShare(ownerClient, baseURL, token, publicName, "")
@@ -481,6 +538,9 @@ func verifyLockedMetadata(metadata publicShareMetadata, raw []byte, id, fileName
 	if !metadata.Locked || !metadata.PasswordRequired {
 		return fmt.Errorf("locked metadata did not advertise locked/passwordRequired state: locked=%t passwordRequired=%t", metadata.Locked, metadata.PasswordRequired)
 	}
+	if metadata.Expired || metadata.Closed {
+		return fmt.Errorf("locked metadata unexpectedly reports unavailable share: expired=%t closed=%t", metadata.Expired, metadata.Closed)
+	}
 	if metadata.Name != "" || metadata.Type != "" || metadata.Text != "" || metadata.Content != "" || metadata.ItemCount != 0 || len(metadata.Files) != 0 {
 		return fmt.Errorf("locked metadata exposed share contents: %+v", metadata)
 	}
@@ -535,22 +595,35 @@ func verifyUnlockCookie(result httpResult, id string, client *http.Client, metad
 	if len(result.cookies) == 0 {
 		return errors.New("correct unlock response did not set an unlock cookie")
 	}
+	cookieName := "lanparcel_share_unlock_" + id
 	foundPolicyCookie := false
 	for _, cookie := range result.cookies {
-		if cookie.HttpOnly && cookie.SameSite == http.SameSiteLaxMode {
+		if cookie.Name == cookieName && cookie.HttpOnly && cookie.SameSite == http.SameSiteLaxMode {
 			foundPolicyCookie = true
 			break
 		}
 	}
 	if !foundPolicyCookie {
-		return fmt.Errorf("unlock response cookies omit HttpOnly and SameSite=Lax policy: %q", result.header.Values("Set-Cookie"))
+		return fmt.Errorf("unlock response cookies omit the share-specific %q cookie with HttpOnly and SameSite=Lax policy: %q", cookieName, result.header.Values("Set-Cookie"))
 	}
 	if client.Jar == nil {
 		return errors.New("unlock client has no cookie jar")
 	}
 	cookies := client.Jar.Cookies(mustParseURL(metadataURL))
-	if len(cookies) == 0 {
-		return errors.New("unlock cookie was not retained by the visitor cookie jar")
+	for _, cookie := range cookies {
+		if cookie.Name == cookieName {
+			return nil
+		}
+	}
+	return fmt.Errorf("share-specific unlock cookie %q was not retained by the visitor cookie jar", cookieName)
+}
+
+func verifyAccessDenied(result httpResult, description string, contents []byte) error {
+	if result.status == http.StatusOK || bytes.Equal(result.body, contents) {
+		return fmt.Errorf("%s exposed protected fixture with HTTP %d", description, result.status)
+	}
+	if result.status != http.StatusUnauthorized && result.status != http.StatusForbidden && result.status != http.StatusLocked {
+		return fmt.Errorf("%s returned HTTP %d, want an access-denied response", description, result.status)
 	}
 	return nil
 }
