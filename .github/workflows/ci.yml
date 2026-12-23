@@ -29,6 +29,8 @@ jobs:
         run: go test ./...
       - name: 分享链接有效期冒烟测试
         run: python3 scripts/smoke_expiring_share_link.py
+      - name: HTTP 断点续传下载冒烟
+        run: go run scripts/smoke_lanparcel_resumable_download/main.go
       - name: 命令行端到端传输测试
         run: go test ./internal/e2e -run '^TestTransferE2E$' -count=1
 
@@ -67,6 +69,11 @@ jobs:
         run: |
           PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" \
             "$RUNNER_TEMP/browser-smoke-venv/bin/python" scripts/smoke_lanparcel_current_download_ci.py
+      - name: 真实浏览器断点续传下载冒烟
+        run: |
+          TMPDIR="$RUNNER_TEMP" \
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" \
+            "$RUNNER_TEMP/browser-smoke-venv/bin/python" scripts/smoke_resumable_download_browser.py
       - name: 真实浏览器分享二维码冒烟
         run: python3 scripts/smoke_share_qr.py
       - name: 分享有效期生命周期冒烟
